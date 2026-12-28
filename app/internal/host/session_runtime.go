@@ -71,6 +71,7 @@ type TurnRequest struct {
 }
 
 type TurnSubmission struct {
+	SessionID string `json:"sessionId,omitempty"`
 	// Mode is the admitted schedule. Only EventTaskInputInjected confirms consumption.
 	Mode              SubmissionMode   `json:"mode,omitempty"`
 	PermissionMode    PermissionMode   `json:"permissionMode,omitempty"`
@@ -300,17 +301,6 @@ func (r *SessionRuntime) SubmitTurnWithID(ctx context.Context, request TurnReque
 	}
 	request.SubmissionID, request.SubmissionDigest = submissionID, digest
 	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, submitOptions{mode: mode})
-	return submission, err
-}
-
-// SubmitAnalysisTurnWithID accepts a read-only analysis turn and persists its
-// source metadata in the same transaction as the durable queue entry.
-func (r *SessionRuntime) SubmitAnalysisTurnWithID(ctx context.Context, request TurnRequest, mode SubmissionMode, submissionID string, digest []byte, analysis AnalysisMetadata) (TurnSubmission, error) {
-	if r == nil || r.core == nil || ctx == nil || submissionID == "" || len(digest) == 0 {
-		return TurnSubmission{}, errors.New("session runtime, context, submission id, and digest are required")
-	}
-	request.SubmissionID, request.SubmissionDigest = submissionID, digest
-	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, submitOptions{mode: mode, analysis: &analysis})
 	return submission, err
 }
 

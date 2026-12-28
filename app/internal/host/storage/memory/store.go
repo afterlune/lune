@@ -854,14 +854,33 @@ func (s *SessionStore) TurnSubmission(_ context.Context, sessionID, submissionID
 	return cloneBytes(e.result), true, nil
 }
 
-func (s *SessionStore) EnqueueTurnIdempotent(_ context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error)) (storage.QueuedTurn, int64, []byte, bool, error) {
-	return s.EnqueueTurnIdempotentWithAnalysis(context.Background(), queued, event, submissionID, digest, encodeResult, nil)
+func (s *SessionStore) EnqueueTurnIdempotent(ctx context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error)) (storage.QueuedTurn, int64, []byte, bool, error) {
+	return s.enqueueSubmission(ctx, queued, event, submissionID, digest, encodeResult, nil)
 }
 
-func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error), analysis json.RawMessage) (storage.QueuedTurn, int64, []byte, bool, error) {
+func (s *SessionStore) EnqueueDerivedTurn(ctx context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error), source storage.TurnSource) (storage.QueuedTurn, int64, []byte, bool, error) {
+	if submissionID == "" {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission ID is required")
+	}
+	if err := source.Validate(queued); err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, err
+	}
+	return s.enqueueSubmission(ctx, queued, event, submissionID, digest, encodeResult, &source)
+}
+
+func (s *SessionStore) enqueueSubmission(ctx context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error), source *storage.TurnSource) (storage.QueuedTurn, int64, []byte, bool, error) {
+	if len(digest) == 0 || queued.SessionID == "" || queued.ExecutionID == "" || queued.QueueID == "" || !json.Valid(queued.Request) || !json.Valid(event) || queued.Status != "" && queued.Status != storage.QueuedTurnQueued {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("invalid submission")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, err
+	}
 	sk := submissionKey{queued.SessionID, submissionID}
+	if source != nil {
+		sk = submissionKey{source.SessionID, submissionID}
+	}
 	if existing, ok := s.submissions[sk]; ok {
 		if !bytes.Equal(existing.digest, digest) {
 			return storage.QueuedTurn{}, 0, nil, false, storage.ErrSubmissionConflict
@@ -879,25 +898,16 @@ func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queu
 	if !json.Valid(encoded) {
 		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission result encoder returned invalid JSON")
 	}
-	if len(analysis) > 0 {
-		sn, ok := s.sessions[queued.SessionID]
-		if !ok {
-			return storage.QueuedTurn{}, 0, nil, false, storage.ErrNotFound
+	if source != nil {
+		current, ok := s.sessions[source.SessionID]
+		if !ok || current.Workspace != source.Workspace || !current.UpdatedAt.Equal(source.UpdatedAt) || source.RequireIdle && len(s.queue[source.SessionID]) > 0 {
+			return storage.QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
 		}
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(sn.Data, &m); err != nil {
-			return storage.QueuedTurn{}, 0, nil, false, err
+		if source.Target != nil {
+			if err := s.createLocked(*source.Target); err != nil {
+				return storage.QueuedTurn{}, 0, nil, false, err
+			}
 		}
-		if m == nil {
-			m = make(map[string]json.RawMessage)
-		}
-		m[storage.FieldAnalysis] = analysis
-		sn.Data, err = json.Marshal(m)
-		if err != nil {
-			return storage.QueuedTurn{}, 0, nil, false, err
-		}
-		sn.UpdatedAt = q.UpdatedAt
-		s.sessions[queued.SessionID] = sn
 	}
 	c := s.publishLocked(q, event)
 	s.submissions[sk] = submissionEntry{digest: cloneBytes(digest), result: cloneBytes(encoded)}

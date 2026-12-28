@@ -357,6 +357,31 @@ func (p TurnPause) Validate() error {
 	return nil
 }
 
+// TurnSource fences the session used to prepare a submission. Its receipt
+// stays on the source even if the new session is later deleted.
+type TurnSource struct {
+	SessionID, Workspace string
+	UpdatedAt            time.Time
+	RequireIdle          bool
+	Target               *Snapshot
+}
+
+var ErrSourceChanged = errors.New("source session changed before submission")
+
+func (s TurnSource) Validate(q QueuedTurn) error {
+	if s.SessionID == "" || s.Workspace == "" || s.UpdatedAt.IsZero() {
+		return errors.New("missing turn source version")
+	}
+	if s.Target == nil {
+		if s.SessionID != q.SessionID {
+			return errors.New("target session is required")
+		}
+	} else if s.Target.ID == s.SessionID || s.Target.ID != q.SessionID || s.Target.Workspace != s.Workspace || !json.Valid(s.Target.Data) {
+		return errors.New("invalid derived session")
+	}
+	return nil
+}
+
 // TurnStore owns queue transitions and their atomic events and results.
 type TurnStore interface {
 	RecoverySnapshot(ctx context.Context, sessionID string) (RecoverySnapshot, error)
@@ -367,7 +392,7 @@ type TurnStore interface {
 	EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, event json.RawMessage, update DocumentMutation) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
-	EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error)
+	EnqueueDerivedTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), source TurnSource) (QueuedTurn, int64, []byte, bool, error)
 	ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedTurn, workspace string, event json.RawMessage, submissionID string, submissionDigest []byte, expectedHistoryDigest string, history json.RawMessage, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
 	ClaimNextQueuedTurn(ctx context.Context, sessionID string) (QueuedTurn, bool, error)
 	QueuedTurnByExecutionID(ctx context.Context, sessionID, executionID string) (QueuedTurn, bool, error)

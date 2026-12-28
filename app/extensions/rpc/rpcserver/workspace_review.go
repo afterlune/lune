@@ -1,7 +1,6 @@
 package rpcserver
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -89,28 +88,12 @@ func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, pro
 	if readMode == "" {
 		return sessionSummary{}, "", errors.New("workspace review requires a read-only permission profile")
 	}
-	reviewSession, err := c.server.core.CreateSession(c.ctx, nil)
-	if err != nil {
-		return sessionSummary{}, "", err
-	}
-	keepSession := false
-	defer func() {
-		if !keepSession {
-			_ = c.server.core.DeleteSession(context.Background(), reviewSession.ID)
-		}
-	}()
-	if err := c.server.core.SetSessionSettings(c.ctx, reviewSession.ID, source.Settings); err != nil {
-		return sessionSummary{}, "", err
-	}
 	titleSource := strings.TrimSpace(source.Title)
 	if titleSource == "" {
 		titleSource = source.ID
 	}
 	if len([]rune(titleSource)) > 100 {
 		titleSource = string([]rune(titleSource)[:100])
-	}
-	if err := c.server.core.SetSessionTitle(c.ctx, reviewSession.ID, titlePrefix+titleSource); err != nil {
-		return sessionSummary{}, "", err
 	}
 	input, err := json.Marshal(prompt)
 	if err != nil {
@@ -125,28 +108,20 @@ func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, pro
 		SessionID    string          `json:"sessionId"`
 		SubmissionID string          `json:"submissionId"`
 		Input        json.RawMessage `json:"input"`
-	}{reviewSession.ID, submissionID, input})
+	}{source.ID, submissionID, input})
 	if err != nil {
 		return sessionSummary{}, "", err
 	}
 	submissionDigest := sha256.Sum256(digestInput)
-	runtime, err := c.server.core.OpenSessionRuntime(c.ctx, reviewSession.ID)
+	sub, err := c.server.core.SubmitDerivedTurn(c.ctx, source, core.TurnRequest{Input: core.TaskInput{Raw: input}, PermissionMode: readMode, PermissionLimit: readMode, SubmissionID: submissionID, SubmissionDigest: submissionDigest[:]}, core.DerivedTurn{NewSession: true, Title: titlePrefix + titleSource, Analysis: &analysis})
 	if err != nil {
 		return sessionSummary{}, "", err
 	}
-	submission, submitErr := runtime.SubmitAnalysisTurnWithID(c.ctx, core.TurnRequest{
-		Input:          core.TaskInput{Raw: input},
-		PermissionMode: readMode,
-	}, core.StartIfIdle, submissionID, submissionDigest[:], analysis)
-	closeErr := runtime.Close(context.Background())
-	if err := errors.Join(submitErr, closeErr); err != nil {
+	target, err := c.server.core.SessionMetadata(c.ctx, sub.SessionID)
+	if err != nil {
 		return sessionSummary{}, "", err
 	}
-	keepSession = true
-	if updated, err := c.server.core.GetSession(c.ctx, reviewSession.ID); err == nil {
-		reviewSession = updated
-	}
-	return summarizeSession(reviewSession), submission.ExecutionID, nil
+	return summarizeSession(target), sub.ExecutionID, nil
 }
 
 func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {

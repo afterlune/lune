@@ -12,10 +12,53 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
+// DerivedTurn starts work from a versioned source session. A new session
+// inherits settings only, never grants, history, or approval decisions.
+type DerivedTurn struct {
+	NewSession bool
+	Title      string
+	Analysis   *AnalysisMetadata
+}
+
+// SubmitDerivedTurn commits the target snapshot, first turn, queued event
+// and source-scoped receipt together. Only new admissions start a worker.
+func (c *Core) SubmitDerivedTurn(ctx context.Context, source Session, request TurnRequest, opts DerivedTurn) (TurnSubmission, error) {
+	if c == nil || ctx == nil || source.ID == "" || request.SubmissionID == "" || len(request.SubmissionDigest) == 0 {
+		return TurnSubmission{}, errors.New("source and submission identity required")
+	}
+	admission := submitOptions{mode: StartIfIdle, source: &storage.TurnSource{SessionID: source.ID, Workspace: c.workspace, UpdatedAt: source.UpdatedAt, RequireIdle: opts.Analysis == nil}}
+	if opts.NewSession {
+		admission.target = &opts
+	} else if opts.Analysis != nil {
+		return TurnSubmission{}, errors.New("analysis requires an independent session")
+	}
+	sub, _, err := c.submitTurn(ctx, source.ID, request, admission)
+	return sub, err
+}
+
+// LookupSubmission only reads a durable receipt. It never starts a task.
+func (c *Core) LookupSubmission(ctx context.Context, source, id string, digest []byte) (TurnSubmission, bool, error) {
+	var sub TurnSubmission
+	data, found, err := c.queue.store.TurnSubmission(ctx, source, id, digest)
+	if err != nil || !found {
+		return sub, false, err
+	}
+	if err := json.Unmarshal(data, &sub); err != nil {
+		return TurnSubmission{}, false, fmt.Errorf("decode saved turn submission: %w", err)
+	}
+	if sub.SessionID != "" && sub.SessionID != source {
+		if _, err := c.sessions.Header(ctx, sub.SessionID, c.workspace); err != nil {
+			return TurnSubmission{}, false, fmt.Errorf("original target session unavailable: %w", err)
+		}
+	}
+	return sub, true, nil
+}
+
 type submitOptions struct {
 	mode                  SubmissionMode
 	wait                  bool
-	analysis              *AnalysisMetadata
+	source                *storage.TurnSource
+	target                *DerivedTurn
 	replacementHistory    json.RawMessage
 	expectedHistoryDigest string
 	replacedUserTurns     int
@@ -47,35 +90,40 @@ func (snap *runtimeSnapshot) validateImageProfile(input *model.ResponseInput, pr
 // prepareTurnRequest validates and freezes the same limits, permissions and
 // extension settings for user submissions and automatic continuations.
 func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request TurnRequest) (storedTurnRequest, Session, error) {
-	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
-		return storedTurnRequest{}, Session{}, errors.New("task input must be valid JSON")
-	}
-	input, err := modelruntime.NewResponseInput(request.Input.Raw)
-	if err != nil {
-		return storedTurnRequest{}, Session{}, err
-	}
-	snap := c.currentConfig()
-	if snap == nil || snap.models == nil {
-		return storedTurnRequest{}, Session{}, errors.New("core configuration snapshot is unavailable")
-	}
-	if err := modelruntime.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
-		return storedTurnRequest{}, Session{}, err
-	}
-	if request.MaxToolRounds < 0 {
-		return storedTurnRequest{}, Session{}, errors.New("maximum tool rounds must not be negative")
-	}
-	if err := validateExecutionOptions(request.Execution); err != nil {
-		return storedTurnRequest{}, Session{}, err
-	}
-	if err := validateResponseText(request.ResponseText); err != nil {
-		return storedTurnRequest{}, Session{}, err
-	}
 	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return storedTurnRequest{}, Session{}, err
 	}
+	stored, err := c.prepareSessionTurn(saved, request)
+	return stored, saved, err
+}
+
+func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTurnRequest, error) {
+	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
+		return storedTurnRequest{}, errors.New("task input must be valid JSON")
+	}
+	input, err := modelruntime.NewResponseInput(request.Input.Raw)
+	if err != nil {
+		return storedTurnRequest{}, err
+	}
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil {
+		return storedTurnRequest{}, errors.New("core configuration snapshot is unavailable")
+	}
+	if err := modelruntime.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
+		return storedTurnRequest{}, err
+	}
+	if request.MaxToolRounds < 0 {
+		return storedTurnRequest{}, errors.New("maximum tool rounds must not be negative")
+	}
+	if err := validateExecutionOptions(request.Execution); err != nil {
+		return storedTurnRequest{}, err
+	}
+	if err := validateResponseText(request.ResponseText); err != nil {
+		return storedTurnRequest{}, err
+	}
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
-		return storedTurnRequest{}, Session{}, err
+		return storedTurnRequest{}, err
 	}
 	if request.PermissionMode == "" {
 		if saved.Settings.PermissionMode != "" {
@@ -86,25 +134,25 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	}
 	mode, err := c.restrictPermissions(request.PermissionLimit, string(request.PermissionMode))
 	if err != nil {
-		return storedTurnRequest{}, Session{}, err
+		return storedTurnRequest{}, err
 	}
 	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
 	if err != nil {
-		return storedTurnRequest{}, Session{}, err
+		return storedTurnRequest{}, err
 	}
 	if request.Input.attachments != nil {
 		if err := snap.validateImageProfile(input, resolvedTurn.SessionSettings.ModelProfile, request.Model); err != nil {
-			return storedTurnRequest{}, Session{}, err
+			return storedTurnRequest{}, err
 		}
 	}
 	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, resolvedTurn.SessionSettings)
 	if err != nil {
-		return storedTurnRequest{}, Session{}, err
+		return storedTurnRequest{}, err
 	}
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	provider, ok := snap.models.ProviderConfig(profile.Provider)
 	if !ok {
-		return storedTurnRequest{}, Session{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+		return storedTurnRequest{}, fmt.Errorf("provider %q is not configured", profile.Provider)
 	}
 	request.Model = strings.TrimSpace(request.Model)
 	stored := storedTurnRequest{
@@ -114,7 +162,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 		PermissionOverride: string(mode), PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),
 	}
-	return stored, saved, nil
+	return stored, nil
 }
 
 // submitTurnLocked requires the session inbox, including during history edits.
@@ -124,20 +172,13 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
 	submissionID, digest := request.SubmissionID, request.SubmissionDigest
-	if request.Document != nil && (submissionID != "" || mode == SteerInput || len(opts.replacementHistory) > 0 || opts.analysis != nil) {
+	if request.Document != nil && (submissionID != "" || mode == SteerInput || len(opts.replacementHistory) > 0 || opts.source != nil) {
 		return TurnSubmission{}, nil, errors.New("document mutation requires a plain start or queue submission")
 	}
 	if submissionID != "" {
-		saved, found, err := c.queue.store.TurnSubmission(ctx, sessionID, submissionID, digest)
-		if err != nil {
-			return TurnSubmission{}, nil, err
-		}
-		if found {
-			var submission TurnSubmission
-			if err := json.Unmarshal(saved, &submission); err != nil {
-				return TurnSubmission{}, nil, fmt.Errorf("decode saved turn submission: %w", err)
-			}
-			return submission, nil, nil
+		sub, ok, err := c.LookupSubmission(ctx, sessionID, submissionID, digest)
+		if err != nil || ok {
+			return sub, nil, err
 		}
 	}
 	if mode != StartIfIdle && mode != QueueInput && mode != SteerInput {
@@ -146,7 +187,40 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if len(opts.replacementHistory) > 0 && (mode != StartIfIdle || opts.expectedHistoryDigest == "" || opts.replacedUserTurns <= 0) {
 		return TurnSubmission{}, nil, errors.New("history replacement requires an idle start and a current history preview")
 	}
-	stored, saved, err := c.prepareTurnRequest(ctx, sessionID, request)
+	saved, err := c.sessionHeader(ctx, sessionID)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	if source := opts.source; source != nil {
+		if !saved.UpdatedAt.Equal(source.UpdatedAt) {
+			return TurnSubmission{}, nil, storage.ErrSourceChanged
+		}
+		if saved.Delegation != nil {
+			return TurnSubmission{}, nil, errManagedChild
+		}
+		if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+			return TurnSubmission{}, nil, err
+		}
+		if spec := opts.target; spec != nil {
+			settings := saved.Settings
+			if a := spec.Analysis; a != nil {
+				if (a.Kind != "review" && a.Kind != "diagnosis") || a.SourceSessionID != saved.ID || len(a.EvidenceDigest) != 64 || request.PermissionMode == "" {
+					return TurnSubmission{}, nil, errors.New("invalid analysis metadata")
+				}
+				settings.PermissionMode = string(request.PermissionMode)
+			}
+			saved, err = c.prepareSession(nil, settings, nil)
+			if err != nil {
+				return TurnSubmission{}, nil, err
+			}
+			saved.Title = spec.Title
+			if spec.Analysis != nil {
+				a := *spec.Analysis
+				saved.Analysis = &a
+			}
+		}
+	}
+	stored, err := c.prepareSessionTurn(saved, request)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
@@ -189,7 +263,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if err != nil {
 		return TurnSubmission{}, nil, fmt.Errorf("encode queued turn: %w", err)
 	}
-	if mode == StartIfIdle {
+	if mode == StartIfIdle && (opts.source == nil || opts.source.RequireIdle) {
 		if _, running, _ := c.sessionActivity(sessionID); running {
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
@@ -214,6 +288,17 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
 	}
+	if opts.target != nil {
+		sessionID = saved.ID
+		if saved.Analysis != nil {
+			saved.Analysis.ExecutionID = executionID
+		}
+		snapshot, err := sessionSnapshot(saved)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
+		opts.source.Target = &snapshot
+	}
 	queuedTurn := storage.QueuedTurn{
 		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
@@ -235,18 +320,6 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 // register waiters and wake the drain only for newly accepted submissions.
 func (q *sessionQueue) admit(ctx context.Context, workspace string, turn storage.QueuedTurn, parent string, request TurnRequest, opts submitOptions) (TurnSubmission, bool, error) {
 	var err error
-	var analysis json.RawMessage
-	if opts.analysis != nil {
-		if (opts.analysis.Kind != "review" && opts.analysis.Kind != "diagnosis") || opts.analysis.SourceSessionID == "" || len(opts.analysis.EvidenceDigest) != 64 {
-			return TurnSubmission{}, false, errors.New("analysis kind, source session, and evidence digest are required")
-		}
-		persistedAnalysis := *opts.analysis
-		persistedAnalysis.ExecutionID = turn.ExecutionID
-		analysis, err = json.Marshal(persistedAnalysis)
-		if err != nil {
-			return TurnSubmission{}, false, fmt.Errorf("encode analysis metadata: %w", err)
-		}
-	}
 	status := SubmissionQueued
 	if opts.mode == StartIfIdle {
 		status = SubmissionAccepted
@@ -268,8 +341,9 @@ func (q *sessionQueue) admit(ctx context.Context, workspace string, turn storage
 		saved, _, err = q.store.EnqueueTurnWithDocument(ctx, turn, event, *request.Document)
 	case id == "":
 		saved, _, err = q.store.EnqueueTurn(ctx, turn, event)
-	case len(analysis) > 0:
-		saved, _, data, duplicate, err = q.store.EnqueueTurnIdempotentWithAnalysis(ctx, turn, event, id, digest, encode, analysis)
+	case opts.source != nil:
+		submission.SessionID = turn.SessionID
+		saved, _, data, duplicate, err = q.store.EnqueueDerivedTurn(ctx, turn, event, id, digest, encode, *opts.source)
 	default:
 		saved, _, data, duplicate, err = q.store.EnqueueTurnIdempotent(ctx, turn, event, id, digest, encode)
 	}

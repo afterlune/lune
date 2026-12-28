@@ -49,13 +49,17 @@ func (s *Store) TurnSubmission(ctx context.Context, sessionID, submissionID stri
 // EnqueueTurnIdempotent stores a turn and its replayable submission result in
 // one transaction. Repeating a submission id returns the original result.
 func (s *Store) EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error) {
-	return s.EnqueueTurnIdempotentWithAnalysis(ctx, queued, event, submissionID, digest, encodeResult, nil)
+	return s.enqueueTurn(ctx, queued, event, submissionID, digest, encodeResult, nil, nil)
 }
 
-// EnqueueTurnIdempotentWithAnalysis atomically stores analysis metadata with
-// the queue row, event, and idempotent submission result.
-func (s *Store) EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error) {
-	return s.enqueueTurn(ctx, queued, event, submissionID, digest, encodeResult, analysis, nil)
+func (s *Store) EnqueueDerivedTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), source storage.TurnSource) (QueuedTurn, int64, []byte, bool, error) {
+	if submissionID == "" {
+		return QueuedTurn{}, 0, nil, false, errors.New("submission ID is required")
+	}
+	if err := source.Validate(queued); err != nil {
+		return QueuedTurn{}, 0, nil, false, err
+	}
+	return s.enqueueTurn(ctx, queued, event, submissionID, digest, encodeResult, &source, nil)
 }
 
 func (s *Store) EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, event json.RawMessage, update storage.DocumentMutation) (QueuedTurn, int64, error) {
@@ -63,7 +67,7 @@ func (s *Store) EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, 
 	return q, c, err
 }
 
-func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage, update *storage.DocumentMutation) (QueuedTurn, int64, []byte, bool, error) {
+func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), source *storage.TurnSource, update *storage.DocumentMutation) (QueuedTurn, int64, []byte, bool, error) {
 	if s == nil || s.db == nil {
 		return QueuedTurn{}, 0, nil, false, errors.New("session store is not open")
 	}
@@ -73,8 +77,9 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 	if submissionID != "" && (len(digest) == 0 || encodeResult == nil) {
 		return QueuedTurn{}, 0, nil, false, errors.New("submission digest and result encoder are required")
 	}
-	if len(analysis) > 0 && !json.Valid(analysis) {
-		return QueuedTurn{}, 0, nil, false, errors.New("analysis metadata must be valid JSON")
+	owner := queued.SessionID
+	if source != nil {
+		owner = source.SessionID
 	}
 	if queued.Status == "" {
 		queued.Status = QueuedTurnQueued
@@ -90,7 +95,7 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 	defer tx.Rollback()
 	if submissionID != "" {
 		var savedDigest, savedResult []byte
-		err := tx.QueryRowContext(ctx, `SELECT request_digest, result FROM turn_submission_dedup WHERE session_id = ? AND submission_id = ?`, queued.SessionID, submissionID).Scan(&savedDigest, &savedResult)
+		err := tx.QueryRowContext(ctx, `SELECT request_digest, result FROM turn_submission_dedup WHERE session_id = ? AND submission_id = ?`, owner, submissionID).Scan(&savedDigest, &savedResult)
 		if err == nil {
 			if !bytes.Equal(savedDigest, digest) {
 				return QueuedTurn{}, 0, nil, false, ErrSubmissionConflict
@@ -109,19 +114,19 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 			return QueuedTurn{}, 0, nil, false, err
 		}
 	}
-	if len(analysis) > 0 {
-		updated, err := tx.ExecContext(ctx, `UPDATE sessions
-			SET data = CAST(json_set(CAST(data AS TEXT), '$.`+storage.FieldAnalysis+`', json(?)) AS BLOB), updated_at = ?
-			WHERE id = ?`, string(analysis), now.UnixNano(), queued.SessionID)
-		if err != nil {
-			return QueuedTurn{}, 0, nil, false, fmt.Errorf("persist analysis metadata: %w", err)
+	if source != nil {
+		var current bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND workspace=? AND updated_at=?)
+ AND (NOT ? OR NOT EXISTS(SELECT 1 FROM queued_turn_inputs WHERE session_id=?))`, owner, source.Workspace, source.UpdatedAt.UnixNano(), source.RequireIdle, owner).Scan(&current); err != nil {
+			return QueuedTurn{}, 0, nil, false, err
 		}
-		changed, err := updated.RowsAffected()
-		if err != nil {
-			return QueuedTurn{}, 0, nil, false, fmt.Errorf("check analysis metadata update: %w", err)
+		if !current {
+			return QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
 		}
-		if changed == 0 {
-			return QueuedTurn{}, 0, nil, false, fmt.Errorf("session %q does not exist", queued.SessionID)
+		if source.Target != nil {
+			if err := insertSession(ctx, tx, *source.Target); err != nil {
+				return QueuedTurn{}, 0, nil, false, err
+			}
 		}
 	}
 	cursor, err := enqueueTurnTx(ctx, tx, &queued, event, now)
@@ -137,7 +142,7 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 		if !json.Valid(savedResult) {
 			return QueuedTurn{}, 0, nil, false, errors.New("submission result encoder returned invalid JSON")
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO turn_submission_dedup(session_id, submission_id, request_digest, result, created_at) VALUES(?, ?, ?, ?, ?)`, queued.SessionID, submissionID, digest, savedResult, now.UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO turn_submission_dedup(session_id, submission_id, request_digest, result, created_at) VALUES(?, ?, ?, ?, ?)`, owner, submissionID, digest, savedResult, now.UnixNano()); err != nil {
 			return QueuedTurn{}, 0, nil, false, fmt.Errorf("store turn submission result: %w", err)
 		}
 	}
