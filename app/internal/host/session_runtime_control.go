@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -93,4 +94,51 @@ func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 		}
 	}
 	return deleted, err
+}
+
+// ReactivatePausedOwner updates a workflow without answering its pending
+// interaction. Both the original and the new permission ceiling apply.
+func (r *SessionRuntime) ReactivatePausedOwner(ctx context.Context, q storage.QueuedTurn, limit PermissionMode, noInteractive bool, change storage.DocumentMutation) error {
+	if r == nil || r.core == nil || ctx == nil || q.SessionID != r.sessionID || q.Status != storage.QueuedTurnPaused {
+		return storage.ErrCheckpointConflict
+	}
+	c := r.core
+	leave, err := c.queue.inboxes.enter(ctx, r.sessionID)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	req, err := decodeStoredTurnRequest(q.Request)
+	if err != nil {
+		return err
+	}
+	cap, err := c.restrictPermissions(limit, req.PermissionLimit, req.PermissionOverride)
+	if err != nil {
+		return err
+	}
+	req.PermissionLimit = string(cap)
+	req.NoInteractiveDecisions = req.NoInteractiveDecisions || noInteractive
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if err := c.replies.AmendPausedTurn(ctx, q, raw, change); err != nil {
+		return err
+	}
+	c.notifyEventHub(r.sessionID)
+	return nil
+}
+
+// MutateTurnOwner serializes workflow control with approval and answer
+// admission. Stop the affected executions only after releasing the inbox.
+func (c *Core) MutateTurnOwner(ctx context.Context, sessionID string, change storage.DocumentMutation) error {
+	return c.withSessionLock(sessionID, func() error {
+		leave, err := c.queue.inboxes.enter(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		defer leave()
+		_, _, err = c.documents.MutateDocument(ctx, sessionID, change.Namespace, change.Key, "", change.Mutate, change.Event)
+		return err
+	})
 }

@@ -102,6 +102,15 @@ func goalRequest(sessionID string, g *Goal) (core.TurnRequest, error) {
 		PermissionLimit: core.PermissionMode(g.PermissionLimit), NoInteractiveDecisions: g.NoInteractiveDecisions}, nil
 }
 
+func ownsTurn(q storage.QueuedTurn, g *Goal) (bool, error) {
+	raw, err := core.QueuedTurnExtension(q, ExtensionName)
+	if err != nil {
+		return false, err
+	}
+	ref, err := decodeReference(raw)
+	return ref.Owned && ref.belongsTo(q.SessionID, g), err
+}
+
 func (m *Manager) stopOwned(ctx context.Context, sessionID string, g *Goal) error {
 	if g == nil {
 		return nil
@@ -109,6 +118,9 @@ func (m *Manager) stopOwned(ctx context.Context, sessionID string, g *Goal) erro
 	if m.host == nil {
 		return errors.New("goal host is unavailable")
 	}
+	// A disconnect after the document commit cannot withdraw the stop.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	turns, err := m.host.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
@@ -117,15 +129,11 @@ func (m *Manager) stopOwned(ctx context.Context, sessionID string, g *Goal) erro
 		if q.Status == storage.QueuedTurnPaused {
 			continue
 		}
-		raw, err := core.QueuedTurnExtension(q, ExtensionName)
+		owned, err := ownsTurn(q, g)
 		if err != nil {
 			return err
 		}
-		ref, err := decodeReference(raw)
-		if err != nil {
-			return err
-		}
-		if !ref.Owned || !ref.belongsTo(sessionID, g) {
+		if !owned {
 			continue
 		}
 		// Acquire ownership without triggering recovery of the stopped task.

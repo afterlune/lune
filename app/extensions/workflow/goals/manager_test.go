@@ -28,6 +28,10 @@ func (f *fakeGoalHost) ExecutionUsage(_ context.Context, _, executionID string) 
 	}
 	return f.usage, true, nil
 }
+func (f *fakeGoalHost) MutateTurnOwner(ctx context.Context, id string, change storage.DocumentMutation) error {
+	_, _, err := f.docs.MutateDocument(ctx, id, change.Namespace, change.Key, "", change.Mutate, change.Event)
+	return err
+}
 func (f *fakeGoalHost) DocumentStore() storage.DocumentStore { return f.docs }
 func (f *fakeGoalHost) NotifySessionEvents(string)           { f.notified++ }
 func (f *fakeGoalHost) IsSessionRunning(string) bool         { return false }
@@ -87,6 +91,16 @@ func TestManagerLifecycle(t *testing.T) {
 	}
 	if got, err := mgr.Get(ctx, "s1"); err != nil || got != nil {
 		t.Fatalf("Get after Clear = (%+v, %v)", got, err)
+	}
+	retired, err := mgr.store.load(ctx, "s1")
+	if err != nil || retired == nil || retired.ID != g.ID || retired.Status != statusCleared || retired.Objective != "" {
+		t.Fatal("missing retired activation", err)
+	}
+	if err := mgr.Clear(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := mgr.Create(ctx, "s1", CreateOptions{Objective: "another task"}); err != nil || next.ID == retired.ID {
+		t.Fatal("could not replace retired activation", err)
 	}
 	if host.notified < 4 {
 		t.Fatalf("expected event notifications on mutations, got %d", host.notified)

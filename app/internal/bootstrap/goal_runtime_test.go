@@ -355,7 +355,7 @@ func TestGoalBudgetIncludesAllDelegatedUsage(t *testing.T) {
 }
 
 func TestGoalBudgetAcrossPause(t *testing.T) {
-	for _, action := range []string{"resume", "discard"} {
+	for _, action := range []string{"resume", "discard", "parked", "clear", "clear-recovery"} {
 		t.Run(action, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
@@ -398,6 +398,55 @@ func TestGoalBudgetAcrossPause(t *testing.T) {
 			waits, err := r.PendingExternalWaits(ctx, id)
 			if err != nil || len(waits) != 1 {
 				t.Fatal(waits, err)
+			}
+			if action == "clear" || action == "clear-recovery" {
+				if action == "clear" {
+					if err := r.ClearGoal(ctx, id); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					// Simulate process loss between committing the clear and interrupting the worker.
+					if _, err := r.Goals.Store().Mutate(ctx, id, "", func(*goals.Goal) (*goals.Goal, error) { return nil, nil }); err != nil {
+						t.Fatal(err)
+					}
+					reopened, err := r.OpenSessionRuntime(ctx, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer reopened.Close(context.Background())
+				}
+				if g, err := r.GetGoal(ctx, id); err != nil || g != nil {
+					t.Fatal("cleared goal reappeared", err)
+				}
+				if waits2, err := r.PendingExternalWaits(ctx, id); err != nil || len(waits2) != 1 || waits2[0].ID != waits[0].ID {
+					t.Fatal("cleared goal lost checkpoint", err)
+				}
+				if err := r.CompleteExternalWait(ctx, id, waits[0].ID, core.ExternalWaitResult{Output: "late"}); !errors.Is(err, goals.ErrStaleGoal) {
+					t.Fatal("cleared goal accepted reply", err)
+				}
+				if len(p.snapshotRequests()) != 1 {
+					t.Fatal("cleared task ran again")
+				}
+				return
+			}
+			if action == "parked" {
+				if _, err := r.PauseGoal(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.CompleteExternalWait(ctx, id, waits[0].ID, core.ExternalWaitResult{Output: "early"}); err == nil {
+					t.Fatal("accepted reply while goal paused")
+				}
+				if _, err := r.ResumeGoal(ctx, id, goals.ResumeOptions{PermissionMode: core.PermissionReadOnly}); err != nil {
+					t.Fatal(err)
+				}
+				parked, err := r.QueuedTurns(ctx, id)
+				if err != nil || len(parked) != 1 || parked[0].Status != storage.QueuedTurnPaused || parked[0].ExecutionID != rows[0].ExecutionID {
+					t.Fatal("lost original pause", err)
+				}
+				same, err := r.PendingExternalWaits(ctx, id)
+				if err != nil || len(same) != 1 || same[0].ID != waits[0].ID {
+					t.Fatal("wait replaced", err)
+				}
 			}
 			if err := r.CompleteExternalWait(ctx, id, waits[0].ID, core.ExternalWaitResult{Output: "done"}); err != nil {
 				t.Fatal(err)

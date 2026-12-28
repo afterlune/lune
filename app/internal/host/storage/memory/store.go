@@ -1648,3 +1648,27 @@ func (s *SessionStore) saveTurnResultLocked(result storage.TurnResult) {
 		delete(s.budgets, result.ExecutionID)
 	}
 }
+
+func (s *SessionStore) AmendPausedTurn(ctx context.Context, expected storage.QueuedTurn, request json.RawMessage, d storage.DocumentMutation) error {
+	if expected.Status != storage.QueuedTurnPaused || !json.Valid(request) || d.Mutate == nil || d.Namespace == "" || d.Key == "" {
+		return storage.ErrCheckpointConflict
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	list := s.queue[expected.SessionID]
+	for i, row := range list {
+		if row.QueueID != expected.QueueID || row.ExecutionID != expected.ExecutionID || row.Status != expected.Status || !row.UpdatedAt.Equal(expected.UpdatedAt) || !bytes.Equal(row.Request, expected.Request) {
+			continue
+		}
+		if _, _, err := s.mutateDocumentLocked(expected.SessionID, d.Namespace, d.Key, "", d.Mutate, d.Event); err != nil {
+			return err
+		}
+		list[i].Request = cloneRaw(request)
+		list[i].UpdatedAt = time.Now()
+		return nil
+	}
+	return storage.ErrCheckpointConflict
+}

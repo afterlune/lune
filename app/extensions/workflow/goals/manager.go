@@ -34,6 +34,7 @@ type Host interface {
 	SessionMetadata(ctx context.Context, id string) (core.Session, error)
 	ExecutionUsage(ctx context.Context, sessionID, executionID string) (core.UsageTotals, bool, error)
 	DocumentStore() storage.DocumentStore
+	MutateTurnOwner(context.Context, string, storage.DocumentMutation) error
 	NotifySessionEvents(sessionID string)
 	IsSessionRunning(sessionID string) bool
 	QueuedTurns(ctx context.Context, sessionID string) ([]storage.QueuedTurn, error)
@@ -177,10 +178,39 @@ func (m *Manager) activate(ctx context.Context, sessionID string, previous, goal
 		}
 		mode = core.PermissionMode(capped)
 	}
-	goal.ActivationRevision = goal.Revision
 	goal.EmptyTurns = 0
 	goal.PermissionLimit = string(mode)
 	goal.NoInteractiveDecisions = goal.NoInteractiveDecisions || cfg.NoInteractiveDecisions
+	// A parked goal still owns its original checkpoint and wait IDs. Restoring
+	// the owner must never enqueue a competing turn or answer the user.
+	if previous != nil && previous.ID == goal.ID {
+		turns, err := m.host.QueuedTurns(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range turns {
+			if q.Status != storage.QueuedTurnPaused {
+				continue
+			}
+			owned, err := ownsTurn(q, previous)
+			if err != nil {
+				return nil, err
+			}
+			if !owned {
+				continue
+			}
+			rt, err := m.host.OpenSessionRuntimeReadOnly(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			err = rt.ReactivatePausedOwner(ctx, q, mode, goal.NoInteractiveDecisions, goalMutation(sessionID, replaceGoal(previous, goal)))
+			if err = errors.Join(err, rt.Close(context.WithoutCancel(ctx))); err != nil {
+				return nil, err
+			}
+			return goal, nil
+		}
+	}
+	goal.ActivationRevision = goal.Revision
 	req, err := goalRequest(sessionID, goal)
 	if err != nil {
 		return nil, err
@@ -233,12 +263,28 @@ func (m *Manager) Edit(ctx context.Context, sessionID, objective string) (*Goal,
 	return goal, nil
 }
 
+func (m *Manager) control(ctx context.Context, sessionID string, update func(*Goal) (*Goal, error)) (*Goal, error) {
+	if m.host == nil {
+		return nil, errors.New("goal host is unavailable")
+	}
+	var next *Goal
+	change := goalMutation(sessionID, func(cur *Goal) (*Goal, error) {
+		var err error
+		next, err = update(cur)
+		return next, err
+	})
+	if err := m.host.MutateTurnOwner(ctx, sessionID, change); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
 // Pause pauses an active goal.
 func (m *Manager) Pause(ctx context.Context, sessionID string) (*Goal, error) {
 	if m == nil || m.store == nil || sessionID == "" {
 		return nil, errors.New("goal manager and session id are required")
 	}
-	goal, err := m.store.Mutate(ctx, sessionID, "", func(cur *Goal) (*Goal, error) {
+	goal, err := m.control(ctx, sessionID, func(cur *Goal) (*Goal, error) {
 		if cur == nil {
 			return nil, errors.New("no active goal to pause")
 		}
@@ -305,7 +351,7 @@ func (m *Manager) SetBudget(ctx context.Context, sessionID string, budget *int64
 		v := *budget
 		budgetCopy = &v
 	}
-	goal, err := m.store.Mutate(ctx, sessionID, "", func(cur *Goal) (*Goal, error) {
+	goal, err := m.control(ctx, sessionID, func(cur *Goal) (*Goal, error) {
 		if cur == nil {
 			return nil, errors.New("no goal configured")
 		}
@@ -333,7 +379,7 @@ func (m *Manager) Clear(ctx context.Context, sessionID string) error {
 		return errors.New("goal manager and session id are required")
 	}
 	var previous *Goal
-	_, err := m.store.Mutate(ctx, sessionID, "", func(cur *Goal) (*Goal, error) {
+	_, err := m.control(ctx, sessionID, func(cur *Goal) (*Goal, error) {
 		previous = cur
 		return nil, nil
 	})
@@ -341,5 +387,13 @@ func (m *Manager) Clear(ctx context.Context, sessionID string) error {
 		return err
 	}
 	m.notify(sessionID)
+	if previous == nil {
+		// A caller may be retrying after the clear committed but the stop failed.
+		retired, err := m.store.load(ctx, sessionID)
+		if err != nil || retired == nil || retired.Status != statusCleared {
+			return err
+		}
+		previous = retired
+	}
 	return m.stopOwned(ctx, sessionID, previous)
 }

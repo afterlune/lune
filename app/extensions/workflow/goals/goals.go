@@ -33,6 +33,7 @@ const (
 type Status string
 
 const (
+	statusCleared       Status = "cleared"
 	StatusActive        Status = "active"
 	StatusPaused        Status = "paused"
 	StatusBlocked       Status = "blocked"
@@ -118,6 +119,14 @@ func (s *Store) docStore() storage.DocumentStore {
 }
 
 func (s *Store) Get(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := s.load(ctx, sessionID)
+	if g != nil && g.Status == statusCleared {
+		return nil, nil
+	}
+	return g, err
+}
+
+func (s *Store) load(ctx context.Context, sessionID string) (*Goal, error) {
 	docs := s.docStore()
 	if docs == nil {
 		return nil, errors.New("goal document store is unavailable")
@@ -154,19 +163,32 @@ func goalMutation(sessionID string, fn func(*Goal) (*Goal, error)) storage.Docum
 	return storage.DocumentMutation{Namespace: Namespace, Key: ActiveKey,
 		Mutate: func(current *storage.Document) (*storage.Document, error) {
 			var cur *Goal
+			var cleared *Goal
 			if current != nil && len(current.Data) > 0 {
 				var g Goal
 				if err := json.Unmarshal(current.Data, &g); err != nil {
 					return nil, err
 				}
-				cur = &g
+				if g.Status == statusCleared {
+					cleared = &g
+				} else {
+					cur = &g
+				}
 			}
 			next, err := fn(cur)
 			if err != nil {
 				return nil, err
 			}
 			if next == nil {
-				return nil, nil
+				// A retried clear can stop the retired activation without retaining
+				// the objective or accidentally targeting a replacement goal.
+				if cur != nil {
+					cleared = &Goal{ID: cur.ID, ActivationRevision: cur.ActivationRevision, Revision: cur.Revision + 1, Status: statusCleared}
+				}
+				if cleared == nil {
+					return nil, nil
+				}
+				next = cleared
 			}
 			data, err := json.Marshal(next)
 			if err != nil {
@@ -188,9 +210,9 @@ func goalMutation(sessionID string, fn func(*Goal) (*Goal, error)) storage.Docum
 			eventType := EventCleared
 			var ev EventPayload
 			if next != nil && len(next.Data) > 0 {
-				eventType = EventUpdated
 				var g Goal
-				if json.Unmarshal(next.Data, &g) == nil {
+				if json.Unmarshal(next.Data, &g) == nil && g.Status != statusCleared {
+					eventType = EventUpdated
 					ev = EventPayload{Goal: &g, GoalID: g.ID, Revision: g.Revision}
 				}
 			}

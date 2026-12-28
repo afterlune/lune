@@ -165,6 +165,27 @@ func TestStoppedGoalRejectsLateApproval(t *testing.T) {
 	if err != nil || len(saved.Approvals) > 0 || w.calls.Load() != 0 {
 		t.Fatalf("approvals=%d calls=%d err=%v", len(saved.Approvals), w.calls.Load(), err)
 	}
+	if _, err := rt.ResumeGoal(ctx, id, goals.ResumeOptions{PermissionMode: core.PermissionReadOnly}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := sr.PendingRequests(ctx)
+	if err != nil || len(current) != 1 || current[0].Approval == nil || current[0].Approval.ID != pending[0].Approval.ID {
+		t.Fatal("approval was lost", err)
+	}
+	rows, err := rt.QueuedTurns(ctx, id)
+	if err != nil || len(rows) != 1 || rows[0].Status != storage.QueuedTurnPaused {
+		t.Fatal("goal did not stay parked", err)
+	}
+	var request struct {
+		Limit string `json:"permission_limit"`
+	}
+	if err := json.Unmarshal(rows[0].Request, &request); err != nil || request.Limit != string(core.PermissionReadOnly) {
+		t.Fatal("lost permission limit", request.Limit, err)
+	}
+	if len(p.snapshotRequests()) != 1 || w.calls.Load() != 0 {
+		t.Fatal("goal resume executed a pending call")
+	}
+
 }
 
 func TestOrdinaryPausedForkDetachesGoal(t *testing.T) {

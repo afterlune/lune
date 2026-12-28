@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -178,4 +179,25 @@ func (s *Store) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (Que
 		return zero, err
 	}
 	return q, tx.Commit()
+}
+
+func (s *Store) AmendPausedTurn(ctx context.Context, expected QueuedTurn, request json.RawMessage, d storage.DocumentMutation) error {
+	if expected.Status != storage.QueuedTurnPaused || !json.Valid(request) || d.Mutate == nil || d.Namespace == "" || d.Key == "" {
+		return storage.ErrCheckpointConflict
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	err = checkChanged(tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET request=?,updated_at=?
+ WHERE session_id=? AND queue_id=? AND execution_id=? AND status='paused' AND request=? AND updated_at=?`,
+		[]byte(request), time.Now().UnixNano(), expected.SessionID, expected.QueueID, expected.ExecutionID, []byte(expected.Request), expected.UpdatedAt.UnixNano()))
+	if err != nil {
+		return err
+	}
+	if _, _, err := mutateDocumentTx(ctx, tx, expected.SessionID, d.Namespace, d.Key, "", d.Mutate, d.Event); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

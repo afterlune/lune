@@ -176,3 +176,52 @@ func TestToolReplyAtomicSettlement(t *testing.T) {
 		})
 	}
 }
+
+func TestPausedOwnerAdmission(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			data := json.RawMessage("{}")
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: data}, data); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "e", Events: []json.RawMessage{data}}); err != nil {
+				t.Fatal(err)
+			}
+			get := func() storage.QueuedTurn {
+				q, ok, err := s.QueuedTurnByExecutionID(ctx, "s", "e")
+				if err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				return q
+			}
+			q := get()
+			next := json.RawMessage(`{"permission_limit":"read-only"}`)
+			fail := errors.New("stale goal")
+			change := storage.DocumentMutation{Namespace: "workflow", Key: "active", Mutate: func(*storage.Document) (*storage.Document, error) { return nil, fail }}
+			if err := s.AmendPausedTurn(ctx, q, next, change); !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+			if string(get().Request) != string(data) {
+				t.Fatal("partial update")
+			}
+			change.Mutate = func(*storage.Document) (*storage.Document, error) { return &storage.Document{Data: data}, nil }
+			if err := s.AmendPausedTurn(ctx, q, next, change); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AmendPausedTurn(ctx, q, data, change); err == nil {
+				t.Fatal("stale write accepted")
+			}
+			if actual := get(); actual.Status != storage.QueuedTurnPaused || string(actual.Request) != string(next) {
+				t.Fatal("paused row changed")
+			}
+			if doc, ok, err := s.GetDocument(ctx, "s", change.Namespace, change.Key); err != nil || !ok || doc.Version != 1 {
+				t.Fatal("wrong document version", err)
+			}
+		})
+	}
+}

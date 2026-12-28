@@ -321,6 +321,9 @@ func (f PausedFork) Validate() error {
 
 // ResumeStore admits replies. Only the checkpoint driver may consume one.
 type ResumeStore interface {
+	// AmendPausedTurn changes an exact paused request and its owning document
+	// without consuming a reply, clearing a receipt, or scheduling a turn.
+	AmendPausedTurn(context.Context, QueuedTurn, json.RawMessage, DocumentMutation) error
 	// AdmitResume atomically validates the checkpoint and queue, stores the
 	// optional answer and grants, and publishes the queued request and event.
 	AdmitResume(context.Context, ResumeAdmission) (QueuedTurn, error)

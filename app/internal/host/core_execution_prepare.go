@@ -145,7 +145,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		taskOptions.MaxToolRounds = request.MaxToolRounds
 		taskOptions.PermissionOverride = request.PermissionOverride
 		taskOptions.Extensions = request.Extensions
-		taskOptions.NoInteractiveDecisions = request.NoInteractiveDecisions
 		taskOptions.ResponseText = clonePublicResponseText(request.ResponseText)
 	}
 	mode, err := c.restrictPermissions(PermissionMode(request.PermissionLimit), taskOptions.PermissionOverride, request.PermissionOverride)
@@ -153,6 +152,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		return taskRunSetup{}, err
 	}
 	taskOptions.PermissionOverride = string(mode)
+	taskOptions.NoInteractiveDecisions = taskOptions.NoInteractiveDecisions || request.NoInteractiveDecisions
 	taskOptions.Execution = agentloop.ExecutionOptions(request.Execution)
 	if request.Resume {
 		if executionID != "" && executionID != taskOptions.ExecutionID {
