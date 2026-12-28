@@ -14,6 +14,7 @@ import (
 type sessionUsage struct {
 	requests int
 	// Cumulative usage of the whole session, including subagents.
+	totalTokens        int64
 	totalInputTokens   int64
 	totalOutputTokens  int64
 	cachedTokens       int64
@@ -41,16 +42,16 @@ func (u *sessionUsage) reset() {
 	*u = sessionUsage{}
 }
 
-// applyTotals installs the persisted session counters and marks them seeded so
-// live events keep accumulating from the stored baseline.
+// applyTotals installs the host projection verbatim, including total-only usage.
 func (u *sessionUsage) applyTotals(usage core.UsageTotals) {
 	u.requests = usage.Requests
+	u.totalTokens = usage.Total
 	u.totalInputTokens = usage.Input
 	u.totalOutputTokens = usage.Output
 	u.cachedTokens = usage.Cached
 	u.cacheInput = usage.CacheInput
 	u.reasoningTokens = usage.Reasoning
-	u.seededSessionUsage = usage.Input > 0 || usage.Output > 0 || usage.Cached > 0 || usage.Reasoning > 0
+	u.seededSessionUsage = usage.Total > 0 || usage.Input > 0 || usage.Output > 0 || usage.Cached > 0 || usage.Reasoning > 0
 }
 
 // clearLastRequest drops the measured numbers of the previous main-agent request.
@@ -124,15 +125,10 @@ func (u *sessionUsage) lastCacheLabel() string {
 }
 
 func (u *sessionUsage) cachedLabel() string {
-	if u.totalInputTokens != u.cacheInput {
+	if u.totalInputTokens == 0 || u.totalInputTokens != u.cacheInput {
 		return "—"
 	}
 	return formatTokens(u.cachedTokens)
-}
-
-// totalTokens counts everything the session has billed so far.
-func (u *sessionUsage) totalTokens() int64 {
-	return u.totalInputTokens + u.totalOutputTokens
 }
 
 // usedContext is the current occupancy of the context window: the measured input

@@ -89,13 +89,9 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 		stats.applyTotals(totals)
 
 	}
-	if len(saved.AgentUsage) == 0 && (saved.SessionUsage.Input > 0 || saved.SessionUsage.Output > 0) {
+	if len(saved.AgentUsage) == 0 && saved.SessionUsage.Total > 0 {
 		stats := m.ensureAgentMetrics("lead")
-		stats.InputTokens = saved.SessionUsage.Input
-		stats.OutputTokens = saved.SessionUsage.Output
-		stats.CachedTokens = saved.SessionUsage.Cached
-		stats.CacheInput = saved.SessionUsage.CacheInput
-		stats.ReasoningTokens = saved.SessionUsage.Reasoning
+		stats.applyTotals(saved.SessionUsage)
 	}
 	for _, record := range saved.UsageRequests {
 		stats := m.ensureAgentMetrics(record.AgentID)
@@ -228,6 +224,7 @@ func (m *tuiModel) recordAgentUsage(update *core.UsageUpdate, current bool) {
 }
 
 func (stats *agentRuntimeMetrics) applyTotals(totals core.UsageTotals) {
+	stats.TotalTokens = totals.Total
 	stats.InputTokens = totals.Input
 	stats.EstimatedInputTokens = totals.EstimatedInput
 	stats.OutputTokens = totals.Output
@@ -426,7 +423,7 @@ func (m *tuiModel) renderAgentsPanel(width int) string {
 		lines = append(lines, "Context: "+agentContextLabel(stats))
 		lines = append(lines, "Cache: "+agentCacheLabel(stats)+" · Speed: "+agentSpeedLabel(stats))
 		lines = append(lines, fmt.Sprintf("Tokens: in %s · out %s · total %s",
-			formatTokens(stats.InputTokens), formatTokens(stats.OutputTokens), formatTokens(stats.InputTokens+stats.OutputTokens)))
+			formatTokens(stats.InputTokens), formatTokens(stats.OutputTokens), formatTokens(stats.TotalTokens)))
 		lines = append(lines, fmt.Sprintf("Tools: %d · Duration: %s", stats.ToolCount, agentDurationLabel(stats)))
 		if entry := m.agentTranscript(stats.ID); entry != nil && strings.TrimSpace(entry.Text) != "" {
 			lines = append(lines, "Output: "+sanitizeAndTruncateLine(strings.Join(strings.Fields(entry.Text), " "), max(12, width-14)))
@@ -455,7 +452,7 @@ func (m *tuiModel) renderAgentsPanel(width int) string {
 			row := fmt.Sprintf("%s%s · %s · %s", map[bool]string{true: "› ", false: "  "}[i == m.modals.agents.selected], name, status, activity)
 			row = sanitizeAndTruncateLine(row, availWidth)
 			statsLine := fmt.Sprintf("   ctx %s · cache %s · %s · total %s",
-				agentContextLabel(stats), agentCachePercentLabel(stats), agentSpeedLabel(stats), formatTokens(stats.InputTokens+stats.OutputTokens))
+				agentContextLabel(stats), agentCachePercentLabel(stats), agentSpeedLabel(stats), formatTokens(stats.TotalTokens))
 			statsLine = sanitizeAndTruncateLine(statsLine, availWidth)
 			if i == m.modals.agents.selected {
 				lines = append(lines, styleSelectedRow().Render(row))

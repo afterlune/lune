@@ -860,3 +860,14 @@ test('host outcome survives clipped output and overrides apparent exit evidence'
     assert.equal(round.calls[0].failed, ['failed', 'cancelled'].includes(kind))
   }
 })
+
+test('session and agent totals use the committed provider total, never a partial request suffix', () => {
+  const runtime = {task: {status:'idle'}, queue: []}
+  const totals = {requests: 351, measured:351, input:100, output:20, total:140, cached:0, reasoning:0}
+  const record = {request:351, agent_id:'lead/sub', usage:{input_tokens:10, output_tokens:20,total_tokens:30}}
+  const session = {settings:{},sessionUsage:totals,agentUsage:{lead:totals,'lead/sub':{...totals,input:0,output:0,total:85}},usageRequests:[record]}
+  assert.equal(deriveSessionUsageMetrics({session,runtime}).total,140)
+  const agents=deriveAgentSnapshots({session,runtime,timeline:[],liveAgents:[],models:[],taskIsRunning:false})
+  assert.equal(agents[0].totalTokens,140)
+  assert.equal(agents.find(a=>a.id==='lead/sub').totalTokens,85)
+})

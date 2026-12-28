@@ -22,6 +22,7 @@ func TestFooterLiveTokenDiagnostics(t *testing.T) {
 	m.usage.cacheInput = m.usage.totalInputTokens
 	m.usage.cachedTokens = 12750 // 85% cache
 	m.usage.totalOutputTokens = 9500
+	m.usage.totalTokens = 24500
 	m.ensureAgentMetrics("lead").Speed.GenerationTPS = 48.5
 
 	summary := formatContextAndTokenSummary(m, 120)
@@ -69,6 +70,7 @@ func TestContextMetricsUseLatestPromptNotCumulative(t *testing.T) {
 	m.usage.lastInputTokens = 42000
 	m.usage.totalInputTokens = 794000
 	m.usage.totalOutputTokens = 12000
+	m.usage.totalTokens = 806000
 	m.usage.cacheInput = m.usage.totalInputTokens
 	m.usage.cachedTokens = 754300 // ~95%
 	m.ensureAgentMetrics("lead").Speed.GenerationTPS = 20.4
@@ -319,5 +321,38 @@ func TestEffortPickerAuto(t *testing.T) {
 	m.handleSlashCommand("/effort")
 	if m.effortPicker == nil || m.effortPicker.Selected != -1 {
 		t.Fatal("Auto was not restored")
+	}
+}
+func TestFooterUsesAuthoritativeTotal(t *testing.T) {
+	for _, totals := range []core.UsageTotals{{Input: 100, Output: 20, Total: 140}, {Total: 60}} {
+		var u sessionUsage
+		u.applyTotals(totals)
+		if u.totalTokens != totals.Total {
+			t.Errorf("footer total=%d want %d", u.totalTokens, totals.Total)
+		}
+	}
+}
+
+func TestUsageAcrossAgentAndExport(t *testing.T) {
+	m := newTUIModel(nil, nil, "s")
+	totals := core.UsageTotals{Requests: 1, Measured: 1, Input: 100, Output: 20, Total: 140}
+	m.applyUsageSnapshot(core.Session{SessionUsage: totals, AgentUsage: map[string]core.UsageTotals{"lead": totals}})
+	if m.agentMetric("lead").TotalTokens != 140 || !strings.Contains(formatContextAndTokenSummary(m, 0), "Total: 140 tok") {
+		t.Fatal("agent or footer recalculated total")
+	}
+	snap := m.snapshotForExport()
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if _, err := snap.exportJSONL(path, "title", "model", 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Usage map[string]int64 `json:"token_usage"`
+	}
+	if json.NewDecoder(strings.NewReader(string(data))).Decode(&meta) != nil || meta.Usage["total_tokens"] != 140 {
+		t.Fatal("missing submitted total")
 	}
 }

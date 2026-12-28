@@ -570,6 +570,7 @@ func TestStatusTableUsageFormatting(t *testing.T) {
 	m.usage.cacheInput = 12450
 	m.usage.cachedTokens = 8192
 	m.usage.totalOutputTokens = 3210
+	m.usage.totalTokens = 16000
 	m.usage.reasoningTokens = 512
 
 	table := m.renderStatusTable()
@@ -582,7 +583,7 @@ func TestStatusTableUsageFormatting(t *testing.T) {
 	if !strings.Contains(table, "Total Tokens:   in: 12,450 (cached: 8,192)") {
 		t.Errorf("expected formatted token totals, got: %s", table)
 	}
-	if !strings.Contains(table, "out: 3,210 (reasoning: 512)") {
+	if !strings.Contains(table, "out: 3,210 (reasoning: 512)") || !strings.Contains(table, "total: 16,000") {
 		t.Errorf("expected formatted output & reasoning tokens, got: %s", table)
 	}
 }

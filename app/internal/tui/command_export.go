@@ -161,10 +161,10 @@ func (m *exportSnapshot) exportMarkdown(targetPath, title, modelName string, use
 	sb.WriteString(fmt.Sprintf("- **Workspace:** `%s`\n", m.workspace))
 	sb.WriteString(fmt.Sprintf("- **Model:** `%s`\n", modelName))
 	sb.WriteString(fmt.Sprintf("- **Exported At:** %s\n", time.Now().Format(time.RFC3339)))
-	if m.usage.totalInputTokens > 0 || m.usage.totalOutputTokens > 0 {
-		sb.WriteString(fmt.Sprintf("- **Token Usage:** %s in (cached: %s) · %s out (reasoning: %s)\n",
-			formatTokens(m.usage.totalInputTokens), formatTokens(m.usage.cachedTokens),
-			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
+	if m.usage.totalTokens > 0 {
+		sb.WriteString(fmt.Sprintf("- **Token Usage:** %s in (cached: %s) · %s out (reasoning: %s) · %s total\n",
+			formatTokens(m.usage.totalInputTokens), m.usage.cachedLabel(),
+			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens), formatTokens(m.usage.totalTokens)))
 	}
 	sb.WriteString(fmt.Sprintf("- **Statistics:** %d user turn(s) · %d assistant message(s) · %d tool execution(s)\n",
 		userTurns, assistantCount, toolCount))
@@ -229,6 +229,7 @@ func (m *exportSnapshot) exportJSONL(targetPath, title, modelName string, userTu
 		"model":       modelName,
 		"exported_at": time.Now().Format(time.RFC3339),
 		"token_usage": map[string]int64{
+			"total_tokens": m.usage.totalTokens, "cache_input_tokens": m.usage.cacheInput,
 			"input_tokens":     m.usage.totalInputTokens,
 			"cached_tokens":    m.usage.cachedTokens,
 			"output_tokens":    m.usage.totalOutputTokens,
@@ -446,9 +447,9 @@ pre {
 	sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Model:</strong> %s</div>\n", html.EscapeString(modelName)))
 	sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Workspace:</strong> <code>%s</code></div>\n", html.EscapeString(m.workspace)))
 	sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Exported:</strong> %s</div>\n", time.Now().Format("2006-01-02 15:04:05")))
-	if m.usage.totalInputTokens > 0 || m.usage.totalOutputTokens > 0 {
-		sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Token Usage:</strong> %s in · %s out</div>\n",
-			formatTokens(m.usage.totalInputTokens), formatTokens(m.usage.totalOutputTokens)))
+	if m.usage.totalTokens > 0 {
+		sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Token Usage:</strong> %s in · %s out · %s total</div>\n",
+			formatTokens(m.usage.totalInputTokens), formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.totalTokens)))
 	}
 	sb.WriteString(fmt.Sprintf("<div class=\"meta-item\"><strong>Turns / Tools:</strong> %d turns · %d tools</div>\n",
 		userTurns, toolCount))

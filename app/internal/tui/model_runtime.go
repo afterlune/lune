@@ -124,11 +124,7 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 		}
 	} else if m.usage.seededSessionUsage {
 		stats := m.ensureAgentMetrics("lead")
-		stats.InputTokens = saved.SessionUsage.Input
-		stats.OutputTokens = saved.SessionUsage.Output
-		stats.CachedTokens = saved.SessionUsage.Cached
-		stats.CacheInput = saved.SessionUsage.CacheInput
-		stats.ReasoningTokens = saved.SessionUsage.Reasoning
+		stats.applyTotals(saved.SessionUsage)
 	}
 
 	last, hasLast := latestLeadUsageRecord(saved.UsageRequests)

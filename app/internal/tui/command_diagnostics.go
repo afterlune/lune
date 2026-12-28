@@ -85,10 +85,10 @@ func (m *tuiModel) renderStatusTable() string {
 	if m.usage.lastInputTokens > 0 {
 		lines = append(lines, "Last Prompt Cache: "+m.usage.lastCacheLabel())
 	}
-	if m.usage.totalInputTokens > 0 || m.usage.totalOutputTokens > 0 {
-		lines = append(lines, fmt.Sprintf("Total Tokens:   in: %s (cached: %s) · out: %s (reasoning: %s)",
+	if m.usage.totalTokens > 0 {
+		lines = append(lines, fmt.Sprintf("Total Tokens:   in: %s (cached: %s) · out: %s (reasoning: %s) · total: %s",
 			formatTokens(m.usage.totalInputTokens), m.usage.cachedLabel(),
-			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
+			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens), formatTokens(m.usage.totalTokens)))
 	}
 
 	if m.commands != nil && m.sessionID != "" {
@@ -231,9 +231,9 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	if label := m.compactionSettingsLabel(); label != "" {
 		lines = append(lines, "- Auto-compaction: "+label)
 	}
-	lines = append(lines, fmt.Sprintf("- Session Cumulative Tokens: in: %s (cached: %s) · out: %s (reasoning: %s)",
+	lines = append(lines, fmt.Sprintf("- Session Cumulative Tokens: in: %s (cached: %s) · out: %s (reasoning: %s) · total: %s",
 		formatTokens(m.usage.totalInputTokens), m.usage.cachedLabel(),
-		formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
+		formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens), formatTokens(m.usage.totalTokens)))
 	if m.usage.lastInputTokens > 0 {
 		lines = append(lines, "- Last prompt cache: "+m.usage.lastCacheLabel())
 		if m.usage.lastRequestID != "" {

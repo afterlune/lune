@@ -163,7 +163,7 @@ func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMod
 			fmt.Fprintf(stdout, "Orchestrator: %s (%s)\n", cleanCLIInlineText(lead.Profile), settings.StoredEffort(lead.Effort))
 		}
 		usage := saved.SessionUsage
-		fmt.Fprintf(stdout, "Session tokens: %d input (%s cached), %d output; %d model requests\n", usage.Input, cacheCountLabel(usage), usage.Output, usage.Requests)
+		fmt.Fprintf(stdout, "Session tokens: %d input (%s cached), %d output, %d total, %d model requests\n", usage.Input, cacheCountLabel(usage), usage.Output, usage.Total, usage.Requests)
 	}
 }
 
@@ -354,6 +354,7 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 		fmt.Fprintln(stdout, "Token Usage:")
 		fmt.Fprintf(stdout, "  Input:       %d (cached: %s)\n", s.SessionUsage.Input, cacheCountLabel(s.SessionUsage))
 		fmt.Fprintf(stdout, "  Output:      %d (reasoning: %d)\n", s.SessionUsage.Output, s.SessionUsage.Reasoning)
+		fmt.Fprintf(stdout, "  Total:       %d\n", s.SessionUsage.Total)
 	}
 }
 
@@ -387,7 +388,7 @@ func latestMainUsage(saved core.Session) (core.UsageRecord, bool) {
 }
 
 func cacheCountLabel(usage core.UsageTotals) string {
-	if usage.CacheInput != usage.Input {
+	if usage.Input == 0 || usage.CacheInput != usage.Input {
 		return "unknown"
 	}
 	return fmt.Sprint(usage.Cached)
@@ -486,20 +487,20 @@ func handleCoreCLIAgents(client cliCore, runtime cliRuntime, sessionID, line str
 		fmt.Fprintf(stdout, "Agent [%s]:\n", targetAgent)
 		fmt.Fprintf(stdout, "  Role:      worker\n")
 		fmt.Fprintf(stdout, "  Requests:  %d\n", usage.Requests)
-		fmt.Fprintf(stdout, "  Tokens:    %d in (%s cached), %d out (%d reasoning)\n",
-			usage.Input, cacheCountLabel(usage), usage.Output, usage.Reasoning)
+		fmt.Fprintf(stdout, "  Tokens:    %d in (%s cached), %d out (%d reasoning), %d total\n",
+			usage.Input, cacheCountLabel(usage), usage.Output, usage.Reasoning, usage.Total)
 		return
 	}
 
 	fmt.Fprintf(stdout, "Session Agents (current task: %s):\n", taskStatus)
-	fmt.Fprintf(stdout, "  - [lead] Main Agent (role: lead, requests: %d, in: %d, out: %d)\n",
-		leadUsage.Requests, leadUsage.Input, leadUsage.Output)
+	fmt.Fprintf(stdout, "  - [lead] Main Agent (role: lead, requests: %d, in: %d, out: %d, total: %d)\n",
+		leadUsage.Requests, leadUsage.Input, leadUsage.Output, leadUsage.Total)
 
 	for id, usage := range saved.AgentUsage {
 		if id == "lead" {
 			continue
 		}
-		fmt.Fprintf(stdout, "  - [%s] Subagent (requests: %d, in: %d, out: %d)\n",
-			id, usage.Requests, usage.Input, usage.Output)
+		fmt.Fprintf(stdout, "  - [%s] Subagent (requests: %d, in: %d, out: %d, total: %d)\n",
+			id, usage.Requests, usage.Input, usage.Output, usage.Total)
 	}
 }

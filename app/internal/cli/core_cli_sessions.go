@@ -112,10 +112,10 @@ func handleCoreCLIExport(client cliCore, sessionID, line string, stdout, stderr 
 		sb.WriteString(fmt.Sprintf("- **Workspace:** `%s`\n", workspace))
 		sb.WriteString(fmt.Sprintf("- **Model:** `%s`\n", model))
 		sb.WriteString(fmt.Sprintf("- **Exported At:** %s\n", time.Now().Format(time.RFC3339)))
-		if saved.SessionUsage.Input > 0 || saved.SessionUsage.Output > 0 {
-			sb.WriteString(fmt.Sprintf("- **Token Usage:** %d in (cached: %d) · %d out (reasoning: %d)\n",
-				saved.SessionUsage.Input, saved.SessionUsage.Cached,
-				saved.SessionUsage.Output, saved.SessionUsage.Reasoning))
+		if saved.SessionUsage.Total > 0 {
+			sb.WriteString(fmt.Sprintf("- **Token Usage:** %d in (cached: %s) · %d out (reasoning: %d) · %d total\n",
+				saved.SessionUsage.Input, cacheCountLabel(saved.SessionUsage),
+				saved.SessionUsage.Output, saved.SessionUsage.Reasoning, saved.SessionUsage.Total))
 		}
 		sb.WriteString("\n---\n\n")
 
@@ -208,8 +208,8 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 	sb.WriteString(fmt.Sprintf("<div><strong>Workspace:</strong> <code>%s</code></div>\n", html.EscapeString(workspace)))
 	sb.WriteString(fmt.Sprintf("<div><strong>Model:</strong> %s</div>\n", html.EscapeString(model)))
 	sb.WriteString(fmt.Sprintf("<div><strong>Exported:</strong> %s</div>\n", time.Now().Format("2006-01-02 15:04:05")))
-	if saved.SessionUsage.Input > 0 || saved.SessionUsage.Output > 0 {
-		sb.WriteString(fmt.Sprintf("<div><strong>Tokens:</strong> %d in · %d out</div>\n", saved.SessionUsage.Input, saved.SessionUsage.Output))
+	if saved.SessionUsage.Total > 0 {
+		sb.WriteString(fmt.Sprintf("<div><strong>Tokens:</strong> %d in · %d out · %d total</div>\n", saved.SessionUsage.Input, saved.SessionUsage.Output, saved.SessionUsage.Total))
 	}
 	sb.WriteString("</div>\n</div>\n\n")
 

@@ -112,6 +112,7 @@ type agentRuntimeMetrics struct {
 	Provider             string
 	Model                string
 	ContextWindow        int64
+	TotalTokens          int64
 	InputTokens          int64
 	EstimatedInputTokens int64
 	OutputTokens         int64

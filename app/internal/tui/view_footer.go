@@ -106,7 +106,7 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 
 	speedStr := agentSpeedLabel(m.agentMetrics["lead"])
 
-	totalToks := m.usage.totalTokens()
+	totalToks := m.usage.totalTokens
 	totalStr := fmt.Sprintf("Total: %s tok", formatCompactTokens(totalToks))
 
 	full := fmt.Sprintf("%s · %s · %s · %s", ctxStr, cacheStr, speedStr, totalStr)

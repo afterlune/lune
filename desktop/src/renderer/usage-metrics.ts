@@ -94,7 +94,7 @@ export function deriveSessionUsageMetrics(params: {
   const output = usage?.output ?? 0
   const cached = usage?.cached ?? 0
   const reasoning = usage?.reasoning ?? 0
-  const total = usage ? (usage.total > 0 ? usage.total : input + output) : 0
+  const total = usage?.total ?? 0
   const cachePct = cachePercent(usage)
   const latestLead = latestLeadUsageRecord(session?.usageRequests)
   const leadInput = latestLead
