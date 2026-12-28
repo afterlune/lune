@@ -62,11 +62,8 @@ type Implementation struct {
 
 // Host abstracts the generic Core methods used by ImplementPlan.
 type Host interface {
-	GetSession(ctx context.Context, id string) (core.Session, error)
+	IdleTurnSource(ctx context.Context, id string) (core.Session, string, error)
 	TurnResult(ctx context.Context, sessionID, executionID string) (storage.TurnResult, bool, error)
-	RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]storage.RuntimeEvent, error)
-	QueuedTurns(ctx context.Context, sessionID string) ([]storage.QueuedTurn, error)
-	IsSessionRunning(sessionID string) bool
 	PermissionMode() core.PermissionMode
 	PermissionProvider() permissions.Provider
 	LookupSubmission(context.Context, string, string, []byte) (core.TurnSubmission, bool, error)
@@ -217,41 +214,9 @@ func validatePlanSource(ctx context.Context, host Host, sessionID, executionID s
 	if plan == nil {
 		return nil, core.Session{}, ErrPlanUnavailable
 	}
-	source, err := host.GetSession(ctx, sessionID)
+	source, latest, err := host.IdleTurnSource(ctx, sessionID)
 	if err != nil {
 		return nil, core.Session{}, err
-	}
-	if host.IsSessionRunning(sessionID) {
-		return nil, core.Session{}, core.ErrSessionBusy
-	}
-	queued, err := host.QueuedTurns(ctx, sessionID)
-	if err != nil {
-		return nil, core.Session{}, err
-	}
-	if len(queued) > 0 {
-		return nil, core.Session{}, core.ErrSessionBusy
-	}
-
-	var latest string
-	var cursor int64
-	for {
-		events, err := host.RuntimeEventsAfter(ctx, sessionID, cursor, 200)
-		if err != nil {
-			return nil, core.Session{}, err
-		}
-		for _, event := range events {
-			cursor = event.Cursor
-			var decoded core.Event
-			if err := json.Unmarshal(event.Payload, &decoded); err != nil {
-				return nil, core.Session{}, fmt.Errorf("decode session event: %w", err)
-			}
-			if decoded.Kind == core.EventTaskFinished || decoded.Kind == core.EventTaskDiscarded {
-				latest = decoded.ExecutionID
-			}
-		}
-		if len(events) < 200 {
-			break
-		}
 	}
 	if latest != executionID {
 		return nil, core.Session{}, ErrPlanOutdated

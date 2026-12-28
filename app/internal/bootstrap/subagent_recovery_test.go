@@ -24,6 +24,22 @@ type receiptFailureStore struct {
 	suffix string
 }
 
+func (s *receiptFailureStore) Create(ctx context.Context, snap storage.Snapshot) error {
+	var data struct{ Delegation *struct{ SessionID string } }
+	if err := json.Unmarshal(snap.Data, &data); err != nil {
+		return err
+	}
+	if data.Delegation != nil && (s.suffix == "reserved" || s.suffix == "created") && s.failed.CompareAndSwap(false, true) {
+		if s.suffix == "created" {
+			if err := s.SessionStore.Create(ctx, snap); err != nil {
+				return err
+			}
+		}
+		return errors.New("child creation interrupted")
+	}
+	return s.SessionStore.Create(ctx, snap)
+}
+
 func (s *receiptFailureStore) SaveToolInvocationOutput(c context.Context, r, i, status string, out json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	if strings.HasSuffix(i, s.suffix) && s.failed.CompareAndSwap(false, true) {
 		return errors.New("simulated receipt write failure")
@@ -50,7 +66,7 @@ func (t *countingWriteTool) Run(ctx context.Context, args json.RawMessage) tool.
 }
 
 func TestSubagentReceipts(t *testing.T) {
-	for _, scenario := range []string{"inner", "outer", "discard", "shutdown", "cancel", "nested"} {
+	for _, scenario := range []string{"inner", "outer", "discard", "shutdown", "cancel", "nested", "reserved", "created"} {
 		t.Run(scenario, func(t *testing.T) { testSubagentReceipts(t, scenario) })
 	}
 }
@@ -73,6 +89,10 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 	store := &receiptFailureStore{SessionStore: memory.NewSessionStore(), suffix: ":inner"}
 	if scenario == "outer" {
 		store.suffix = ":outer"
+	}
+	creating := scenario == "reserved" || scenario == "created"
+	if creating {
+		store.suffix = scenario
 	}
 	w := &countingWriteTool{}
 	cfg := Config{
@@ -142,7 +162,11 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 		if scenario == "outer" {
 			wantErr = core.ErrToolInvocationPersistence
 		}
-		if !errors.Is(err, wantErr) || result.Status != core.TaskPaused || !store.failed.Load() || w.calls.Load() != 1 {
+		var expected int32 = 1
+		if creating {
+			expected = 0
+		}
+		if !errors.Is(err, wantErr) || result.Status != core.TaskPaused || !store.failed.Load() || w.calls.Load() != expected {
 			t.Fatalf("parent %v err %v writes %d", result.Status, err, w.calls.Load())
 		}
 		if err := rt.Close(ctx); err != nil {
@@ -171,6 +195,12 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 		t.Fatalf("child link missing: %v", err)
 	}
 	for _, link := range links {
+		if creating {
+			_, err := store.Get(ctx, link.SessionID, cfg.Workspace)
+			if scenario == "reserved" && !errors.Is(err, storage.ErrNotFound) || scenario == "created" && err != nil {
+				t.Fatal("wrong child creation boundary", err)
+			}
+		}
 		if _, err := rt.OpenSessionRuntime(ctx, link.SessionID); err == nil {
 			t.Fatal("opened managed child independently")
 		}
@@ -187,7 +217,7 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 		return
 	}
 	requests, err := parent.PendingRequests(ctx)
-	if scenario == "outer" {
+	if scenario == "outer" || creating {
 		if err != nil || len(requests) != 0 {
 			t.Fatalf("unexpected recovery %v: %v", requests, err)
 		}

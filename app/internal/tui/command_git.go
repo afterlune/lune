@@ -167,5 +167,5 @@ func (m *tuiModel) handleReviewMaterials(msg reviewMaterialsMsg) (tea.Model, tea
 		return m, nil
 	}
 	prompt := workspacereview.Prompt(msg.materials, msg.targetPath)
-	return m.submitTurnWithOptions(prompt, core.PermissionReadOnly, false, false)
+	return m.submitTurnWithOptions(prompt, core.PermissionReadOnly, false, strings.TrimSpace("/review "+msg.targetPath))
 }

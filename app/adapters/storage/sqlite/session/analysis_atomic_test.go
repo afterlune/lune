@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
 func TestAnalysisMetadataRollsBackWhenQueueInsertFails(t *testing.T) {

@@ -333,11 +333,11 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m, restoreWatchdogCmd(msg.generation)
 
 	case turnSubmittedMsg:
-		if (msg.sessionID != "" && msg.sessionID != m.sessionID) || !m.matchesBinding(msg.bindingGeneration) {
-			return m, nil
-		}
 		if msg.err == nil {
 			msg.pending.acknowledged()
+		}
+		if (msg.sessionID != "" && msg.sessionID != m.sessionID) || !m.matchesBinding(msg.bindingGeneration) {
+			return m, nil
 		}
 		if msg.countedSubmission {
 			m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
@@ -347,8 +347,12 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				for i := range m.entries {
 					if m.entries[i].ID == msg.entryID && (m.entries[i].Kind == KindQueued || m.entries[i].Kind == KindUser) {
 						if m.input.composer.Value() == "" && (msg.pending != nil || errors.Is(msg.err, core.ErrTaskPaused)) {
+							draft := m.entries[i].Text
+							if msg.pending != nil {
+								draft = msg.pending.Text
+							}
 							msg.pending.acknowledged()
-							m.input.composer.SetValue(m.entries[i].Text)
+							m.input.composer.SetValue(draft)
 						}
 						m.entries = append(m.entries[:i], m.entries[i+1:]...)
 						m.view.invalidateBlocks()

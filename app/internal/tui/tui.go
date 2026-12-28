@@ -79,13 +79,11 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	}
 
 	var sessionID string
-	var sessionTitle string
 
 	if opts.SessionID != "" {
 		targetID := ""
 		if s, err := client.GetSession(ctx, opts.SessionID); err == nil {
 			targetID = s.ID
-			sessionTitle = s.Title
 		} else {
 			sessions, err := client.ListSessions(ctx, 100, false)
 			if err != nil {
@@ -104,12 +102,14 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 				return fmt.Errorf("session prefix %q is ambiguous (%d matches)", opts.SessionID, len(matches))
 			}
 			targetID = matches[0].ID
-			sessionTitle = matches[0].Title
 		}
 		sessionID = targetID
 	}
 
-	pendingDir := filepath.Join(client.StateDir(), "pending-input")
+	var pendingDir string
+	if client.StateDir() != "" {
+		pendingDir = filepath.Join(client.StateDir(), "pending-input")
+	}
 	pending, recoveredID, pendingErr := recoverSubmission(ctx, client, pendingDir, sessionID)
 	if pending != nil {
 		defer pending.release()
@@ -193,9 +193,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	if settingsErr != nil {
 		model.addSystemEntry("Could not load the saved TUI theme; using `auto`: " + settingsErr.Error())
 	}
-	if sessionTitle != "" {
-		model.sessionTitle = sessionTitle
-	}
+
 	if opts.PlanMode {
 		model.planMode = true
 	}

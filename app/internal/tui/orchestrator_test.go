@@ -149,6 +149,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 			if m.activePlanReview == nil || implCmd != nil || !m.planMode {
 				t.Fatal("manual review skipped")
 			}
+			testPendingPlanReconnection(t, ctx, m, id)
 		} else {
 			if implCmd == nil || m.activePlanReview != nil || m.planMode {
 				t.Fatal("automatic handoff missing")
@@ -196,5 +197,55 @@ func TestOrchestratorSkipsReplayedOrPendingPlans(t *testing.T) {
 				t.Fatal("unexpected auto execution")
 			}
 		})
+	}
+}
+
+// Exercise both sides of admission. Reopening the UI must not confirm a
+// pending plan or repeat an implementation accepted before the disconnect.
+func testPendingPlanReconnection(t *testing.T, ctx context.Context, m *tuiModel, id string) {
+	t.Helper()
+	m.pendingDir = t.TempDir()
+	draft := &pendingSubmission{PlanExecution: id, Mode: plan.ImplementNewContext, Digest: plan.SubmissionDigest(m.sessionID, id, plan.ImplementNewContext)}
+	if err := m.stageSubmission(draft); err != nil {
+		t.Fatal(err)
+	}
+	draft.release()
+	recovered, target, err := recoverSubmission(ctx, m.client, m.pendingDir, "")
+	if err != nil || target != m.sessionID || recovered == nil {
+		t.Fatal("plan draft lost", target, err)
+	}
+	defer recovered.release()
+	reopened := newTUIModel(m.client, m.runtime, target)
+	reopened.pendingDir = m.pendingDir
+	if err := reopened.restoreSubmission(ctx, recovered); err != nil || reopened.activePlanReview == nil || reopened.activePlanReview.Selected != 1 || reopened.activePlanReview.ExecutionID != id || reopened.activePlanReview.Text != m.activePlanReview.Text {
+		t.Fatal("plan confirmation was not restored", err)
+	}
+	if jobs, err := m.client.QueuedTurns(ctx, target); err != nil || len(jobs) != 0 {
+		t.Fatal("plan auto-submitted", err)
+	}
+	_, cmd := reopened.resolveActivePlanReview()
+	if cmd == nil {
+		t.Fatal("missing confirmation command")
+	}
+	result := cmd().(planImplementedMsg)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	pending, target, err := recoverSubmission(ctx, m.client, m.pendingDir, "")
+	if err != nil || pending == nil || pending.Text != "" || pending.PlanExecution != "" || target == m.sessionID || target != result.impl.SessionID {
+		t.Fatal("accepted plan did not reconnect to target", target, err)
+	}
+	defer pending.release()
+	rt, err := m.client.OpenSessionRuntime(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	if done, err := rt.WaitTurn(ctx, result.impl.Submission.ExecutionID); err != nil || done.Status != core.TaskCompleted {
+		t.Fatal(done.Status, err)
+	}
+	attached := newTUIModel(m.client, rt, target)
+	if err := attached.restoreSubmission(ctx, pending); err != nil || attached.activePlanReview != nil || attached.input.composer.Value() != "" {
+		t.Fatal("replayed plan", err)
 	}
 }

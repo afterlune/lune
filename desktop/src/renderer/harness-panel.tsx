@@ -384,6 +384,7 @@ export function HarnessPanel({
             client={client}
             sessionId={activeSession.id}
             goal={runtime.goal ?? null}
+            sessionPaused={runtime.task.status === 'paused'}
             sessionBusy={runtime.task.status === 'running' || runtime.task.status === 'queued' || runtime.task.status === 'paused' || runtime.queue.length > 0}
             onUpdated={onRefreshState}
           />
@@ -642,6 +643,7 @@ function GoalInspector({
   sessionId,
   goal,
   sessionBusy,
+  sessionPaused,
   onUpdated,
 }: {
   client: RuntimeClient
@@ -649,6 +651,7 @@ function GoalInspector({
   goal: Goal | null
   streamBlocked: boolean
   sessionBusy: boolean
+  sessionPaused: boolean
   onUpdated: () => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -786,7 +789,7 @@ function GoalInspector({
                     <span>{t('Pause')}</span>
                   </button>
                 ) : (
-                  <button type="button" className={btnPrimaryCompact} disabled={busy || sessionBusy} onClick={() => void run(async () => { await client.request('goal.resume', { sessionId }) })}>
+                  <button type="button" className={btnPrimaryCompact} disabled={busy || (sessionBusy && !sessionPaused)} onClick={() => void run(async () => { await client.request('goal.resume', { sessionId }) })}>
                     <Play size={13} aria-hidden="true" />
                     <span>{t('Resume')}</span>
                   </button>

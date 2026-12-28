@@ -12,6 +12,26 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
+// IdleTurnSource reads the settings version and latest receipt without
+// restoring the transcript. Admission rechecks the observed source version.
+func (c *Core) IdleTurnSource(ctx context.Context, id string) (Session, string, error) {
+	source, err := c.SessionMetadata(ctx, id)
+	if err != nil {
+		return Session{}, "", err
+	}
+	view, err := c.readSession(ctx, id, false, storage.ViewQuery{})
+	if err != nil {
+		return Session{}, "", err
+	}
+	if view.State.Task.Status != TaskIdle || len(view.State.Queue) != 0 {
+		return Session{}, "", ErrSessionBusy
+	}
+	if view.LastResult == nil {
+		return source, "", nil
+	}
+	return source, view.LastResult.ExecutionID, nil
+}
+
 // DerivedTurn starts work from a versioned source session. A new session
 // inherits settings only, never grants, history, or approval decisions.
 type DerivedTurn struct {
@@ -39,12 +59,18 @@ func (c *Core) SubmitDerivedTurn(ctx context.Context, source Session, request Tu
 // LookupSubmission only reads a durable receipt. It never starts a task.
 func (c *Core) LookupSubmission(ctx context.Context, source, id string, digest []byte) (TurnSubmission, bool, error) {
 	var sub TurnSubmission
+	if c == nil || ctx == nil || source == "" || id == "" || len(digest) == 0 {
+		return sub, false, errors.New("source and submission identity required")
+	}
 	data, found, err := c.queue.store.TurnSubmission(ctx, source, id, digest)
 	if err != nil || !found {
 		return sub, false, err
 	}
 	if err := json.Unmarshal(data, &sub); err != nil {
 		return TurnSubmission{}, false, fmt.Errorf("decode saved turn submission: %w", err)
+	}
+	if sub.ExecutionID == "" || sub.QueueID == "" {
+		return TurnSubmission{}, false, errors.New("invalid submission receipt")
 	}
 	if sub.SessionID != "" && sub.SessionID != source {
 		if _, err := c.sessions.Header(ctx, sub.SessionID, c.workspace); err != nil {
@@ -303,6 +329,24 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
 	submission, duplicate, err := c.queue.admit(ctx, c.workspace, queuedTurn, stored.SteerParentExecutionID, request, opts)
+	if err != nil && submissionID != "" {
+		// Commit can succeed without returning an acknowledgement. Reconcile
+		// by receipt before reporting failure or allowing a caller to retry.
+		owner := sessionID
+		if opts.source != nil {
+			owner = opts.source.SessionID
+		}
+		prior, found, readErr := c.LookupSubmission(context.WithoutCancel(ctx), owner, submissionID, digest)
+		if readErr != nil {
+			return TurnSubmission{}, nil, errors.Join(err, readErr)
+		}
+		if found {
+			if prior.ExecutionID != executionID {
+				return prior, nil, nil
+			}
+			submission, err = prior, nil
+		}
+	}
 	if err != nil || duplicate {
 		return submission, nil, err
 	}

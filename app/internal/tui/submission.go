@@ -46,7 +46,16 @@ func (m *tuiModel) stageSubmission(p *pendingSubmission) error {
 		return err
 	}
 	temp := p.path + ".tmp"
-	if err = os.WriteFile(temp, data, 0600); err == nil {
+	file, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		p.release()
+		return err
+	}
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	err = errors.Join(err, file.Close())
+	if err == nil {
 		err = os.Rename(temp, p.path)
 	}
 	if err != nil {
@@ -94,6 +103,9 @@ func (m *tuiModel) prepareInput(text string, req *core.TurnRequest, planning boo
 // Reconnect by receipt, without reissuing the original operation. An explicit
 // session selector must never pick up another session's draft.
 func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) (*pendingSubmission, string, error) {
+	if dir == "" {
+		return nil, selected, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, selected, nil
@@ -101,6 +113,7 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 	if err != nil {
 		return nil, selected, err
 	}
+	var problem error
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -121,7 +134,8 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 		}
 		if err != nil || json.Unmarshal(data, p) != nil || entry.Name() != p.ID+".json" || p.Source == "" || len(p.Digest) != sha256.Size {
 			p.release()
-			return nil, selected, errors.New("could not read pending submission")
+			problem = errors.New("could not read pending submission")
+			continue
 		}
 		if selected != "" && selected != p.Source {
 			p.release()
@@ -130,7 +144,8 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 		sub, found, err := c.LookupSubmission(ctx, p.Source, p.ID, p.Digest)
 		if err != nil {
 			p.release()
-			return nil, selected, err
+			problem = err
+			continue
 		}
 		target := p.Source
 		if found {
@@ -141,11 +156,12 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 		}
 		if _, err := c.SessionMetadata(ctx, target); err != nil {
 			p.release()
-			return nil, selected, err
+			problem = err
+			continue
 		}
-		return p, target, nil
+		return p, target, problem
 	}
-	return nil, selected, nil
+	return nil, selected, problem
 }
 
 func (m *tuiModel) restoreSubmission(ctx context.Context, p *pendingSubmission) error {

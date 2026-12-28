@@ -407,3 +407,36 @@ func TestUnsentSubmissionRecovery(t *testing.T) {
 		t.Fatal("draft was submitted", err)
 	}
 }
+
+func TestReviewDraftRestoresOnlyCommand(t *testing.T) {
+	client := newLazySessionTestCore(t)
+	s, err := client.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := client.OpenSessionRuntime(t.Context(), s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close(context.Background())
+	m := newTUIModel(client, r, s.ID)
+	m.pendingDir = t.TempDir()
+	_, submit := m.handleReviewMaterials(reviewMaterialsMsg{bindingGeneration: m.bindingGeneration, changed: true, targetPath: "main.go", materials: "private patch body"})
+	if submit == nil {
+		t.Fatal("no submission")
+	}
+	m.boundCancel()
+	commands := submit().(tea.BatchMsg)
+	msg := commands[len(commands)-1]().(turnSubmittedMsg)
+	if msg.err == nil || msg.pending == nil {
+		t.Fatal("expected unsubmitted review")
+	}
+	data, err := os.ReadFile(msg.pending.path)
+	if err != nil || strings.Contains(string(data), "private patch body") {
+		t.Fatal("stored review materials", err)
+	}
+	m.Update(msg)
+	if got := m.input.composer.Value(); got != "/review main.go" {
+		t.Fatal("review command not restored")
+	}
+}
