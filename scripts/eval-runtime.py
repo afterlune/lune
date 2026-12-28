@@ -58,6 +58,7 @@ CASES = {
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host/tool": ["TerminalCommandStatus"],
     "internal/host": [
+        "DeviceClassRegistration", "DevicePermissions", "DeviceApprovalRecovery", "DeviceRecoveryBindsOriginalTarget",
         "AtomicSessionSettingEdits", "ReleasingOldTaskPreservesNewAttemptAndParent", "FinishingTaskDoesNotClearNextSessionTaskCancellation",
         "FailedOutcomeCommitStopsDrainUntilSessionReopens", "PausedTaskResumeUsesCheckpointModelAndEffort", "RecoveryWaiterSurvivesAttemptRelease",
         "AgentUsageTotalsOutliveRecentRequestLimit", "ExternalWaitFailureSettlesOnce", "FailedToolProjectionAfterReceiptCleanup", "OnAgentUsageContextEmitsRequestDurationMs", "TaskProjectionNeverRevivesReleasedClaim",
@@ -75,7 +76,8 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["DerivedTurnCommit", "AnalysisMetadataRollsBackWhenQueueInsertFails", "PausedOwnerAdmission",
+    "internal/host/internal/tool": ["KernelRegistryOverrideAndAtomicRestore", "KernelRegistryFallbackOwnerAndStreamRead", "AuthorizedTargetSurvivesConcurrentReplacement"],
+    "adapters/storage/sqlite/session": ["ToolInvocationUnknownOutcomeRequiresExplicitResolution", "DerivedTurnCommit", "AnalysisMetadataRollsBackWhenQueueInsertFails", "PausedOwnerAdmission",
         "TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "ToolReplyAtomicSettlement", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",

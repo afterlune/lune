@@ -8,7 +8,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-func TestMetadataValid(t *testing.T) {
+func TestBuiltinPermissionClasses(t *testing.T) {
 	for _, cls := range []PermissionClass{
 		PermissionSessionControl,
 		PermissionWorkspaceRead,
@@ -16,11 +16,11 @@ func TestMetadataValid(t *testing.T) {
 		PermissionCommand,
 		PermissionNetwork,
 	} {
-		if !(Metadata{PermissionClass: cls}).Valid() {
+		if !cls.Builtin() {
 			t.Fatalf("expected %q to be valid", cls)
 		}
 	}
-	if (Metadata{PermissionClass: "invalid"}).Valid() {
+	if PermissionClass("invalid").Builtin() {
 		t.Fatal("expected invalid permission class to be rejected")
 	}
 }

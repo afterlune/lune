@@ -192,8 +192,8 @@ func (c *Core) runningChild(ctx context.Context, record storage.ToolInvocation) 
 	if record.Status != storage.ToolInvocationRunning {
 		return nil, nil
 	}
-	meta, _ := c.registry.ToolMetadata(record.Name)
-	if !meta.Delegates {
+	binding := c.registry.RecoveryBinding(recoveryContext(ctx, record), record.Name, record.Arguments)
+	if !binding.Delegates || binding.Fingerprint != record.TargetFingerprint {
 		return nil, nil
 	}
 	links, err := c.childLinks(ctx, record.SessionID)

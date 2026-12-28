@@ -43,8 +43,8 @@ func (s *Store) ForkPausedTask(ctx context.Context, f storage.PausedFork) error 
 		return fmt.Errorf("initialize fork budget: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tool_invocations(
-		run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
-	) SELECT ?, invocation_id, ?, ?, agent_id, call_id, name, arguments, status, output, updated_at
+		`+invocationColumns+`
+	) SELECT ?, invocation_id, ?, ?, agent_id, call_id, name, arguments, target_fingerprint, retry_allowed, status, output, updated_at
 		FROM tool_invocations WHERE session_id = ? AND run_id = ? AND execution_id = ?`,
 		forkRunID, forkSessionID, forkExecutionID, sourceSessionID, sourceRunID, sourceExecutionID); err != nil {
 		return fmt.Errorf("copy forked task tool receipts: %w", err)

@@ -2,9 +2,11 @@ package tool
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -17,37 +19,63 @@ import (
 // Run executes a named tool with its JSON arguments.
 func (r *Registry) Run(ctx context.Context, name string, arguments json.RawMessage) Result {
 	ctx = r.contextWithPermissionMode(ctx, name)
-	registeredTool, ctx, err := r.authorizedTool(ctx, name, arguments)
+	target, ctx, err := r.authorizedTool(ctx, name, arguments)
 	if err != nil {
 		return Result{Err: err}
 	}
-	metadata, _ := r.ToolMetadata(name)
-	return r.runWithInterceptors(ctx, registeredTool, callIDFromContext(ctx), name, arguments, metadata)
+	return r.runWithInterceptors(ctx, target.tool, callIDFromContext(ctx), name, arguments, target.metadata)
 }
 
-// executionFingerprint binds a session approval to the permission provider and
-// optional tool-supplied implementation fingerprint.
-func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode) string {
-	workspaceIdentity := ""
-	if r != nil {
-		r.mu.RLock()
-		workspaceIdentity = r.workspaceIdentity
-		r.mu.RUnlock()
+// Select once: the group may change while authorization or persistence is in
+// progress. The executor, approval and receipt must describe the same target.
+type executionTarget struct {
+	tool, fallback Tool
+	metadata       modelruntime.ToolMetadata
+	fingerprint    string
+}
+
+func (r *Registry) target(ctx context.Context, name string, args json.RawMessage) executionTarget {
+	r.mu.RLock()
+	t, meta, original := r.tools[name], r.toolMetadata[name], r.overrideDefaults[name]
+	r.mu.RUnlock()
+	if t == nil {
+		return executionTarget{}
 	}
-	fingerprint := ComputeExecutionFingerprint(workspaceIdentity, string(mode))
-	if identified, ok := unwrapPublicTool(registeredTool).(publictool.FingerprintTool); ok {
-		if implementation := identified.ExecutionFingerprint(); implementation != "" {
-			fingerprint += ";implementation=" + implementation
-		}
+	if owner, ok := unwrapPublicTool(original.tool).(publictool.FallbackOwnerTool); ok && owner.OwnsCall(ctx, args) {
+		t, meta.Owner = original.tool, original.owner
 	}
-	return fingerprint + ";provider=" + r.permissions.provider.Fingerprint()
+	impl := unwrapPublicTool(t)
+	typ := reflect.TypeOf(impl)
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	var id string
+	if identified, ok := impl.(publictool.FingerprintTool); ok {
+		id = identified.ExecutionFingerprint()
+	}
+	class := r.permissions.classes[meta.PermissionClass]
+	// Hash a quoted tuple so opaque device IDs cannot alter other fields.
+	key := fmt.Sprintf("%q:%q:%q:%q:%q:%q:%t:%t:%t", name, meta.Owner, typ.PkgPath(), typ.String(), id, meta.PermissionClass, class.ReadOnly, meta.ReadOnly, meta.Delegates)
+	return executionTarget{tool: t, fallback: original.tool, metadata: meta, fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))}
+}
+
+func (t executionTarget) binding(ctx context.Context, args json.RawMessage) ExecutionBinding {
+	b := ExecutionBinding{Fingerprint: t.fingerprint, Delegates: t.metadata.Delegates}
+	if len(args) > 0 && !json.Valid(args) {
+		return b
+	}
+	if t.metadata.ReadOnly {
+		b.RetryAllowed = true
+	} else if idem, ok := unwrapPublicTool(t.tool).(publictool.IdempotentTool); ok {
+		b.RetryAllowed = safeInvokeIdempotentRetry(ctx, idem, args)
+	}
+	return b
 }
 
 type preparedToolAuth struct {
+	executionTarget
 	name        string
-	tool        Tool
 	authTool    publictool.AuthorizableTool
-	metadata    modelruntime.ToolMetadata
 	permissions *permissionSettings
 	ctx         context.Context
 	request     PermissionRequest
@@ -60,19 +88,16 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	if r == nil {
 		return preparedToolAuth{}, errors.New("tool registry is nil")
 	}
-	r.mu.RLock()
-	registeredTool, exists := r.tools[name]
-	metadata := r.toolMetadata[name]
-	permissions := r.permissions
-	fallbackTool := r.overrideDefaults[name].tool
-	r.mu.RUnlock()
+	target := r.target(ctx, name, arguments)
+	registeredTool, metadata, fallbackTool := target.tool, target.metadata, target.fallback
+	if registeredTool == nil {
+		return preparedToolAuth{}, errors.New("unknown tool: " + name)
+	}
 	if ctx.Value(streamReadKey{}) == true && !validStreamRead(registeredTool, metadata, arguments) {
 		return preparedToolAuth{}, ErrDeferStreamRead
 	}
-	if !exists {
-		return preparedToolAuth{}, errors.New("unknown tool: " + name)
-	}
-	profileName := permissionModeFromRegistry(ctx, permissions, metadata)
+	permissions := r.permissions
+	profileName := permissionModeFromRegistry(ctx, permissions)
 	profile, ok := permissions.provider.Resolve(string(profileName))
 	if !ok {
 		return preparedToolAuth{}, fmt.Errorf("unknown permission profile %q", profileName)
@@ -81,11 +106,6 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	ctx = context.WithValue(ctx, resolvedModeKey{}, mode)
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return preparedToolAuth{}, fmt.Errorf("tool %q is currently unavailable", name)
-	}
-	// An overridden built-in tool may reclaim calls for state it already owns
-	// (for example, a command ID started before an override activated).
-	if fallbackOwner, ok := unwrapPublicTool(fallbackTool).(publictool.FallbackOwnerTool); ok && fallbackOwner.OwnsCall(ctx, arguments) {
-		registeredTool = fallbackTool
 	}
 	authTool, _ := unwrapPublicTool(registeredTool).(publictool.AuthorizableTool)
 	if authTool == nil {
@@ -105,7 +125,10 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		}
 	}
 	ctx = withApprovalArgumentNormalizer(ctx, registeredTool)
-	fingerprint := r.executionFingerprint(registeredTool, profileName) + prep.ExtraFingerprint
+	r.mu.RLock()
+	workspace := r.workspaceIdentity
+	r.mu.RUnlock()
+	fingerprint := ComputeExecutionFingerprint(workspace, string(profileName)) + fmt.Sprintf(";provider=%q;target=%s", permissions.provider.Fingerprint(), target.fingerprint) + prep.ExtraFingerprint
 	permissionRequest := PermissionRequest{
 		profileName:                 string(profileName),
 		Tool:                        name,
@@ -120,16 +143,15 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		ordinaryHostRead:            prep.OrdinaryHostRead,
 	}
 	return preparedToolAuth{
-		name:        name,
-		tool:        registeredTool,
-		authTool:    authTool,
-		metadata:    metadata,
-		permissions: permissions,
-		ctx:         ctx,
-		request:     permissionRequest,
-		prep:        prep,
-		pathGrant:   prep.PathGrant,
-		arguments:   arguments,
+		name:            name,
+		executionTarget: target,
+		authTool:        authTool,
+		permissions:     permissions,
+		ctx:             ctx,
+		request:         permissionRequest,
+		prep:            prep,
+		pathGrant:       prep.PathGrant,
+		arguments:       arguments,
 	}, nil
 }
 
@@ -159,7 +181,7 @@ func StreamReadContext(ctx context.Context) context.Context {
 var ErrDeferStreamRead = errors.New("defer read to tool step")
 
 func validStreamRead(t Tool, m modelruntime.ToolMetadata, args json.RawMessage) bool {
-	if m.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || !m.ReadOnly {
+	if m.PermissionClass != publictool.PermissionWorkspaceRead || !m.ReadOnly {
 		return false
 	}
 	sr, ok := unwrapPublicTool(t).(publictool.StreamReadableTool)
@@ -176,29 +198,29 @@ func (r *Registry) streamReadAllowed(ctx context.Context, p preparedToolAuth) bo
 	return clean && p.permissions.evaluateStatic(ctx, p.request).outcome == permissionStaticAllow
 }
 
-func (r *Registry) authorizedTool(ctx context.Context, name string, arguments json.RawMessage) (Tool, context.Context, error) {
+func (r *Registry) authorizedTool(ctx context.Context, name string, arguments json.RawMessage) (executionTarget, context.Context, error) {
 	prepared, err := r.prepareToolAuthorization(ctx, name, arguments)
 	if err != nil {
-		return nil, ctx, err
+		return executionTarget{}, ctx, err
 	}
 	if ctx.Value(streamReadKey{}) == true && !r.streamReadAllowed(prepared.ctx, prepared) {
-		return nil, ctx, ErrDeferStreamRead
+		return executionTarget{}, ctx, ErrDeferStreamRead
 	}
 	// A directory grant may have been saved alongside the approval. It
 	// cannot turn a stale approved operation into a fresh automatic one.
-	if prior, ok := PreapprovedRequestFromContext(ctx); ok && prior.Tool == name && prepared.prep.ExtraFingerprint != "" && prior.Fingerprint != prepared.request.Fingerprint {
-		return nil, ctx, errors.New("approved target changed; review the current target before retrying")
+	if prior, ok := PreapprovedRequestFromContext(ctx); ok && prior.Tool == name && prior.Fingerprint != prepared.request.Fingerprint {
+		return executionTarget{}, ctx, errors.New("approved target changed; review the current target before retrying")
 	}
 	if err := prepared.permissions.authorize(prepared.ctx, prepared.request); err != nil {
-		return nil, prepared.ctx, err
+		return executionTarget{}, prepared.ctx, err
 	}
 	finalCtx, err := r.finalizeAuthorizedContext(prepared)
 	if err != nil {
-		return nil, finalCtx, err
+		return executionTarget{}, finalCtx, err
 	}
 	identity := publictool.CallIdentityFromContext(finalCtx)
 	identity.ToolReadOnly = prepared.metadata.ReadOnly
-	return prepared.tool, publictool.WithCallIdentity(finalCtx, identity), nil
+	return prepared.executionTarget, publictool.WithCallIdentity(finalCtx, identity), nil
 }
 
 func (r *Registry) contextWithPermissionMode(ctx context.Context, name string) context.Context {
@@ -208,11 +230,11 @@ func (r *Registry) contextWithPermissionMode(ctx context.Context, name string) c
 	if _, ok := permissionModeFromContext(ctx); ok {
 		return ctx
 	}
-	metadata, ok := r.ToolMetadata(name)
+	_, ok := r.ToolMetadata(name)
 	if !ok {
 		return ctx
 	}
-	mode := permissionModeFromRegistry(ctx, r.permissions, metadata)
+	mode := permissionModeFromRegistry(ctx, r.permissions)
 	return WithPermissionMode(ctx, string(mode))
 }
 
@@ -240,7 +262,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	ctx = publictool.WithCallIdentity(ctx, identity)
 	started := time.Now()
 	arguments := json.RawMessage(call.Arguments)
-	registeredTool, ctx, permissionErr := r.authorizedTool(ctx, call.Name, arguments)
+	target, ctx, permissionErr := r.authorizedTool(ctx, call.Name, arguments)
 	if permissionErr != nil {
 		if errors.Is(permissionErr, ErrDeferStreamRead) {
 			return model.InputFunctionCallOutput{}, permissionErr
@@ -259,7 +281,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}, false)
 		return callOutput, nil
 	}
-	metadata, _ := r.ToolMetadata(call.Name)
+	registeredTool, metadata := target.tool, target.metadata
 	skipBudget := false
 	if sb, ok := unwrapPublicTool(registeredTool).(publictool.SelfBudgetedTool); ok && sb.SelfBudgetsOutput() {
 		skipBudget = true
@@ -348,7 +370,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	controller := r.callController
 	r.mu.RUnlock()
 	if controller != nil {
-		output, err := controller(ctx, call, execute)
+		output, err := controller(ctx, call, target.binding(ctx, arguments), execute)
 		if err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
@@ -412,31 +434,14 @@ func safeInvokeConcurrencyClassifier(ctx context.Context, classifier publictool.
 	return classifier.IsConcurrencySafe(ctx, args)
 }
 
-// CanRetryAfterUnknown reports whether a tool call whose prior outcome is
-// unknown is safe to retry. Only read-only tools or tools explicitly declaring
-// idempotent retry support may be re-executed after an unknown outcome.
-func (r *Registry) CanRetryAfterUnknown(ctx context.Context, name string, args json.RawMessage) bool {
-	if r == nil {
-		return false
+// RecoveryBinding describes the current target. Only the persisted binding
+// of an earlier call can establish whether it was safe to retry.
+func (r *Registry) RecoveryBinding(ctx context.Context, name string, args json.RawMessage) ExecutionBinding {
+	t := r.target(ctx, name, args)
+	if t.tool == nil || !toolRuntimeAvailable(ctx, t.tool, t.fallback) {
+		return ExecutionBinding{}
 	}
-	r.mu.RLock()
-	registeredTool, exists := r.tools[name]
-	metadata := r.toolMetadata[name]
-	fallbackTool := r.overrideDefaults[name].tool
-	r.mu.RUnlock()
-	if !exists || !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
-		return false
-	}
-	if len(args) > 0 && !json.Valid(args) {
-		return false
-	}
-	if metadata.ReadOnly {
-		return true
-	}
-	if idem, ok := unwrapPublicTool(registeredTool).(publictool.IdempotentTool); ok {
-		return safeInvokeIdempotentRetry(ctx, idem, args)
-	}
-	return false
+	return t.binding(ctx, args)
 }
 
 func safeInvokeIdempotentRetry(ctx context.Context, idem publictool.IdempotentTool, args json.RawMessage) (safe bool) {
@@ -600,19 +605,18 @@ func (r *Registry) observeToolEvent(event ToolEvent) {
 
 // LookupInvocation can only recover plain text results. An interceptor may have
 // transformed the output, so it must not be skipped when reconstructing one.
-func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.RawMessage) (publictool.InvocationResult, bool, error) {
-	if r == nil {
+func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.RawMessage, expected string) (publictool.InvocationResult, bool, error) {
+	if r == nil || expected == "" {
+		return publictool.InvocationResult{}, false, nil
+	}
+	t := r.target(ctx, name, args)
+	if t.fingerprint != expected {
 		return publictool.InvocationResult{}, false, nil
 	}
 	r.mu.RLock()
-	registered := r.tools[name]
-	fallback := r.overrideDefaults[name].tool
 	intercepted := len(r.interceptors) != 0
 	r.mu.RUnlock()
-	if owner, ok := unwrapPublicTool(fallback).(publictool.FallbackOwnerTool); ok && owner.OwnsCall(ctx, args) {
-		registered = fallback
-	}
-	lookup, ok := unwrapPublicTool(registered).(publictool.InvocationLookup)
+	lookup, ok := unwrapPublicTool(t.tool).(publictool.InvocationLookup)
 	if !ok || intercepted {
 		return publictool.InvocationResult{}, false, nil
 	}
@@ -650,7 +654,7 @@ func (r *Registry) RecheckApproval(ctx context.Context, original, mode string, a
 			return "", err
 		}
 	}
-	if next.request.RequireExplicitConfirmation != explicit || next.request.PathGrant != nil && (approval.PathGrant == nil || *next.request.PathGrant != *approval.PathGrant) {
+	if next.fingerprint != old.fingerprint || next.request.RequireExplicitConfirmation != explicit || next.request.PathGrant != nil && (approval.PathGrant == nil || *next.request.PathGrant != *approval.PathGrant) {
 		return "", errors.New("approval scope changed")
 	}
 	approval.Fingerprint = next.request.Fingerprint

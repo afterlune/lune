@@ -12,6 +12,7 @@ import (
 	"github.com/afterlune/lune"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -69,7 +70,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 		// Avoid starting a dispatcher or validating the rest of a non-read batch.
 		// Recheck the concrete implementation and authorization in the worker.
 		meta, ok := r.agent.tools.ToolMetadata(call.Name)
-		if !ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead {
+		if !ok || !meta.ReadOnly || meta.PermissionClass != publictool.PermissionWorkspaceRead {
 			closed = true
 			return nil
 		}

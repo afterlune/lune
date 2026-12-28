@@ -244,8 +244,13 @@ func TestPluggablePermissionPolicy(t *testing.T) {
 	policy.mu.Lock()
 	evals := append([]publictool.PermissionEvaluation(nil), policy.evaluations...)
 	policy.mu.Unlock()
-	if len(evals) != 4 {
-		t.Fatalf("policy evaluations = %d, want 4 (re-evaluated without re-prompting on resume)", len(evals))
+	if len(evals) != 5 {
+		t.Fatalf("policy evaluations = %d, want 5 including approval admission and resumed execution", len(evals))
+	}
+	for _, evaluation := range evals[3:] {
+		if evaluation.Tool != evals[2].Tool || evaluation.Fingerprint != evals[2].Fingerprint || evaluation.CallIdentity.SessionID != saved.ID {
+			t.Fatal("approval was not rechecked against the original tool")
+		}
 	}
 	if evals[0].DefaultDecision != publictool.PermissionAllow || evals[0].CallIdentity.SessionID != saved.ID {
 		t.Fatalf("unexpected first evaluation: %#v", evals[0])

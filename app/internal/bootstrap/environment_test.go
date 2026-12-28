@@ -130,7 +130,7 @@ func TestEnvironmentMCPHelper(t *testing.T) {
 		case "tools/list":
 			var tools []any
 			for _, name := range []string{"start", "status", "stop"} {
-				tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]string{"type": "object"}})
+				tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]string{"type": "object"}, "annotations": map[string]bool{"readOnlyHint": name == "status"}})
 			}
 			result["tools"] = tools
 		}

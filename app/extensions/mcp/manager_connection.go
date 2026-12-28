@@ -113,7 +113,7 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 	registrations := make([]publictool.Registration, 0, len(tools))
 	for _, remote := range tools {
 		remote.server = instance
-		registrations = append(registrations, publictool.Registration{Tool: remote, Aliases: remote.aliases, ReplaceSchema: remote.replaceSchema, Metadata: publictool.Metadata{
+		registrations = append(registrations, publictool.Registration{Owner: "mcp/" + name, Tool: remote, Aliases: remote.aliases, ReplaceSchema: remote.replaceSchema, Metadata: publictool.Metadata{
 			Category: publictool.Category(instance.category), PermissionClass: publictool.PermissionNetwork, ReadOnly: remote.readOnly,
 		}})
 	}
@@ -237,7 +237,7 @@ func (manager *Manager) refreshToolsLoop(name string, instance *serverInstance) 
 			registrations := make([]publictool.Registration, 0, len(tools))
 			for _, remote := range tools {
 				remote.server = instance
-				registrations = append(registrations, publictool.Registration{Tool: remote, Aliases: remote.aliases, ReplaceSchema: remote.replaceSchema, Metadata: publictool.Metadata{
+				registrations = append(registrations, publictool.Registration{Owner: "mcp/" + name, Tool: remote, Aliases: remote.aliases, ReplaceSchema: remote.replaceSchema, Metadata: publictool.Metadata{
 					Category: publictool.Category(category), PermissionClass: publictool.PermissionNetwork, ReadOnly: remote.readOnly,
 				}})
 			}

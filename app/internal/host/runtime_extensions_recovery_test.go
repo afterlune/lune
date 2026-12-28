@@ -9,6 +9,7 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -153,7 +154,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invocationID}
 	executed := false
-	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, tool.ExecutionBinding{}, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
 		return publicmodel.InputFunctionCallOutput{CallID: call.CallID, Output: publicmodel.NewToolOutputText("unexpected execution")}, nil
 	})
@@ -178,11 +179,11 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 			TranscriptOnly: []publicmodel.ContentPart{publicmodel.InputText{Text: "host-only transcript"}},
 		}, nil
 	}
-	firstOutput, err := client.executeToolCall(completedContext, completedCall, execute)
+	firstOutput, err := client.executeToolCall(completedContext, completedCall, tool.ExecutionBinding{}, execute)
 	if err != nil {
 		t.Fatalf("first tool execution: %v", err)
 	}
-	replayedOutput, err := client.executeToolCall(completedContext, completedCall, execute)
+	replayedOutput, err := client.executeToolCall(completedContext, completedCall, tool.ExecutionBinding{}, execute)
 	if err != nil || executions != 1 || replayedOutput.CallID != firstOutput.CallID || len(replayedOutput.TranscriptOnly) != 1 {
 		t.Fatalf("completed tool replay = %#v, calls=%d, err=%v", replayedOutput, executions, err)
 	}
@@ -215,7 +216,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 		SessionID: saved.ID, RunID: runID, ExecutionID: "execution-test", AgentID: "lead", InvocationID: invocationID,
 	})
 	executed := false
-	_, err = client.executeToolCall(identity, call, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	_, err = client.executeToolCall(identity, call, tool.ExecutionBinding{}, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
 		return publicmodel.InputFunctionCallOutput{}, nil
 	})
@@ -246,7 +247,9 @@ func TestSettledOutputRequiresExactOperation(t *testing.T) {
 	if _, ok, err := c.settledOutput(ctx, call); ok || err != nil {
 		t.Fatalf("unstarted: %v %v", ok, err)
 	}
-	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+	intent := toolIntent(who, call)
+	intent.TargetFingerprint = c.registry.RecoveryBinding(ctx, call.Name, intent.Arguments).Fingerprint
+	if _, created, err := c.invocations.StartToolInvocation(ctx, intent); !created || err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := c.settledOutput(ctx, call); ok || err == nil {
@@ -304,7 +307,9 @@ func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {
 	who := publictool.CallIdentity{SessionID: saved.ID, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: "lead", ExecutionID: "exec", InvocationID: "inv"}
 	ctx := publictool.WithCallIdentity(t.Context(), who)
 	call := publicmodel.OutputFunctionCall{CallID: "c", Name: op.name, Arguments: "{}"}
-	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+	intent := toolIntent(who, call)
+	intent.TargetFingerprint = c.registry.RecoveryBinding(ctx, call.Name, intent.Arguments).Fingerprint
+	if _, created, err := c.invocations.StartToolInvocation(ctx, intent); !created || err != nil {
 		t.Fatal(err)
 	}
 	op.pending = true
@@ -347,7 +352,9 @@ func TestVerifiedCommandLookupPublishesExitOnFirstReplay(t *testing.T) {
 	}
 	defer rt.Close(ctx)
 	call := publicmodel.OutputFunctionCall{CallID: "c", Name: op.name, Arguments: "{}"}
-	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+	intent := toolIntent(who, call)
+	intent.TargetFingerprint = c.registry.RecoveryBinding(ctx, call.Name, intent.Arguments).Fingerprint
+	if _, created, err := c.invocations.StartToolInvocation(ctx, intent); !created || err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -373,7 +380,7 @@ func TestUnacknowledgedInputRequiresRecovery(t *testing.T) {
 	ctx := publictool.WithCallIdentity(t.Context(), id)
 	count := 0
 	for range 2 {
-		_, err = client.executeToolCall(ctx, publicmodel.OutputFunctionCall{Name: "command_input", CallID: "call", Arguments: "{}"}, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+		_, err = client.executeToolCall(ctx, publicmodel.OutputFunctionCall{Name: "command_input", CallID: "call", Arguments: "{}"}, tool.ExecutionBinding{}, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 			count++
 			return publicmodel.InputFunctionCallOutput{}, publictool.ErrOutcomeUnknown
 		})

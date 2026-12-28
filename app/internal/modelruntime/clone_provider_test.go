@@ -63,9 +63,6 @@ func TestCloneAndContextHelpers(t *testing.T) {
 		t.Fatal("UsagePurposeFromContext mismatch")
 	}
 
-	if !ToolPermissionWorkspaceRead.Valid() || ToolPermissionClass("bad").Valid() {
-		t.Fatal("unexpected ToolPermissionClass.Valid")
-	}
 }
 
 func TestProviderCatalogAndErrors(t *testing.T) {

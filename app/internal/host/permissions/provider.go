@@ -4,10 +4,14 @@ package permissions
 import (
 	"context"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
-// Mode describes the kernel-enforced ceiling, independently of the profile name.
+// Mode describes the host-enforced ceiling, independently of the profile name.
 type Mode struct {
 	Name, Description            string
 	WriteWorkspace, Unrestricted bool
@@ -19,6 +23,43 @@ type Provider interface {
 	Resolve(string) (Mode, bool)
 	Restrict(requested, limit string) (string, error)
 	Fingerprint() string
+}
+
+// Class names an additional effect declared by a permission provider.
+// ReadOnly permits use in a read-only profile only if the tool is also marked
+// read-only. Authorize is still required for every call.
+type Class struct {
+	Name     tool.PermissionClass
+	ReadOnly bool
+}
+
+// ClassProvider is an optional capability of a Provider. The registry snapshots
+// these declarations once. New classes default to requiring approval.
+// Change Fingerprint when authorization rules change.
+type ClassProvider interface {
+	Provider
+	PermissionClasses() []Class
+}
+
+// Classes returns a private snapshot. Providers cannot redefine built-in classes.
+func Classes(p Provider) (map[tool.PermissionClass]Class, error) {
+	owner, ok := p.(ClassProvider)
+	if !ok {
+		return nil, nil
+	}
+	declared := owner.PermissionClasses()
+	classes := make(map[tool.PermissionClass]Class, len(declared))
+	for _, class := range declared {
+		name := string(class.Name)
+		if name == "" || !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return nil, fmt.Errorf("invalid permission class %q", name)
+		}
+		if _, exists := classes[class.Name]; exists || class.Name.Builtin() {
+			return nil, fmt.Errorf("duplicate or reserved permission class %q", name)
+		}
+		classes[class.Name] = class
+	}
+	return classes, nil
 }
 
 // Default supplies the bundled policy. Its methods are safe for concurrent use.
@@ -79,7 +120,7 @@ func Validate(p Provider) error {
 // Decision supplies the standard decision for each tool class.
 func Decision(name string, class tool.PermissionClass) tool.PermissionDecisionKind {
 	m, ok := (Default{}).Resolve(name)
-	if !ok {
+	if !ok || !class.Builtin() {
 		return tool.PermissionDeny
 	}
 	if m.Unrestricted || class == tool.PermissionWorkspaceRead || class == tool.PermissionSessionControl {

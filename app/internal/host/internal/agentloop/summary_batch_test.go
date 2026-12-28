@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -28,7 +29,7 @@ func (r *largeSummaryReader) Run(context.Context, json.RawMessage) tool.Result {
 
 func TestParallelSummaryInAgentLoop(t *testing.T) {
 	reader := &largeSummaryReader{}
-	registry, err := tool.NewRegistry(toolRegistration(reader, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(reader, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}

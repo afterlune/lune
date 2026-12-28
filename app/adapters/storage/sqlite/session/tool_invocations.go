@@ -34,9 +34,9 @@ func (s *Store) StartToolInvocation(ctx context.Context, invocation ToolInvocati
 	}
 	now := time.Now()
 	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO tool_invocations(
-		run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
-	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`, invocation.RunID, invocation.InvocationID, invocation.SessionID,
-		invocation.ExecutionID, invocation.AgentID, invocation.CallID, invocation.Name, []byte(invocation.Arguments), ToolInvocationRunning, now.UnixNano())
+		`+invocationColumns+`
+	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`, invocation.RunID, invocation.InvocationID, invocation.SessionID,
+		invocation.ExecutionID, invocation.AgentID, invocation.CallID, invocation.Name, []byte(invocation.Arguments), invocation.TargetFingerprint, invocation.RetryAllowed, ToolInvocationRunning, now.UnixNano())
 	if err != nil {
 		return ToolInvocation{}, false, fmt.Errorf("record tool invocation: %w", err)
 	}
@@ -55,23 +55,31 @@ func (s *Store) StartToolInvocation(ctx context.Context, invocation ToolInvocati
 	return stored, created, nil
 }
 
+const invocationColumns = `run_id, invocation_id, session_id, execution_id, agent_id, call_id, name,
+    arguments, target_fingerprint, retry_allowed, status, output, updated_at`
+
+func scanInvocation(row interface{ Scan(...any) error }) (ToolInvocation, error) {
+	var inv ToolInvocation
+	var args, output []byte
+	var updatedAt int64
+	if err := row.Scan(&inv.RunID, &inv.InvocationID, &inv.SessionID, &inv.ExecutionID, &inv.AgentID, &inv.CallID, &inv.Name,
+		&args, &inv.TargetFingerprint, &inv.RetryAllowed, &inv.Status, &output, &updatedAt); err != nil {
+		return ToolInvocation{}, err
+	}
+	inv.Arguments, inv.Output = args, output
+	inv.UpdatedAt = time.Unix(0, updatedAt)
+	return inv, nil
+}
+
 func (s *Store) GetToolInvocation(ctx context.Context, runID, invocationID string) (ToolInvocation, error) {
 	if s == nil || s.db == nil {
 		return ToolInvocation{}, errors.New("session store is not open")
 	}
-	var invocation ToolInvocation
-	var arguments, output []byte
-	var updatedAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
-		FROM tool_invocations WHERE run_id = ? AND invocation_id = ?`, runID, invocationID).
-		Scan(&invocation.RunID, &invocation.InvocationID, &invocation.SessionID, &invocation.ExecutionID, &invocation.AgentID, &invocation.CallID,
-			&invocation.Name, &arguments, &invocation.Status, &output, &updatedAt)
+	invocation, err := scanInvocation(s.db.QueryRowContext(ctx, `SELECT `+invocationColumns+`
+		FROM tool_invocations WHERE run_id = ? AND invocation_id = ?`, runID, invocationID))
 	if err != nil {
 		return ToolInvocation{}, fmt.Errorf("load tool invocation: %w", err)
 	}
-	invocation.Arguments = append(json.RawMessage(nil), arguments...)
-	invocation.Output = append(json.RawMessage(nil), output...)
-	invocation.UpdatedAt = time.Unix(0, updatedAt)
 	return invocation, nil
 }
 
@@ -79,22 +87,14 @@ func (s *Store) GetToolInvocationForSession(ctx context.Context, sessionID, invo
 	if s == nil || s.db == nil {
 		return ToolInvocation{}, errors.New("session store is not open")
 	}
-	var invocation ToolInvocation
-	var arguments, output []byte
-	var updatedAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
-		FROM tool_invocations WHERE session_id = ? AND invocation_id = ? ORDER BY updated_at DESC LIMIT 1`, sessionID, invocationID).
-		Scan(&invocation.RunID, &invocation.InvocationID, &invocation.SessionID, &invocation.ExecutionID, &invocation.AgentID, &invocation.CallID,
-			&invocation.Name, &arguments, &invocation.Status, &output, &updatedAt)
+	invocation, err := scanInvocation(s.db.QueryRowContext(ctx, `SELECT `+invocationColumns+`
+		FROM tool_invocations WHERE session_id = ? AND invocation_id = ? ORDER BY updated_at DESC LIMIT 1`, sessionID, invocationID))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ToolInvocation{}, storage.ErrNotFound
 		}
 		return ToolInvocation{}, fmt.Errorf("load tool invocation for session: %w", err)
 	}
-	invocation.Arguments = append(json.RawMessage(nil), arguments...)
-	invocation.Output = append(json.RawMessage(nil), output...)
-	invocation.UpdatedAt = time.Unix(0, updatedAt)
 	return invocation, nil
 }
 
@@ -107,7 +107,7 @@ func (s *Store) PendingToolInvocations(ctx context.Context, sessionID, execution
 func pendingInvocations(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, sessionID, executionID string) ([]ToolInvocation, error) {
-	rows, err := db.QueryContext(ctx, `SELECT run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
+	rows, err := db.QueryContext(ctx, `SELECT `+invocationColumns+`
 		FROM tool_invocations WHERE session_id = ? AND execution_id = ? AND status IN (?, ?) ORDER BY updated_at, run_id, invocation_id`,
 		sessionID, executionID, ToolInvocationRunning, ToolInvocationUnknown)
 	if err != nil {
@@ -116,16 +116,10 @@ func pendingInvocations(ctx context.Context, db interface {
 	defer rows.Close()
 	var invocations []ToolInvocation
 	for rows.Next() {
-		var invocation ToolInvocation
-		var arguments, output []byte
-		var updatedAt int64
-		if err := rows.Scan(&invocation.RunID, &invocation.InvocationID, &invocation.SessionID, &invocation.ExecutionID, &invocation.AgentID,
-			&invocation.CallID, &invocation.Name, &arguments, &invocation.Status, &output, &updatedAt); err != nil {
+		invocation, err := scanInvocation(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read pending tool invocation: %w", err)
 		}
-		invocation.Arguments = append(json.RawMessage(nil), arguments...)
-		invocation.Output = append(json.RawMessage(nil), output...)
-		invocation.UpdatedAt = time.Unix(0, updatedAt)
 		invocations = append(invocations, invocation)
 	}
 	if err := rows.Err(); err != nil {

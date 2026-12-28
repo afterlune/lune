@@ -46,8 +46,9 @@ type AvailabilityTool interface {
 	Available(ctx context.Context) bool
 }
 
-// FingerprintTool lets a tool append implementation identity details to the
-// approval fingerprint.
+// FingerprintTool distinguishes targets of the same implementation for
+// approval and recovery. Return a stable, non-secret identifier, including
+// the device or endpoint when the same tool can be bound to different ones.
 type FingerprintTool interface {
 	ExecutionFingerprint() string
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -58,7 +59,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
 	registered := &namedRecordingTool{name: "inspect"}
-	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,8 +187,8 @@ func TestProjectInstructionsPreflightSkipsWholeToolBatch(t *testing.T) {
 	readFile := &namedRecordingTool{name: "read_file"}
 	writeFile := &namedRecordingTool{name: "write_file"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(readFile, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(writeFile, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceWrite, false),
+		toolRegistration(readFile, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(writeFile, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceWrite, false),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +364,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	}
 	requester.responses = append(requester.responses, mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`))
 	inspect := &namedRecordingTool{name: "inspect"}
-	registry, err := tool.NewRegistry(toolRegistration(inspect, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(inspect, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}

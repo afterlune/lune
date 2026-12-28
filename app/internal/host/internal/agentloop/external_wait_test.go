@@ -53,7 +53,7 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		metadata: json.RawMessage(`{"callback":"https://hooks.example/job-1"}`),
 	}
 	registry, err := tool.NewRegistry(
-		toolRegistration(suspendTool, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(suspendTool, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)

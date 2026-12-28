@@ -11,6 +11,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -41,8 +42,8 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	command := &namedRecordingTool{name: "command"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(command, modelruntime.ToolCategory{Name: "command", Description: "Commands"}, modelruntime.ToolPermissionCommand, false),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(command, modelruntime.ToolCategory{Name: "command", Description: "Commands"}, publictool.PermissionCommand, false),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			writer := &argumentRecordingTool{namedRecordingTool: namedRecordingTool{name: "write_file"}}
-			registry, _ := tool.NewRegistry(toolRegistration(writer, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceWrite, false))
+			registry, _ := tool.NewRegistry(toolRegistration(writer, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceWrite, false))
 			defer registry.Close()
 			registry.SetPermissionMode(tc.mode)
 			approvals := 0
@@ -194,8 +195,8 @@ func TestAppendOnlyToolDiscoveryKeepsTopLevelPrefixStable(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	web := &namedRecordingTool{name: "web_search"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(web, modelruntime.ToolCategory{Name: "web", Description: "Web"}, modelruntime.ToolPermissionNetwork, true),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(web, modelruntime.ToolCategory{Name: "web", Description: "Web"}, publictool.PermissionNetwork, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ func TestCategorySelectionMatchesDeclaredAliasesWithoutFallingBackToWholeCategor
 	search := &namedRecordingTool{name: "mcp__engram__mem_search_f4b70632"}
 	memContext := &namedRecordingTool{name: "mcp__engram__mem_context_ddc4f4c7"}
 	category := modelruntime.ToolCategory{Name: "mcp:engram", Description: "Engram"}
-	metadata := modelruntime.ToolMetadata{Category: category, PermissionClass: modelruntime.ToolPermissionWorkspaceRead, ReadOnly: true}
+	metadata := modelruntime.ToolMetadata{Category: category, PermissionClass: publictool.PermissionWorkspaceRead, ReadOnly: true}
 	registry, err := tool.NewRegistry(
 		tool.ToolRegistration{Tool: search, Metadata: metadata, Aliases: []string{"mem_search", "mcp__engram__mem_search"}},
 		tool.ToolRegistration{Tool: memContext, Metadata: metadata, Aliases: []string{"mem_context", "mcp__engram__mem_context"}},
@@ -313,8 +314,8 @@ func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +392,7 @@ func TestAppendOnlyToolChoiceRestrictsPreviouslyAddedTools(t *testing.T) {
 func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -454,8 +455,8 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +503,7 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 
 func TestRestoredMissingToolSubsetDoesNotExpandCategory(t *testing.T) {
 	registry, err := tool.NewRegistry(toolRegistration(&namedRecordingTool{name: "inspect"},
-		modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true))
+		modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,8 +542,8 @@ func TestToolSubsetSurvivesNextTask(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -601,8 +602,8 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	read := &namedRecordingTool{name: "read_file"}
 	write := &namedRecordingTool{name: "write_file"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(write, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceWrite, false),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(write, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceWrite, false),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -702,8 +703,8 @@ func TestExtensionTurnSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	write := &namedRecordingTool{name: "write_file"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
-		toolRegistration(write, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceWrite, false),
+		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true),
+		toolRegistration(write, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceWrite, false),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -801,7 +802,7 @@ func (r *measuringRequester) CreateResponse(ctx context.Context, request model.R
 // change the request bytes or require an extra call to the provider.
 func TestMeasuredOutputCap(t *testing.T) {
 	run := func() []byte {
-		registry, err := tool.NewRegistry(toolRegistration(&namedRecordingTool{name: "read_file"}, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true))
+		registry, err := tool.NewRegistry(toolRegistration(&namedRecordingTool{name: "read_file"}, modelruntime.ToolCategory{Name: "files", Description: "Files"}, publictool.PermissionWorkspaceRead, true))
 		if err != nil {
 			t.Fatal(err)
 		}

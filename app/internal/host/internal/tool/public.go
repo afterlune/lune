@@ -78,7 +78,7 @@ func hostToolRegistrations(registrations []publictool.Registration, override boo
 			return nil, fmt.Errorf("%w: tool is nil", publictool.ErrInvalidTool)
 		}
 		definition := registration.Tool.Definition()
-		if !registration.Metadata.Valid() {
+		if registration.Metadata.PermissionClass == "" {
 			return nil, fmt.Errorf("%w: tool %q must declare a valid permission class", publictool.ErrInvalidTool, definition.Name)
 		}
 		if registration.Metadata.Category.Name == "" {
@@ -91,7 +91,7 @@ func hostToolRegistrations(registrations []publictool.Registration, override boo
 			Tool: publicToolAdapter{inner: registration.Tool, definition: cloneFunctionTool(definition)},
 			Metadata: modelruntime.ToolMetadata{
 				Owner:    registration.Owner,
-				Category: modelruntime.ToolCategory(registration.Metadata.Category), PermissionClass: modelruntime.ToolPermissionClass(registration.Metadata.PermissionClass),
+				Category: modelruntime.ToolCategory(registration.Metadata.Category), PermissionClass: registration.Metadata.PermissionClass,
 				ReadOnly: registration.Metadata.ReadOnly, Delegates: registration.Metadata.Delegates, AlwaysVisible: registration.Metadata.AlwaysVisible,
 				SuppressRepeatReadHint: registration.Metadata.SuppressRepeatReadHint,
 				Timeout:                registration.Metadata.Timeout,
@@ -119,7 +119,7 @@ func callIDFromContext(ctx context.Context) string {
 func publicMetadata(meta modelruntime.ToolMetadata) publictool.Metadata {
 	return publictool.Metadata{
 		Category:        publictool.Category(meta.Category),
-		PermissionClass: publictool.PermissionClass(meta.PermissionClass),
+		PermissionClass: meta.PermissionClass,
 		ReadOnly:        meta.ReadOnly, Delegates: meta.Delegates,
 		AlwaysVisible:          meta.AlwaysVisible,
 		SuppressRepeatReadHint: meta.SuppressRepeatReadHint,

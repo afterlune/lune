@@ -7,6 +7,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -26,7 +27,7 @@ type panicAvailabilityTool struct{ recordingTool }
 func (*panicAvailabilityTool) Available(context.Context) bool { panic("private callback detail") }
 
 func TestStreamPreflightPanicIsContained(t *testing.T) {
-	reg, err := tool.NewRegistry(toolRegistration(&panicAvailabilityTool{}, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	reg, err := tool.NewRegistry(toolRegistration(&panicAvailabilityTool{}, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}

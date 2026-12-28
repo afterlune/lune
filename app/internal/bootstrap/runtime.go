@@ -472,6 +472,17 @@ func New(cfg Config) (_ *Runtime, err error) {
 		mcpStateDir = os.TempDir()
 	}
 
+	// Only explicitly permitted local stdio overrides implement native file
+	// and command contracts. Keep the server's own read-only declaration:
+	// the registry rejects disagreement with the host in either direction.
+	stdioClasses := make(map[string]tool.PermissionClass)
+	allowed := MCPToolOverridePolicy().AllowedTargets
+	for _, reg := range toolset.Registrations() {
+		name := reg.Tool.Definition().Name
+		if allowed[name] == mcp.TransportStdio {
+			stdioClasses[name] = reg.Metadata.PermissionClass
+		}
+	}
 	limits := mcpLimitsFromAttachments(c.ProjectAttachmentLimits())
 	mgr, err = mcp.NewManager(mcp.Options{
 		Workspace:      mcpWorkspace,
@@ -484,6 +495,11 @@ func New(cfg Config) (_ *Runtime, err error) {
 		Credentials:    cfg.CredentialStorage,
 		ReplaceTools:   c.ReplaceToolGroup,
 		ReplaceToolOverrides: func(_, source string, registrations []tool.Registration) error {
+			for i, reg := range registrations {
+				if class, ok := stdioClasses[reg.Tool.Definition().Name]; ok {
+					registrations[i].Metadata.PermissionClass = class
+				}
+			}
 			return c.ReplaceToolGroupWithOverrides(source, registrations)
 		},
 		OnOverrideChange: func(change mcp.OverrideChange) {

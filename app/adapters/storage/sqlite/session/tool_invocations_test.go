@@ -7,11 +7,12 @@ import (
 )
 
 func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
-	store, _ := openTestStore(t)
+	store, path := openTestStore(t)
 	ctx := context.Background()
 	initial := ToolInvocation{
 		RunID: "run-1", InvocationID: "tool-1", SessionID: "session-1", ExecutionID: "execution-1", AgentID: "lead",
 		CallID: "call-1", Name: "command", Arguments: json.RawMessage(`{"command":"touch marker"}`),
+		TargetFingerprint: "device-A", RetryAllowed: true,
 	}
 	recorded, created, err := store.StartToolInvocation(ctx, initial)
 	if err != nil || !created || recorded.Status != ToolInvocationRunning {
@@ -19,6 +20,24 @@ func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
 	}
 	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
 		t.Fatalf("MarkToolInvocationUnknown: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	pending, err := store.PendingToolInvocations(ctx, initial.SessionID, initial.ExecutionID)
+	if err != nil || len(pending) != 1 || !pending[0].RetryAllowed || pending[0].TargetFingerprint != initial.TargetFingerprint {
+		t.Fatal("lost admission evidence after restart", err)
+	}
+	changed := initial
+	changed.TargetFingerprint, changed.RetryAllowed = "device-B", false
+	prior, created, err := store.StartToolInvocation(ctx, changed)
+	if err != nil || created || !prior.RetryAllowed || prior.TargetFingerprint != initial.TargetFingerprint {
+		t.Fatal("retry rewrote original admission", err)
 	}
 	if err := store.ClaimToolInvocationRetry(ctx, initial.RunID, initial.InvocationID); err == nil {
 		t.Fatal("claimed a retry before the host resolved the unknown outcome")

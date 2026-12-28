@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 22
+const currentSchemaVersion = 23
 
 func openReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
@@ -131,6 +131,8 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			call_id TEXT NOT NULL,
 			name TEXT NOT NULL,
 			arguments BLOB NOT NULL,
+			target_fingerprint TEXT NOT NULL,
+			retry_allowed INTEGER NOT NULL CHECK (retry_allowed IN (0, 1)),
 			status TEXT NOT NULL,
 			output BLOB,
 			updated_at INTEGER NOT NULL,

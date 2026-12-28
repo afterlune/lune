@@ -76,7 +76,15 @@ type ToolEventObserver func(ToolEvent)
 
 type ToolCallExecution func(context.Context) (model.InputFunctionCallOutput, error)
 
-type ToolCallController func(context.Context, model.OutputFunctionCall, ToolCallExecution) (model.InputFunctionCallOutput, error)
+// ExecutionBinding describes the implementation selected during authorization.
+// The controller must persist its fingerprint and retry decision before Run.
+type ExecutionBinding struct {
+	Fingerprint  string
+	RetryAllowed bool
+	Delegates    bool
+}
+
+type ToolCallController func(context.Context, model.OutputFunctionCall, ExecutionBinding, ToolCallExecution) (model.InputFunctionCallOutput, error)
 
 var _ modelruntime.ToolExecutor = (*Registry)(nil)
 var _ modelruntime.CategorizedToolCatalog = (*Registry)(nil)
@@ -115,22 +123,32 @@ const (
 
 // RegistryOptions supplies host tools and logger to a tool Registry.
 type RegistryOptions struct {
-	Tools  []ToolRegistration
-	Logger *slog.Logger
+	Provider profiles.Provider
+	Tools    []ToolRegistration
+	Logger   *slog.Logger
 }
 
 func NewRegistry(registrations ...ToolRegistration) (*Registry, error) {
-	return newRegistry(nil, registrations...)
+	return NewRegistryWithOptions(RegistryOptions{Tools: registrations})
 }
 
-// NewRegistryWithOptions constructs a Registry using opts.Logger and opts.Tools.
+// NewRegistryWithOptions binds the authorization provider before validating
+// either startup tools or subsequent changes to this registry.
 func NewRegistryWithOptions(opts RegistryOptions) (*Registry, error) {
-	return newRegistry(opts.Logger, opts.Tools...)
-}
-
-func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Registry, error) {
+	logger, registrations := opts.Logger, opts.Tools
 	if logger == nil {
 		logger = slog.Default()
+	}
+	provider := opts.Provider
+	if provider == nil {
+		provider = profiles.Default{}
+	}
+	if err := profiles.Validate(provider); err != nil {
+		return nil, err
+	}
+	classes, err := profiles.Classes(provider)
+	if err != nil {
+		return nil, err
 	}
 	registry := &Registry{
 		logger:           logger,
@@ -140,7 +158,7 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 		definitions:      make(map[string]model.FunctionTool, len(registrations)),
 		categoryTools:    make(map[string][]string),
 		overrideDefaults: make(map[string]overrideDefaultTool, len(registrations)),
-		permissions:      newPermissionSettings(PermissionModeReadOnly),
+		permissions:      &permissionSettings{provider: provider, classes: classes, mode: PermissionModeReadOnly},
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration); err != nil {
@@ -249,7 +267,7 @@ func (r *Registry) SetWorkspaceIdentity(id string) {
 
 // Register adds a tool and its discovery and safety metadata.
 func (r *Registry) Register(registration ToolRegistration) error {
-	definition, err := prepareRegistration(registration)
+	definition, err := r.prepareRegistration(registration)
 	if err != nil {
 		return err
 	}
@@ -258,7 +276,17 @@ func (r *Registry) Register(registration ToolRegistration) error {
 	return r.registerPrepared(registration, definition)
 }
 
-func prepareRegistration(registration ToolRegistration) (model.FunctionTool, error) {
+func (r *Registry) prepareRegistration(registration ToolRegistration) (model.FunctionTool, error) {
+	meta := registration.Metadata
+	if class := meta.PermissionClass; !class.Builtin() {
+		declared, ok := r.permissions.classes[class]
+		if !ok {
+			return model.FunctionTool{}, fmt.Errorf("%w: undeclared permission class %q", publictool.ErrInvalidTool, class)
+		}
+		if meta.ReadOnly && !declared.ReadOnly {
+			return model.FunctionTool{}, fmt.Errorf("%w: read-only hint conflicts with permission class %q", publictool.ErrInvalidTool, class)
+		}
+	}
 	category := registration.Metadata.Category
 	registeredTool := registration.Tool
 	if category.Name == "" && category.Description != "" {
@@ -437,7 +465,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	names := make([]string, len(registrations))
 	seen := make(map[string]bool, len(registrations))
 	for i, registration := range registrations {
-		definition, err := prepareRegistration(registration)
+		definition, err := r.prepareRegistration(registration)
 		if err != nil {
 			return err
 		}
@@ -472,8 +500,15 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	}
 	for i, registration := range registrations {
 		name := names[i]
+		if registration.Metadata.Owner == "" {
+			registration.Metadata.Owner = source
+		}
 		if mode == groupOverrideHost {
 			if original, allowed := r.overrideDefaults[name]; allowed {
+				current, next := r.toolMetadata[name], registration.Metadata
+				if current.PermissionClass != next.PermissionClass || current.ReadOnly != next.ReadOnly || current.Delegates != next.Delegates {
+					return fmt.Errorf("%w: override changes permission boundary of %q", publictool.ErrInvalidTool, name)
+				}
 				for _, alias := range registration.Aliases {
 					if err := staged.validateAliasLocked(r.toolMetadata[name].Category.Name, name, alias); err != nil {
 						return err
@@ -486,7 +521,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 				}
 				staged.tools[name] = registration.Tool
 				meta := staged.toolMetadata[name]
-				meta.Owner = source
+				meta.Owner = next.Owner
 				staged.toolMetadata[name] = meta
 				if !registration.ReplaceSchema {
 					definitions[i].Parameters = original.definition.Parameters
@@ -658,38 +693,30 @@ func (r *Registry) ToolAvailability(ctx context.Context, name, mode string) Tool
 }
 
 func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, metadata modelruntime.ToolMetadata, permissions *permissionSettings) bool {
-	var disposition permissionDisposition
 	effectiveMode := mode
 	if effectiveMode == "" {
-		if ctxMode, ok := permissionModeFromContext(ctx); ok && ctxMode != "" {
-			effectiveMode = string(ctxMode)
-		}
-	}
-	if effectiveMode == "" {
-		activeMode, _, _, disp := permissions.policy(metadata)
-		effectiveMode = string(activeMode)
-		disposition = disp
-	} else {
-		disposition = permissionPolicy(PermissionMode(effectiveMode), metadata.PermissionClass)
+		effectiveMode = string(permissionModeFromRegistry(ctx, permissions))
 	}
 	profile, ok := permissions.provider.Resolve(effectiveMode)
 	if !ok {
 		return false
 	}
-	disposition = permissionPolicy(executionMode(profile), metadata.PermissionClass)
-	defaultVisible := disposition != permissionDenied
+	ceiling := executionMode(profile)
+	if !permissions.permitsClass(ceiling, metadata) {
+		return false
+	}
+	defaultVisible := !metadata.PermissionClass.Builtin() || permissionPolicy(ceiling, metadata.PermissionClass) != permissionDenied
 	if !profiles.IsDefault(permissions.provider) && profile.WriteWorkspace {
 		defaultVisible = true
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if vp, ok := permissions.provider.(publictool.ToolVisibilityPolicy); ok && !vp.ToolVisible(ctx, name, publicMetadata(metadata), effectiveMode, defaultVisible) {
 		return false
 	}
 	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
-		policyCtx := ctx
-		if policyCtx == nil {
-			policyCtx = context.Background()
-		}
-		return vp.ToolVisible(policyCtx, name, publicMetadata(metadata), effectiveMode, defaultVisible)
+		return vp.ToolVisible(ctx, name, publicMetadata(metadata), effectiveMode, defaultVisible)
 	}
 	return defaultVisible
 }

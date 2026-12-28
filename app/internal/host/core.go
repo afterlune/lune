@@ -80,7 +80,8 @@ type Config struct {
 	LeaseGuard storage.LeaseGuard
 	// PermissionPolicy overrides built-in tool authorization decisions while
 	// preserving durable approval continuations and session grants.
-	PermissionPolicy   publictool.PermissionPolicy
+	PermissionPolicy publictool.PermissionPolicy
+	// PermissionProvider can declare additional tool classes via permissions.ClassProvider.
 	PermissionProvider profiles.Provider
 	// PermissionCeiling bounds every execution admitted or claimed by this host,
 	// including durable work recovered from another process.
@@ -252,12 +253,13 @@ func New(config Config) (_ *Core, err error) {
 			storageWorkspace = "default"
 		}
 	}
+	provider, _ := extensions.profiles.Get()
 	hostTools, err := tool.HostToolRegistrations(config.Tools)
 	if err != nil {
 		return nil, err
 	}
 	registry, err := tool.NewRegistryWithOptions(tool.RegistryOptions{
-		Tools: hostTools, Logger: logger,
+		Tools: hostTools, Logger: logger, Provider: provider,
 	})
 	if err != nil {
 		return nil, err
@@ -299,10 +301,6 @@ func New(config Config) (_ *Core, err error) {
 	if err := extensions.checkRequirements(config.Require); err != nil {
 		return nil, err
 	}
-	provider, _ := extensions.profiles.Get()
-	if err := profiles.Validate(provider); err != nil {
-		return nil, err
-	}
 	if config.ModelConfig != nil {
 		frozen := *config.ModelConfig
 		frozen.Providers = maps.Clone(frozen.Providers)
@@ -323,7 +321,11 @@ func New(config Config) (_ *Core, err error) {
 			return nil, errors.New("unsupported host permission ceiling")
 		}
 	}
-	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
+	if config.PermissionProvider != nil {
+		if err := registry.SetPermissionMode(tool.PermissionMode(provider.DefaultMode())); err != nil {
+			return nil, err
+		}
+	}
 	permissionPolicy, _ := extensions.permission.Get()
 	c := &Core{
 		logger:                    logger,

@@ -32,7 +32,7 @@ func TestBackgroundCompactionOverlapsTools(t *testing.T) {
 	defer cancel()
 	reg := streamRegistry(t)
 	reading, summarizing := make(chan struct{}), make(chan struct{})
-	reg.SetToolCallController(func(ctx context.Context, _ model.OutputFunctionCall, run tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+	reg.SetToolCallController(func(ctx context.Context, _ model.OutputFunctionCall, _ tool.ExecutionBinding, run tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 		close(reading)
 		select {
 		case <-ctx.Done():

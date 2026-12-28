@@ -147,7 +147,9 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 		if decision == publictool.ApprovalAllowSession && target.RequireExplicitConfirmation {
 			return errors.New("explicit confirmation requires allow once or deny")
 		}
-		if decision != publictool.ApprovalDeny && (limit != "" || string(mode) != target.PermissionMode) {
+		// The same mode may now resolve to a different tool, owner, or
+		// permission class. Verify before consuming the wait or saving a grant.
+		if decision != publictool.ApprovalDeny {
 			identity := publictool.CallIdentity{SessionID: saved.ID, ExecutionID: target.ExecutionID, RunID: target.RunID, AgentID: target.AgentID, ModelProfile: cp.State.ModelProfile, InvocationID: cp.State.PendingInvocationID()}
 			checkCtx := ext.WithTurnState(ctx, cp.State.Extensions)
 			checkCtx = publictool.WithNoInteractiveDecisions(checkCtx, cp.State.NoInteractiveDecisions)

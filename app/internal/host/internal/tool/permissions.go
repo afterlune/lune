@@ -163,15 +163,12 @@ const (
 )
 
 type permissionSettings struct {
+	classes         map[publictool.PermissionClass]profiles.Class
 	provider        profiles.Provider
 	mu              sync.RWMutex
 	mode            PermissionMode
 	approveDecision PermissionApprovalDecisionHandler
 	customPolicy    publictool.PermissionPolicy
-}
-
-func newPermissionSettings(mode PermissionMode) *permissionSettings {
-	return &permissionSettings{mode: mode, provider: profiles.Default{}}
 }
 
 func (p *permissionSettings) modeValue() PermissionMode {
@@ -236,15 +233,28 @@ type permissionStaticEvaluation struct {
 	outcome                permissionStaticOutcome
 }
 
+// Class declarations constrain the provider even when its policy returns Allow.
+// Workspace files and commands keep their own built-in authorization rules.
+func (p *permissionSettings) permitsClass(mode PermissionMode, meta modelruntime.ToolMetadata) bool {
+	if meta.PermissionClass.Builtin() {
+		return mode != PermissionModeReadOnly || meta.PermissionClass != publictool.PermissionWorkspaceWrite && meta.PermissionClass != publictool.PermissionNetwork
+	}
+	class, ok := p.classes[meta.PermissionClass]
+	return ok && (mode != PermissionModeReadOnly || class.ReadOnly && meta.ReadOnly)
+}
+
 func (p *permissionSettings) evaluateStatic(ctx context.Context, request PermissionRequest) permissionStaticEvaluation {
-	mode, approveDecision, customPolicy, disposition := p.policy(request.Metadata)
+	p.mu.RLock()
+	mode, approveDecision, customPolicy := p.mode, p.approveDecision, p.customPolicy
+	p.mu.RUnlock()
 	if override := resolvedMode(ctx); override != "" {
 		mode = override
-		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
 	}
-	if p.provider != nil && !profiles.IsDefault(p.provider) {
+	disposition := permissionPolicy(mode, request.Metadata.PermissionClass)
+	if !profiles.IsDefault(p.provider) {
+		// A provider's explicit decision is required even in full-access mode.
 		disposition = permissionNeedsApproval
-		if mode == PermissionModeReadOnly && (request.Metadata.PermissionClass == modelruntime.ToolPermissionNetwork || request.Metadata.PermissionClass == modelruntime.ToolPermissionWorkspaceWrite) {
+		if !p.permitsClass(mode, request.Metadata) {
 			disposition = permissionDenied
 		}
 		customPolicy = providerPolicy{p.provider, customPolicy}
@@ -352,12 +362,8 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		customVerdict = verdict
 	}
 
-	// Stage 3: built-in mode denials. Read-only always rejects writes and network
-	// requests; a host policy may authorize other classes only when the tool itself
-	// enforces the required execution constraints.
-	readOnlyCeilingDenied := eval.mode == PermissionModeReadOnly && eval.disposition == permissionDenied &&
-		(request.Metadata.PermissionClass == modelruntime.ToolPermissionWorkspaceWrite || request.Metadata.PermissionClass == modelruntime.ToolPermissionNetwork)
-	if readOnlyCeilingDenied || (eval.customPolicy == nil && eval.disposition == permissionDenied) {
+	// Stage 3: a policy cannot lift the host's permission ceiling.
+	if !p.permitsClass(eval.mode, request.Metadata) || (eval.customPolicy == nil && eval.disposition == permissionDenied) {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("tool %q is outside the current permission mode (%s)", request.Tool, eval.mode)}
 		}
@@ -493,15 +499,11 @@ func permissionsAllowsExplicitBypass(ctx context.Context, request PermissionRequ
 	return preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession
 }
 
-func permissionModeFromRegistry(ctx context.Context, permissions *permissionSettings, metadata modelruntime.ToolMetadata) PermissionMode {
+func permissionModeFromRegistry(ctx context.Context, permissions *permissionSettings) PermissionMode {
 	if mode, ok := permissionModeFromContext(ctx); ok {
 		return mode
 	}
-	if permissions == nil {
-		return PermissionModeFullAccess
-	}
-	mode, _, _, _ := permissions.policy(metadata)
-	return mode
+	return permissions.modeValue()
 }
 
 func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprovalDecisionHandler) {
@@ -513,18 +515,8 @@ func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprov
 	p.mu.Unlock()
 }
 
-func (p *permissionSettings) policy(metadata modelruntime.ToolMetadata) (PermissionMode, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
-	if p == nil {
-		return PermissionModeFullAccess, nil, nil, permissionAllowed
-	}
-	p.mu.RLock()
-	mode, approveDecision, customPolicy := p.mode, p.approveDecision, p.customPolicy
-	p.mu.RUnlock()
-	return mode, approveDecision, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
-}
-
-func permissionPolicy(mode PermissionMode, class modelruntime.ToolPermissionClass) permissionDisposition {
-	switch profiles.Decision(string(mode), publictool.PermissionClass(class)) {
+func permissionPolicy(mode PermissionMode, class publictool.PermissionClass) permissionDisposition {
+	switch profiles.Decision(string(mode), class) {
 	case publictool.PermissionAllow:
 		return permissionAllowed
 	case publictool.PermissionRequireApproval:
@@ -579,12 +571,6 @@ func ComputeExecutionFingerprint(workspace, permissionMode string) string {
 	return strings.Join(parts, ";")
 }
 
-func (r *Registry) SetPermissionProvider(p profiles.Provider, custom bool) {
-	r.permissions.provider = p
-	if custom {
-		r.permissions.mode = PermissionMode(p.DefaultMode())
-	}
-}
 func (r *Registry) PermissionProvider() profiles.Provider { return r.permissions.provider }
 func executionMode(m profiles.Mode) PermissionMode {
 	switch {
@@ -598,8 +584,8 @@ func executionMode(m profiles.Mode) PermissionMode {
 }
 
 type providerPolicy struct {
-	provider profiles.Provider
-	legacy   publictool.PermissionPolicy
+	provider   profiles.Provider
+	additional publictool.PermissionPolicy
 }
 
 func (p providerPolicy) Authorize(ctx context.Context, e publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
@@ -614,9 +600,9 @@ func (p providerPolicy) Authorize(ctx context.Context, e publictool.PermissionEv
 	default:
 		return v, errors.New("permission provider returned invalid decision")
 	}
-	if p.legacy != nil {
+	if p.additional != nil {
 		e.DefaultDecision = v.Decision
-		extra, err := p.legacy.Authorize(ctx, e)
+		extra, err := p.additional.Authorize(ctx, e)
 		if err == nil && extra.Decision != publictool.PermissionAllow && extra.Decision != publictool.PermissionRequireApproval && extra.Decision != publictool.PermissionDeny {
 			return extra, errors.New("invalid permission policy verdict")
 		}

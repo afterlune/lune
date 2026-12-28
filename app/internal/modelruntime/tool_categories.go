@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // ToolCatalog is the read side of a registry used to prepare a request.
@@ -29,26 +30,14 @@ type ToolCategory struct {
 	Description string
 }
 
-// ToolPermissionClass describes the effect boundary used by permission modes.
-type ToolPermissionClass string
-
-const (
-	ToolPermissionSessionControl ToolPermissionClass = "session-control"
-	ToolPermissionWorkspaceRead  ToolPermissionClass = "workspace-read"
-	ToolPermissionWorkspaceWrite ToolPermissionClass = "workspace-write"
-	ToolPermissionCommand        ToolPermissionClass = "command"
-	ToolPermissionNetwork        ToolPermissionClass = "network"
-)
-
 // ToolMetadata keeps discovery, side-effect, and permission hints next to the
 // tool registration that owns them. AlwaysVisible controls initial exposure,
-// not authorization. An empty permission class is treated as unclassified and
-// must fail closed where the active mode requires it.
+// not authorization. The registry rejects undeclared permission classes.
 type ToolMetadata struct {
 	Owner           string
 	Category        ToolCategory
-	PermissionClass ToolPermissionClass
-	ReadOnly        bool // Side-effect hint; permission decisions use PermissionClass.
+	PermissionClass publictool.PermissionClass
+	ReadOnly        bool
 	// Delegates indicates a tool that waits on child turns sharing the runtime concurrency limit.
 	Delegates              bool
 	AlwaysVisible          bool
@@ -92,16 +81,6 @@ func DeferredDefinitions(executor ToolCatalog, definitions []model.ResponseTool)
 		}
 	}
 	return deferred
-}
-
-// Valid reports whether the class is recognized by the permission system.
-func (c ToolPermissionClass) Valid() bool {
-	switch c {
-	case ToolPermissionSessionControl, ToolPermissionWorkspaceRead, ToolPermissionWorkspaceWrite, ToolPermissionCommand, ToolPermissionNetwork:
-		return true
-	default:
-		return false
-	}
 }
 
 // CategorizedToolCatalog optionally exposes tools one category at a time.

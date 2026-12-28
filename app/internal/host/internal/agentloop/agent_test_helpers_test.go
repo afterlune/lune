@@ -9,6 +9,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -78,7 +79,7 @@ func (t *namedRecordingTool) Run(context.Context, json.RawMessage) tool.Result {
 	return tool.Result{Output: t.name + " completed"}
 }
 
-func toolRegistration(registeredTool tool.Tool, category modelruntime.ToolCategory, permissionClass modelruntime.ToolPermissionClass, readOnly bool) tool.ToolRegistration {
+func toolRegistration(registeredTool tool.Tool, category modelruntime.ToolCategory, permissionClass publictool.PermissionClass, readOnly bool) tool.ToolRegistration {
 	return tool.ToolRegistration{
 		Tool: registeredTool,
 		Metadata: modelruntime.ToolMetadata{
@@ -121,7 +122,7 @@ func mustMarshal(t *testing.T, value any) []byte {
 
 func streamRegistry(t *testing.T) *tool.Registry {
 	t.Helper()
-	reg, err := tool.NewRegistry(toolRegistration(&recordingTool{}, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	reg, err := tool.NewRegistry(toolRegistration(&recordingTool{}, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}

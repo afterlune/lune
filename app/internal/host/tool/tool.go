@@ -37,7 +37,9 @@ type Category struct {
 type Metadata struct {
 	Category        Category
 	PermissionClass PermissionClass
-	ReadOnly        bool
+	// ReadOnly permits concurrency and retry after an unknown outcome.
+	// For custom classes it also requires the provider's read-only declaration.
+	ReadOnly bool
 	// Delegates yields the concurrency slot while waiting for a child. A tool
 	// using Core.RunChildTask may be re-entered to collect the same execution
 	// after recovery. Keep all side effects inside the managed child.
@@ -52,8 +54,10 @@ type Metadata struct {
 	Timeout time.Duration
 }
 
-func (m Metadata) Valid() bool {
-	switch m.PermissionClass {
+// Builtin reports whether the class has built-in permission semantics.
+// A host can declare other classes through its permission provider.
+func (c PermissionClass) Builtin() bool {
+	switch c {
 	case PermissionSessionControl, PermissionWorkspaceRead, PermissionWorkspaceWrite, PermissionCommand, PermissionNetwork:
 		return true
 	default:
@@ -93,8 +97,10 @@ type ConcurrencySafeTool interface {
 }
 
 type Registration struct {
-	// Owner identifies the implementation for context contributors only.
-	// This label never grants permissions or changes the declared schema.
+	// Owner identifies the implementation for context contributors, approvals
+	// and recovery. Dynamic registrations default to their group source.
+	// Supply a stable owner across restarts and change it when replacing a
+	// device, or implement FingerprintTool to distinguish individual targets.
 	Owner    string
 	Tool     Tool
 	Metadata Metadata

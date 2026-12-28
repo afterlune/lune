@@ -115,8 +115,8 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 	var slowIdentities []publictool.CallIdentity
 	// Simulate an unexpected process interruption during slow_read's first execution
 	// after fast_read has finished cleanly in the same parallel batch.
-	client.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
-		return client.executeToolCall(ctx, call, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	client.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, binding tool.ExecutionBinding, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
+		return client.executeToolCall(ctx, call, binding, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
 			if call.Name == "slow_read" {
 				slowIdentitiesMu.Lock()
 				slowIdentities = append(slowIdentities, publictool.CallIdentityFromContext(execCtx))
@@ -187,8 +187,8 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 	}
 	defer reopenedRT.Close(context.Background())
 
-	reopened.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
-		return reopened.executeToolCall(ctx, call, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	reopened.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, binding tool.ExecutionBinding, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
+		return reopened.executeToolCall(ctx, call, binding, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
 			if call.Name == "slow_read" {
 				slowIdentitiesMu.Lock()
 				slowIdentities = append(slowIdentities, publictool.CallIdentityFromContext(execCtx))
@@ -328,7 +328,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.invocations.MarkToolInvocationUnknown(ctx, runID, invNonIdemp); err != nil {
 		t.Fatal(err)
 	}
-	if client.canRetryToolInvocation(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)) {
+	if client.registry.RecoveryBinding(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)).RetryAllowed {
 		t.Fatal("non-idempotent write tool must not allow recovery retry")
 	}
 	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); !errors.Is(err, ErrToolRecoveryRetryNotAllowed) {
@@ -340,7 +340,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}
 	idNonIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invNonIdemp}
 	executed := false
-	if _, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, client.registry.RecoveryBinding(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)), func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
 		return publicmodel.InputFunctionCallOutput{}, nil
 	}); !errors.Is(err, ErrToolRecoveryRetryNotAllowed) || executed {
@@ -365,7 +365,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, choice); err == nil {
 		t.Fatal("second resolution accepted")
 	}
-	got, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	got, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, client.registry.RecoveryBinding(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)), func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		t.Fatal("resolved call executed again")
 		return publicmodel.InputFunctionCallOutput{}, nil
 	})
@@ -374,7 +374,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}
 
 	// 2. IdempotentTool: rejected when args declare idempotent=false.
-	if client.canRetryToolInvocation(ctx, "idemp_write", json.RawMessage(`{"idempotent":false}`)) {
+	if client.registry.RecoveryBinding(ctx, "idemp_write", json.RawMessage(`{"idempotent":false}`)).RetryAllowed {
 		t.Fatal("idemp_write with idempotent=false must not allow recovery retry")
 	}
 
@@ -384,7 +384,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	idIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invIdemp}
 	var seen []publictool.CallIdentity
 	execCtx := publictool.WithCallIdentity(ctx, idIdemp)
-	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(execCtx, callIdemp, client.registry.RecoveryBinding(execCtx, callIdemp.Name, json.RawMessage(callIdemp.Arguments)), func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		seen = append(seen, publictool.CallIdentityFromContext(c))
 		return publicmodel.InputFunctionCallOutput{}, errors.New("simulated crash")
 	}); err == nil {
@@ -396,7 +396,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.resolveToolRecovery(ctx, saved.ID, invIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {
 		t.Fatalf("resolveToolRecovery(idemp, retry) err = %v", err)
 	}
-	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(execCtx, callIdemp, client.registry.RecoveryBinding(execCtx, callIdemp.Name, json.RawMessage(callIdemp.Arguments)), func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		seen = append(seen, publictool.CallIdentityFromContext(c))
 		return publicmodel.InputFunctionCallOutput{CallID: callIdemp.CallID, Output: publicmodel.NewToolOutputText("ok")}, nil
 	}); err != nil {

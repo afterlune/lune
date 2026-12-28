@@ -19,7 +19,7 @@ import (
 var errToolNotStarted = errors.New("tool admission failed")
 
 // ErrToolRecoveryRetryNotAllowed is returned when a host tries to retry an
-// unknown-outcome tool invocation that is neither read-only nor declared idempotent.
+// unknown invocation without matching retryable admission evidence.
 var ErrToolRecoveryRetryNotAllowed = errors.New("tool recovery retry is not allowed")
 
 func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage, error) {
@@ -62,6 +62,9 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 	}
 	switch row.Status {
 	case storage.ToolInvocationRetry:
+		if !c.canRetryToolInvocation(ctx, row) {
+			return zero, false, c.rejectRetry(ctx, row)
+		}
 		return zero, false, nil
 	case storage.ToolInvocationWaiting, storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped:
 		output, err := c.replayToolCall(ctx, row)
@@ -101,11 +104,27 @@ func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (
 	return output, nil
 }
 
-func (c *Core) canRetryToolInvocation(ctx context.Context, name string, args json.RawMessage) bool {
-	if c == nil || c.registry == nil {
-		return false
+func recoveryContext(ctx context.Context, row storage.ToolInvocation) context.Context {
+	return publictool.WithCallIdentity(ctx, publictool.CallIdentity{RunID: row.RunID, SessionID: row.SessionID, ExecutionID: row.ExecutionID, AgentID: row.AgentID, InvocationID: row.InvocationID})
+}
+
+func retryMatches(row storage.ToolInvocation, binding tool.ExecutionBinding) bool {
+	return row.RetryAllowed && binding.RetryAllowed && row.TargetFingerprint != "" && row.TargetFingerprint == binding.Fingerprint
+}
+
+func (c *Core) canRetryToolInvocation(ctx context.Context, row storage.ToolInvocation) bool {
+	return row.RetryAllowed && retryMatches(row, c.registry.RecoveryBinding(recoveryContext(ctx, row), row.Name, row.Arguments))
+}
+
+// Reopen the original unknown outcome even when its target disappears
+// between the recovery decision and authorization of the retry.
+func (c *Core) rejectRetry(ctx context.Context, record storage.ToolInvocation) error {
+	if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+		return err
 	}
-	return c.registry.CanRetryAfterUnknown(ctx, name, args)
+	record.Status = storage.ToolInvocationUnknown
+	c.emitToolRecoveryRequired(ctx, publictool.CallIdentityFromContext(ctx), record)
+	return errors.Join(ErrToolRecoveryRetryNotAllowed, &ToolRecoveryRequiredError{InvocationID: record.InvocationID})
 }
 
 func withToolAttemptIdentity(ctx context.Context, identity publictool.CallIdentity, idempotencyKey string) (context.Context, error) {
@@ -119,16 +138,16 @@ func withToolAttemptIdentity(ctx context.Context, identity publictool.CallIdenti
 	return publictool.WithCallIdentity(ctx, execIdentity), nil
 }
 
-func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, binding tool.ExecutionBinding, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	identity := publictool.CallIdentityFromContext(ctx)
-	if meta, _ := c.registry.ToolMetadata(call.Name); meta.Delegates {
+	if binding.Delegates {
 		ctx = context.WithValue(ctx, delegateKey{}, identity)
 	}
 	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
 		return execute(ctx)
 	}
 	intent := toolIntent(identity, call)
-	arguments := intent.Arguments
+	intent.TargetFingerprint, intent.RetryAllowed = binding.Fingerprint, binding.RetryAllowed
 	record, created, err := c.invocations.StartToolInvocation(ctx, intent)
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
@@ -155,16 +174,10 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	case storage.ToolInvocationWaiting, storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
 		return c.replayToolCall(ctx, record)
 	case storage.ToolInvocationRetry:
-		if !c.canRetryToolInvocation(ctx, call.Name, arguments) {
-			// Older releases allowed every unknown call to be marked for retry.
-			// Reopen those records so the host can make the safe choice instead of
-			// leaving a permanently non-executable retry outside recovery.
-			if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
-				return model.InputFunctionCallOutput{}, err
-			}
-			record.Status = storage.ToolInvocationUnknown
-			c.emitToolRecoveryRequired(ctx, identity, record)
-			return model.InputFunctionCallOutput{}, fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent", ErrToolRecoveryRetryNotAllowed, call.Name)
+		if !retryMatches(record, binding) {
+			// The group may have changed since the user selected retry.
+			// Compare the selected implementation, not a new registry lookup.
+			return model.InputFunctionCallOutput{}, c.rejectRetry(ctx, record)
 		}
 		if err := c.invocations.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
@@ -177,7 +190,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	case storage.ToolInvocationRunning:
 		if link, err := c.runningChild(ctx, record); err != nil {
 			return model.InputFunctionCallOutput{}, err
-		} else if link != nil {
+		} else if link != nil && binding.Delegates && binding.Fingerprint == record.TargetFingerprint {
 			attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
 			if err != nil {
 				return model.InputFunctionCallOutput{}, err
@@ -269,7 +282,7 @@ func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool
 		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
-			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
+			RetryAllowed: c.canRetryToolInvocation(ctx, record),
 		},
 	})
 }
@@ -332,8 +345,8 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	} else if decision != ToolRecoveryRetry {
 		return fmt.Errorf("unknown tool recovery decision %q", decision)
 	} else {
-		if !c.canRetryToolInvocation(ctx, record.Name, record.Arguments) {
-			return fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent; choose skip or resolve", ErrToolRecoveryRetryNotAllowed, record.Name)
+		if !c.canRetryToolInvocation(ctx, record) {
+			return fmt.Errorf("%w: tool %q changed or is not safe to retry; choose skip or resolve", ErrToolRecoveryRetryNotAllowed, record.Name)
 		}
 		resolution = storage.ToolInvocationRetry
 	}
@@ -395,6 +408,7 @@ func (c *Core) projectRecoveries(ctx context.Context, sessionID, agentID string,
 				return nil, err
 			}
 		}
+		retryAllowed := c.canRetryToolInvocation(ctx, record)
 		if agentID != "" {
 			record.AgentID = agentID
 		}
@@ -402,7 +416,7 @@ func (c *Core) projectRecoveries(ctx context.Context, sessionID, agentID string,
 			owner:        sessionID,
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
-			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
+			RetryAllowed: retryAllowed,
 		})
 	}
 	return requests, nil
@@ -420,8 +434,7 @@ func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskStat
 }
 
 func (c *Core) lookupInvocation(ctx context.Context, row storage.ToolInvocation) (model.InputFunctionCallOutput, bool, error) {
-	owner := publictool.CallIdentity{RunID: row.RunID, SessionID: row.SessionID, ExecutionID: row.ExecutionID, AgentID: row.AgentID, InvocationID: row.InvocationID}
-	text, ok, err := c.registry.LookupInvocation(publictool.WithCallIdentity(ctx, owner), row.Name, row.Arguments)
+	text, ok, err := c.registry.LookupInvocation(recoveryContext(ctx, row), row.Name, row.Arguments, row.TargetFingerprint)
 	if !ok || err != nil {
 		return model.InputFunctionCallOutput{}, false, err
 	}

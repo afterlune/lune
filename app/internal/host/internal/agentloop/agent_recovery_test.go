@@ -20,7 +20,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	registry, err := tool.NewRegistry(toolRegistration(
 		readFile,
 		modelruntime.ToolCategory{Name: "files", Description: "Workspace files."},
-		modelruntime.ToolPermissionWorkspaceRead,
+		publictool.PermissionWorkspaceRead,
 		true,
 	))
 	if err != nil {
@@ -132,7 +132,7 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 
 func TestToolInvocationUsesStableCallIDAcrossReplay(t *testing.T) {
 	registered := &namedRecordingTool{name: "replay_tool"}
-	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestToolInvocationUsesStableCallIDAcrossReplay(t *testing.T) {
 	var mu sync.Mutex
 	var toolCallIDs []string
 	controllerCalls := 0
-	registry.SetToolCallController(func(ctx context.Context, _ model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+	registry.SetToolCallController(func(ctx context.Context, _ model.OutputFunctionCall, _ tool.ExecutionBinding, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 		mu.Lock()
 		toolCallIDs = append(toolCallIDs, publictool.InvocationID(ctx))
 		controllerCalls++
@@ -381,8 +381,8 @@ func TestPreflightFailureIsolatedAcrossParallelCallsAndRecovery(t *testing.T) {
 		first := &namedRecordingTool{name: "read_file"}
 		last := &namedRecordingTool{name: "inspect"}
 		reg, err := tool.NewRegistry(
-			toolRegistration(first, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
-			toolRegistration(last, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
+			toolRegistration(first, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true),
+			toolRegistration(last, modelruntime.ToolCategory{}, publictool.PermissionWorkspaceRead, true),
 		)
 		if err != nil {
 			t.Fatal(err)

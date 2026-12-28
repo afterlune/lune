@@ -11,7 +11,7 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
 mkdir "$dir/copied" "$dir/consumer"
-cp ./*.go "$dir/copied/"
+cp ./*.go scripts/testdata/device_test.go "$dir/copied/"
 (
   cd "$dir/copied"
   sed -i 's|github.com/afterlune/lune|example.org/custom|g' ./*_test.go
@@ -23,7 +23,7 @@ cp ./*.go "$dir/copied/"
 cd "$dir/consumer"
 go mod init example.org/consumer
 go mod edit -require=github.com/afterlune/lune@v0.0.0 -replace="github.com/afterlune/lune=$repo"
-cp "$repo"/*_test.go .
+cp "$repo"/*_test.go "$repo/scripts/testdata/device_test.go" .
 GOPROXY=off GOMODCACHE="$dir/modules" go test -count=1 ./...
 mkdir appcheck
 sed "s/^package tools_test$/package main_test/" "$repo/app/tools/default_test.go" >appcheck/default_test.go

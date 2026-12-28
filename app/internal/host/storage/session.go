@@ -90,12 +90,16 @@ type ToolInvocation struct {
 	CallID       string
 	Name         string
 	Arguments    json.RawMessage
-	Status       string
-	Output       json.RawMessage
-	UpdatedAt    time.Time
+	// Admission evidence is immutable. A changed registration cannot make
+	// a previous action retryable or prevent replay of its settled output.
+	TargetFingerprint string
+	RetryAllowed      bool
+	Status            string
+	Output            json.RawMessage
+	UpdatedAt         time.Time
 }
 
-// Matches checks the complete identity before a stored outcome can be reused.
+// Matches checks the logical call identity before a stored outcome can be reused.
 // A call ID alone may be reused by a different execution.
 func (r ToolInvocation) Matches(expected ToolInvocation) bool {
 	return r.RunID == expected.RunID && r.InvocationID == expected.InvocationID &&

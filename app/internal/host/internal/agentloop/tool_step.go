@@ -581,7 +581,7 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 	call := state.PendingCalls[state.PendingIndex]
 	meta, ok := a.tools.ToolMetadata(call.Name)
 	failure := output.Outcome.Failed() && (call.Name == "command" || call.Name == "edit_file" || call.Name == "write_file")
-	if output.Output.Text == nil || (!failure && (!ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint)) {
+	if output.Output.Text == nil || (!failure && (!ok || !meta.ReadOnly || meta.PermissionClass != publictool.PermissionWorkspaceRead || meta.SuppressRepeatReadHint)) {
 		state.ReadStreak = readStreak{}
 		return
 	}
