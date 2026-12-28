@@ -16,20 +16,9 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-// State returns the state last changed by any session. Use StateForSession or
-// ActiveTasks when a Core is running multiple sessions concurrently.
-func (c *Core) State() TaskState {
-	if c == nil {
-		return TaskState{Status: TaskFailed}
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.tasks.last()
-}
-
-// StateForSession returns the latest in-process observation, including finished work.
-// Use SessionRuntime.State for the current session view.
-func (c *Core) StateForSession(sessionID string) (TaskState, bool) {
+// runningTask returns only the instance owned by this process. Queue and
+// checkpoint state belong to SessionRuntime, previous outcomes to receipts.
+func (c *Core) runningTask(sessionID string) (TaskState, bool) {
 	if c == nil || sessionID == "" {
 		return TaskState{}, false
 	}
@@ -340,9 +329,9 @@ func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile
 
 func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64) {
 	identity := publictool.CallIdentityFromContext(ctx)
-	state, ok := c.StateForSession(identity.SessionID)
-	if !ok {
-		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
+	state, ok := c.runningTask(identity.SessionID)
+	if !ok || identity.TaskID != "" && identity.TaskID != state.TaskID {
+		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID}
 	}
 	c.onAgentUsageForTask(state, usageObservation{usage: usage, modelName: modelID, estimate: estimatedInputTokens}, agentID, profile, provider, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
 }

@@ -99,7 +99,7 @@ func (h *sessionEventHub) publishLive(event Event) {
 	if stream := event.Stream; stream != nil && (event.AgentID == "" || event.AgentID == "lead") && (stream.Purpose == "" || stream.Purpose == "main") && stream.RequestID != "" && event.ExecutionID != "" {
 		copy := *stream
 		copy.StreamID = streamIdentity(event.ExecutionID, copy.RequestID, copy.RequestAttempt)
-		if h.draft.ID != copy.StreamID {
+		if h.draft.ID != copy.StreamID || h.draft.TaskID != event.TaskID {
 			h.text.Reset()
 			h.draft = AnswerDraft{ID: copy.StreamID, ExecutionID: event.ExecutionID, TaskID: event.TaskID}
 		}
@@ -286,10 +286,10 @@ func (h *sessionEventHub) answer(task TaskState) *AnswerDraft {
 	}
 	return &draft
 }
-func (h *sessionEventHub) clearAnswer(executionID string) {
+func (h *sessionEventHub) clearAnswer(taskID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.draft.ExecutionID == executionID {
+	if h.draft.TaskID == taskID {
 		h.draft = AnswerDraft{}
 		h.text.Reset()
 	}

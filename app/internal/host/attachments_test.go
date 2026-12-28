@@ -125,7 +125,7 @@ func TestRunTaskRejectsAttachmentsBeforeStartingWhenOverLimit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "attachments.maxFiles") {
 		t.Fatalf("RunTask validation error = %v, want attachment limit error", err)
 	}
-	if state := client.State(); state.Status != TaskIdle || state.TaskID != "" {
+	if state := client.ActiveTasks(); len(state) != 0 {
 		t.Fatalf("task started before attachment validation: %#v", state)
 	}
 }

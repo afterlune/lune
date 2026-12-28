@@ -3,15 +3,12 @@ package core
 import (
 	"context"
 	"sort"
-
-	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // sessionRegistry holds one owner per session, shared by all runtime handles.
 // Core.mu protects only short in-memory transitions and observations.
 type sessionRegistry struct {
 	byID   map[string]*sessionOwner
-	latest string
 	leases inboxes
 }
 
@@ -19,7 +16,7 @@ type sessionOwner struct {
 	hub        *sessionEventHub
 	lease      *sessionLockEntry
 	draining   bool
-	task       TaskState
+	live       *TaskState
 	steering   string
 	approvals  map[string]pendingApproval
 	executions map[string]*turnExecution
@@ -93,7 +90,7 @@ func (t *sessionOwner) runDone(id string) <-chan struct{} {
 
 func (t *sessionRegistry) anyRunning() bool {
 	for _, state := range t.byID {
-		if state.task.Status == TaskRunning {
+		if state.live != nil {
 			return true
 		}
 	}
@@ -101,66 +98,40 @@ func (t *sessionRegistry) anyRunning() bool {
 }
 
 func (t *sessionRegistry) running(sessionID string) bool {
-	return t.byID[sessionID] != nil && t.byID[sessionID].task.Status == TaskRunning
-}
-
-func (t *sessionRegistry) record(state TaskState) {
-	t.ensure(state.SessionID).task = state
-	t.latest = state.SessionID
-}
-
-func (t *sessionRegistry) recordQueued(q storage.QueuedTurn, status TaskStatus) {
-	state, _ := t.state(q.SessionID)
-	if state.ExecutionID != q.ExecutionID {
-		state = TaskState{SessionID: q.SessionID, ExecutionID: q.ExecutionID}
-	}
-	state.Status, state.QueueID = status, q.QueueID
-	t.record(state)
-}
-
-func (t *sessionRegistry) releaseChild(link delegation) {
-	state, ok := t.state(link.SessionID)
-	if !ok || state.ExecutionID != link.ExecutionID || state.Status == TaskRunning {
-		return
-	}
-	t.byID[link.SessionID].task = TaskState{}
-	if t.latest == link.SessionID {
-		t.latest = link.ParentSessionID
-	}
+	return t.byID[sessionID] != nil && t.byID[sessionID].live != nil
 }
 
 func (t *sessionRegistry) state(id string) (TaskState, bool) {
-	if o := t.byID[id]; o != nil {
-		return o.task, o.task.SessionID != ""
+	if o := t.byID[id]; o != nil && o.live != nil {
+		return *o.live, true
 	}
 	return TaskState{}, false
 }
 
-func (t *sessionRegistry) last() TaskState {
-	if state, ok := t.state(t.latest); ok {
-		return state
+func (t *sessionOwner) clearTask(taskID string) {
+	if t != nil && t.live != nil && t.live.TaskID == taskID {
+		t.live = nil
 	}
-	return TaskState{Status: TaskIdle}
 }
 
 func (t *sessionRegistry) active() []TaskState {
 	ids := make([]string, 0, len(t.byID))
 	for id, state := range t.byID {
-		if state.task.Status == TaskRunning {
+		if state.live != nil {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	states := make([]TaskState, 0, len(ids))
 	for _, id := range ids {
-		states = append(states, t.byID[id].task)
+		states = append(states, *t.byID[id].live)
 	}
 	return states
 }
 
 func (t *sessionRegistry) start(state TaskState, cancel context.CancelFunc) {
-	t.record(state)
-	o := t.byID[state.SessionID]
+	o := t.ensure(state.SessionID)
+	o.live = &state
 	o.steering = state.ExecutionID
 	if cancel != nil {
 		o.execution(state.ExecutionID).cancel = cancel
@@ -180,9 +151,9 @@ func (t *sessionRegistry) end(sessionID, taskID string) {
 			t.byID[sessionID].steering = ""
 		}
 
-		if state.Status == TaskRunning && state.QueueID == "" {
-			state.Status = TaskIdle
-			t.record(state)
+		// A queued instance remains interruptible until its outcome is frozen.
+		if state.QueueID == "" {
+			t.byID[sessionID].live = nil
 		}
 	}
 }
@@ -280,7 +251,7 @@ func (t *sessionOwner) requestInterrupt(id string) { t.execution(id).interrupted
 // Invoke the cancellation function after releasing the host lock.
 func (t *sessionRegistry) interruptRunning(sessionID, id string) (context.CancelFunc, bool) {
 	state, ok := t.state(sessionID)
-	if !ok || state.Status != TaskRunning || state.ExecutionID != id {
+	if !ok || state.ExecutionID != id {
 		return nil, false
 	}
 	x := t.byID[sessionID].executions[id]
@@ -291,12 +262,6 @@ func (t *sessionRegistry) interruptRunning(sessionID, id string) (context.Cancel
 	}
 	x.interrupted = true
 	return x.cancel, true
-}
-
-func (t *sessionRegistry) discard(sessionID string) {
-	if state, ok := t.state(sessionID); ok && state.Status == TaskPaused {
-		t.byID[sessionID].task = TaskState{SessionID: sessionID, Status: TaskIdle}
-	}
 }
 
 func (t *sessionRegistry) pending(id string) map[string]pendingApproval {

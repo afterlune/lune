@@ -366,9 +366,18 @@ func subscribeTestEvents(t *testing.T, client *Core, sessionID string) <-chan Ev
 	return events
 }
 
+func lastTestResult(t *testing.T, client *Core, sessionID string) TurnResult {
+	t.Helper()
+	view, err := (&SessionRuntime{core: client, sessionID: sessionID}).ControlView(t.Context())
+	if err != nil || view.LastResult == nil || view.State.Task.Status != TaskIdle {
+		t.Fatalf("expected idle session with a receipt, got %+v, %v", view.State.Task, err)
+	}
+	return *view.LastResult
+}
+
 func interruptTestTask(t *testing.T, client *Core, sessionID string) bool {
 	t.Helper()
-	state, ok := client.StateForSession(sessionID)
+	state, ok := client.runningTask(sessionID)
 	if !ok || state.ExecutionID == "" {
 		return false
 	}

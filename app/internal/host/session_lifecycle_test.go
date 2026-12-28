@@ -124,7 +124,7 @@ func TestResumeRejectsCheckpointWithoutTaskSettingsSnapshot(t *testing.T) {
 	if _, err := client.ResumeTask(context.Background(), saved.ID); err == nil || !strings.Contains(err.Error(), "task settings version 0") {
 		t.Fatalf("ResumeTask error = %v, want unsupported settings checkpoint error", err)
 	}
-	if state := client.State(); state.Status != TaskIdle {
+	if state := client.ActiveTasks(); len(state) != 0 {
 		t.Fatalf("task state after rejected resume = %#v, want idle", state)
 	}
 	if pending, err := client.hasPending(context.Background(), saved.ID); err != nil || !pending {
@@ -226,13 +226,13 @@ func TestDeleteSessionDeletesItsCheckpoint(t *testing.T) {
 	parentID := client.checkpoints.CheckpointID(saved.ID)
 	createBareTestCheckpoint(t, client, parentID)
 	client.mu.Lock()
-	client.tasks.record(TaskState{Status: TaskRunning, SessionID: saved.ID})
+	client.tasks.start(TaskState{SessionID: saved.ID, TaskID: "busy-task", Status: TaskRunning}, nil)
 	client.mu.Unlock()
 	if err := client.DeleteSession(context.Background(), saved.ID); err == nil {
 		t.Fatal("DeleteSession deleted a currently running session")
 	}
 	client.mu.Lock()
-	client.tasks.record(TaskState{Status: TaskIdle, SessionID: saved.ID})
+	client.tasks.end(saved.ID, "busy-task")
 	client.mu.Unlock()
 
 	if err := client.DeleteSession(context.Background(), saved.ID); err != nil {
@@ -288,20 +288,49 @@ func TestRewindNextRequestUsesOnlyRetainedTurns(t *testing.T) {
 	}
 }
 
-func TestLatestTaskFollowsRetainedSession(t *testing.T) {
+func TestReleasingOldTaskPreservesNewAttemptAndParent(t *testing.T) {
 	var c Core
-	parent := TaskState{SessionID: "parent", ExecutionID: "p", Status: TaskRunning}
-	c.tasks.record(parent)
-	c.tasks.record(TaskState{SessionID: "child", ExecutionID: "c", Status: TaskIdle})
-	c.tasks.releaseChild(delegation{SessionID: "child", ParentSessionID: "parent", ExecutionID: "stale"})
-	if c.State().SessionID != "child" {
-		t.Fatal("stale release changed latest task")
+	parent := TaskState{SessionID: "parent", TaskID: "p", ExecutionID: "p", Status: TaskRunning}
+	child := TaskState{SessionID: "child", TaskID: "first", ExecutionID: "c", QueueID: "q", Status: TaskRunning}
+	c.tasks.start(parent, nil)
+	c.tasks.start(child, nil)
+	hub := c.eventHub("child")
+	c.tasks.end("child", "first")
+	if !c.IsSessionRunning("child") {
+		t.Fatal("claim disappeared before commit")
 	}
-	c.tasks.releaseChild(delegation{SessionID: "child", ParentSessionID: "parent", ExecutionID: "c"})
-	if state := c.State(); state.ExecutionID != "p" || state.Status != TaskRunning {
-		t.Fatal(state)
+	c.releaseClaim("child", "first")
+	child.TaskID = "resumed"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.tasks.start(child, cancel)
+	hub.publishLive(Event{ExecutionID: "c", TaskID: "resumed", Stream: &ModelStreamEvent{RequestID: "r", Delta: "new"}})
+	c.tasks.end("child", "first")
+	c.releaseClaim("child", "first")
+	if draft := hub.answer(child); draft == nil || draft.Text != "new" {
+		t.Fatal("lost resumed answer preview")
 	}
-	if _, ok := c.StateForSession("child"); ok {
-		t.Fatal("child still tracked")
+	if active := c.ActiveTasks(); len(active) != 2 || active[0].TaskID != "resumed" || active[1].TaskID != "p" {
+		t.Fatal(active)
+	}
+	if stop, ok := c.tasks.interruptRunning("child", "c"); !ok || stop == nil {
+		t.Fatal("lost cancellation handle")
+	} else {
+		stop()
+	}
+	if ctx.Err() == nil {
+		t.Fatal("wrong cancellation handle")
+	}
+	c.tasks.end("child", "resumed")
+	c.releaseClaim("child", "resumed")
+	if hub.answer(child) != nil {
+		t.Fatal("answer retained after commit")
+	}
+	if active := c.ActiveTasks(); len(active) != 1 || active[0].TaskID != "p" {
+		t.Fatal(active)
+	}
+	c.tasks.end("parent", "p")
+	if len(c.ActiveTasks()) != 0 {
+		t.Fatal("manual task retained")
 	}
 }

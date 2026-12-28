@@ -176,7 +176,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	}
 	budgetID := taskOptions.ExecutionID
 	if link := saved.Delegation; link != nil {
-		if root, ok := c.StateForSession(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID || root.Status != TaskRunning {
+		if root, ok := c.runningTask(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID {
 			return reject(errors.New("subagent root execution is not running"))
 		}
 		budgetID = link.RootExecutionID

@@ -34,7 +34,7 @@ type taskProjection struct {
 }
 
 func (c *Core) taskProjection() taskProjection {
-	return taskProjection{store: c.queue.store, current: c.StateForSession}
+	return taskProjection{store: c.queue.store, current: c.runningTask}
 }
 
 func projectQueue(state TaskState, queued []storage.QueuedTurn) RuntimeState {

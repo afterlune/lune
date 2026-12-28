@@ -78,7 +78,6 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if !errors.Is(err, ErrTaskPaused) || result.ModelFailure == nil || result.ModelFailure.Attempts != 1 || !result.ModelFailure.StreamStarted {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
-	firstTask, _ := client.StateForSession(saved.ID)
 	runtime, err := client.OpenSessionRuntime(ctx, saved.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -140,10 +139,6 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if err != nil || completed.Status != TaskCompleted || completed.ExecutionID != result.ExecutionID || completed.ModelFailure != nil {
 		t.Fatalf("completed=%+v error=%v", completed, err)
 	}
-	secondTask, _ := client.StateForSession(saved.ID)
-	if secondTask.TaskID == firstTask.TaskID {
-		t.Fatal("recovery reused stream TaskID")
-	}
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	next, err := runtime.WaitTurn(waitCtx, queued.ExecutionID)
@@ -160,6 +155,7 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var ids []string
 	var required, resumed bool
 	for _, stored := range events {
 		if strings.Contains(string(stored.Payload), "secret request body") || strings.Contains(string(stored.Payload), "incomplete-call") {
@@ -169,8 +165,14 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 		if err := json.Unmarshal(stored.Payload, &event); err != nil {
 			t.Fatal(err)
 		}
+		if event.Kind == EventTaskStarted && event.ExecutionID == result.ExecutionID {
+			ids = append(ids, event.TaskID)
+		}
 		required = required || event.Kind == EventModelRecoveryRequired
 		resumed = resumed || event.Kind == EventModelRecoveryResumed
+	}
+	if len(ids) != 2 || ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
+		t.Fatalf("recovery task IDs: %v", ids)
 	}
 	if !required || !resumed {
 		t.Fatalf("required=%v resumed=%v", required, resumed)

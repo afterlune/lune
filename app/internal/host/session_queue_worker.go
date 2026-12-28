@@ -76,7 +76,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		if !owned || drainErr != nil {
 			return
 		}
-		if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
+		if c.IsSessionRunning(sessionID) {
 			return
 		}
 		queued, err := c.queue.store.QueuedTurns(context.Background(), sessionID)
@@ -88,7 +88,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 				return
 			}
 			if item.Status == storage.QueuedTurnActive {
-				if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
+				if c.IsSessionRunning(sessionID) {
 					return
 				}
 				// The drain exited while this turn was still marked active but
@@ -137,7 +137,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		if closed {
 			return
 		}
-		if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
+		if c.IsSessionRunning(sessionID) {
 			return
 		}
 		pending, found, err := c.pendingState(ctx, sessionID)
@@ -217,6 +217,10 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 			cancel()
 		}
+		if !committed {
+			// A failed commit or shutdown requeue leaves only durable work.
+			c.releaseClaim(sessionID, c.claimedTask(queued).TaskID)
+		}
 		entry.transition.Unlock()
 		if committed {
 			c.notifyCommitted(ctx, queued, outcome)
@@ -228,10 +232,6 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			c.eventHub(sessionID).setDrainError(cleanupErr)
 		}
 		c.mu.Lock()
-		if persistErr != nil {
-			// The durable row still belongs to recovery. Publish before waking joiners.
-			c.tasks.recordQueued(queued, TaskQueued)
-		}
 		c.tasks.byID[sessionID].releaseAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)

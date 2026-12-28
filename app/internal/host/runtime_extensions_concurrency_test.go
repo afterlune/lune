@@ -56,10 +56,10 @@ func TestCoreRunsDifferentSessionsConcurrentlyAndSerializesEachSession(t *testin
 	if err := <-secondDone; err != nil {
 		t.Fatalf("second task: %v", err)
 	}
-	if firstState, _ := client.StateForSession(first.ID); firstState.Status != TaskCompleted {
+	if firstState := lastTestResult(t, client, first.ID); firstState.Status != TaskCompleted {
 		t.Fatalf("first task status = %q", firstState.Status)
 	}
-	if secondState, _ := client.StateForSession(second.ID); secondState.Status != TaskCompleted {
+	if secondState := lastTestResult(t, client, second.ID); secondState.Status != TaskCompleted {
 		t.Fatalf("second task status = %q", secondState.Status)
 	}
 	if running := client.ActiveTasks(); len(running) != 0 {

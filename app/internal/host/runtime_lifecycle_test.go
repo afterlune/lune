@@ -187,7 +187,7 @@ func TestClosedRuntimeKeepsLockUntilActiveWorkFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.mu.Lock()
-	first.tasks.record(TaskState{SessionID: saved.ID, Status: TaskRunning})
+	first.tasks.start(TaskState{SessionID: saved.ID, TaskID: "busy-task", Status: TaskRunning}, nil)
 	first.mu.Unlock()
 	if err := runtime.Close(context.Background()); err != nil {
 		t.Fatalf("close runtime while task is active: %v", err)
@@ -196,7 +196,7 @@ func TestClosedRuntimeKeepsLockUntilActiveWorkFinishes(t *testing.T) {
 		t.Fatalf("open session while detached task runs = %v, want ErrSessionInUse", err)
 	}
 	first.mu.Lock()
-	first.tasks.record(TaskState{SessionID: saved.ID, Status: TaskIdle})
+	first.tasks.end(saved.ID, "busy-task")
 	first.mu.Unlock()
 	if err := first.queue.wait(t.Context()); err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestInterruptTaskStopsProviderAndCancelsExecution(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("task did not reach provider")
 	}
-	started, ok := client.StateForSession(saved.ID)
+	started, ok := client.runningTask(saved.ID)
 	if !ok || started.Status != TaskRunning {
 		t.Fatalf("task state before cancellation = %#v, ok=%t", started, ok)
 	}
@@ -247,8 +247,8 @@ func TestInterruptTaskStopsProviderAndCancelsExecution(t *testing.T) {
 		t.Fatal("CancelTask returned false for a running task")
 	}
 	if !interruptTestTask(t, client, saved.ID) {
-		state, ok := client.StateForSession(saved.ID)
-		if !ok || state.Status != TaskCancelled {
+		state := lastTestResult(t, client, saved.ID)
+		if state.Status != TaskCancelled || state.ExecutionID != started.ExecutionID {
 			t.Fatalf("repeated interrupt returned false before the task reached a terminal state: %#v", state)
 		}
 	}
@@ -260,8 +260,8 @@ func TestInterruptTaskStopsProviderAndCancelsExecution(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunTask did not stop after cancellation")
 	}
-	cancelled, ok := client.StateForSession(saved.ID)
-	if !ok || cancelled.Status != TaskCancelled || cancelled.ExecutionID != started.ExecutionID {
+	cancelled := lastTestResult(t, client, saved.ID)
+	if cancelled.Status != TaskCancelled || cancelled.ExecutionID != started.ExecutionID {
 		t.Fatalf("task state after cancellation = %#v, want cancelled with execution %q", cancelled, started.ExecutionID)
 	}
 	if interruptTestTask(t, client, saved.ID) {
@@ -334,8 +334,8 @@ func TestCancelTaskOnlyStopsSelectedSession(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("second session did not finish")
 	}
-	firstState, _ := client.StateForSession(first.ID)
-	secondState, _ := client.StateForSession(second.ID)
+	firstState := lastTestResult(t, client, first.ID)
+	secondState := lastTestResult(t, client, second.ID)
 	if firstState.Status != TaskCancelled || secondState.Status != TaskCompleted {
 		t.Fatalf("task states after selective cancellation: first=%q second=%q", firstState.Status, secondState.Status)
 	}
@@ -403,7 +403,7 @@ func TestFinishingTaskDoesNotClearNextSessionTaskCancellation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("finish callback did not start the second task")
 	}
-	if state, ok := client.StateForSession(saved.ID); !ok || state.Status != TaskRunning {
+	if state, ok := client.runningTask(saved.ID); !ok || state.Status != TaskRunning {
 		t.Fatalf("second task state after first returned = %#v, ok=%t", state, ok)
 	}
 	if !interruptTestTask(t, client, saved.ID) {

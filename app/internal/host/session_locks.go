@@ -131,7 +131,7 @@ func (c *Core) releaseReference(ctx context.Context, id string, runtime bool, ex
 	} else if expected == nil {
 		entry.operationRefs--
 	}
-	if entry.runtimeRefs > 0 || entry.operationRefs > 0 || o.draining || o.task.Status == TaskRunning {
+	if entry.runtimeRefs > 0 || entry.operationRefs > 0 || o.draining || o.live != nil {
 		c.mu.Unlock()
 		return nil
 	}
@@ -148,13 +148,13 @@ func (c *Core) releaseReference(ctx context.Context, id string, runtime bool, ex
 			c.mu.Unlock()
 			return fmt.Errorf("check queued session work before releasing lock: %w", err)
 		}
-		if hasExecutableQueuedTurn(queued) || o.draining || o.task.Status == TaskRunning {
+		if hasExecutableQueuedTurn(queued) || o.draining || o.live != nil {
 			c.mu.Unlock()
 			return nil
 		}
 	}
 	o.lease = nil
-	if o.hub == nil && o.task.SessionID == "" && len(o.approvals) == 0 && len(o.executions) == 0 {
+	if o.hub == nil && o.live == nil && len(o.approvals) == 0 && len(o.executions) == 0 {
 		delete(c.tasks.byID, id)
 	}
 	c.mu.Unlock()

@@ -13,6 +13,7 @@ type scriptedHostProvider struct {
 	responses    []*publicmodel.ModelResponse
 	requests     int
 	seenRequests []publicmodel.ModelRequest
+	onRequest    func()
 }
 
 func (p *scriptedHostProvider) Name() string { return "host" }
@@ -22,6 +23,9 @@ func (p *scriptedHostProvider) CreateResponse(_ context.Context, request publicm
 	defer p.mu.Unlock()
 	if len(p.responses) == 0 {
 		return nil, errors.New("scripted provider ran out of responses")
+	}
+	if p.onRequest != nil {
+		p.onRequest()
 	}
 	p.seenRequests = append(p.seenRequests, request)
 	response := p.responses[0]

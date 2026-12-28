@@ -22,8 +22,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	queued, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	c.mu.Lock()
 	if c.tasks.byID[sessionID].finishing(executionID) {
-		state, _ := c.tasks.state(sessionID)
-		accepted := state.ExecutionID == executionID && c.tasks.byID[sessionID].interrupted(executionID)
+		accepted := c.tasks.byID[sessionID].interrupted(executionID)
 		c.mu.Unlock()
 		return accepted, nil
 	}
@@ -196,9 +195,6 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (deleted boo
 			ApprovalID:  cancelledApproval.ID,
 		})
 	}
-	c.mu.Lock()
-	c.tasks.discard(sessionID)
-	c.mu.Unlock()
 	return true, cleanupErr
 }
 

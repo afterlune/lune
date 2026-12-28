@@ -97,7 +97,7 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 		summary.Wait, summary.WaitOwner, summary.Steps = cp.Wait, cp.WaitOwner, cp.Steps
 		summary.Revision, summary.Completed = cp.Revision, cp.Completed
 	}
-	current, _ := c.StateForSession(id)
+	current, _ := c.runningTask(id)
 	task := projectTask(id, data.Queue, current, taskCheckpoint{summary.State.ExecutionID, summary.Completed})
 	if data.Result != nil {
 		result, err := decodeTurnResult(*data.Result)

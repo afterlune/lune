@@ -161,12 +161,15 @@ func TestDurableToolApprovalResumesAfterCoreRestart(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		state, ok := client.StateForSession(saved.ID)
-		if ok && state.Status == TaskPaused {
+		state, err := rt.State(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Task.Status == TaskPaused && !client.IsSessionRunning(saved.ID) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("task did not park for approval: %#v, ok=%t", state, ok)
+			t.Fatalf("task did not park for approval: %#v", state)
 		}
 		time.Sleep(time.Millisecond)
 	}

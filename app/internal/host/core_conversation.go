@@ -104,7 +104,6 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		return agentloop.CompactionResult{}, err
 	}
 	defer func() {
-		c.endTask(sessionID, taskState.TaskID, nil)
 		if queued, err := c.queue.store.QueuedTurns(context.Background(), sessionID); err == nil && len(queued) > 0 {
 			c.scheduleQueueDrain(sessionID)
 		}
@@ -177,10 +176,7 @@ func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *
 }
 
 func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err error) {
-	state.Status = status
-	c.mu.Lock()
-	c.tasks.record(state)
-	c.mu.Unlock()
+	c.endTask(state.SessionID, state.TaskID, nil)
 	c.emit(Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, SessionID: state.SessionID, Status: status,
 		BudgetReason: budgetReasonFromError(err), ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model})
 }

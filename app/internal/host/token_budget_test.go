@@ -451,10 +451,6 @@ func TestTaskBudgetReasonPersistsAndRecoveryCanRaiseLimit(t *testing.T) {
 	if _, err := client.RunTask(context.Background(), TaskRequest{SessionID: saved.ID, Input: input, Execution: ExecutionOptions{MaxSteps: 2}}); !errors.Is(err, ErrTaskPaused) {
 		t.Fatalf("RunTask error = %v, want a budget pause", err)
 	}
-	state, ok := client.StateForSession(saved.ID)
-	if !ok || state.Status != TaskPaused || state.ExecutionID == "" {
-		t.Fatalf("paused state = %#v, found=%t", state, ok)
-	}
 	checkpoint, err := client.checkpoints.Load(context.Background(), client.checkpoints.CheckpointID(saved.ID))
 	if err != nil || checkpoint.Steps != 2 {
 		t.Fatalf("checkpoint steps = %d, error=%v; want task override to replace host default", checkpoint.Steps, err)
@@ -462,6 +458,11 @@ func TestTaskBudgetReasonPersistsAndRecoveryCanRaiseLimit(t *testing.T) {
 	runtime, err := client.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	view, err := runtime.State(t.Context())
+	state := view.Task
+	if err != nil || state.Status != TaskPaused || state.ExecutionID == "" || client.IsSessionRunning(saved.ID) {
+		t.Fatalf("paused state = %#v, err=%v", state, err)
 	}
 	paused, err := runtime.WaitTurn(context.Background(), state.ExecutionID)
 	if err != nil || paused.Status != TaskPaused || paused.BudgetReason != BudgetMaxSteps {

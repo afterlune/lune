@@ -438,6 +438,15 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	instances := make(chan TaskState, 2)
+	provider.onRequest = func() {
+		state, _ := client.runningTask(saved.ID)
+		select {
+		case instances <- state:
+		default:
+			t.Error("unexpected extra request")
+		}
+	}
 	input := mustSettingsTaskInput(t, "pause for clarification")
 	const taskModel = "task-specific-model"
 	submission, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: input, Model: taskModel}, StartIfIdle)
@@ -450,7 +459,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	if paused.err != nil || paused.result.Status != TaskPaused {
 		t.Fatalf("task did not pause for clarification: %#v, error=%v", paused.result, paused.err)
 	}
-	if active := client.State(); active.Model != taskModel {
+	if active := <-instances; active.Model != taskModel || active.Status != TaskRunning {
 		t.Fatalf("active task model = %q, want %q", active.Model, taskModel)
 	}
 	pausedState, ok, err := client.checkpoints.PendingStateFor(context.Background(), saved.ID)
@@ -492,9 +501,9 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 			t.Fatalf("request after resume = %#v; want pinned model and effort", request)
 		}
 	}
-	resumedState, found := client.StateForSession(saved.ID)
-	if !found {
-		t.Fatal("resumed task state was not retained")
+	resumedState := <-instances
+	if resumedState.Status != TaskRunning || client.IsSessionRunning(saved.ID) {
+		t.Fatal("resumed task was not scoped to the request")
 	}
 	assertTaskOptionsSnapshot(t, agentloop.TaskOptions{
 		Goal: resumedState.Goal, ContextWindow: resumedState.ContextWindow, ReserveOutputTokens: resumedState.ReserveOutputTokens,

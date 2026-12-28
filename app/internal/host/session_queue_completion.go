@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -29,7 +29,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	if outcome.Status != TaskPaused {
 		return c.commitQueuedTurn(ctx, queued, outcome)
 	}
-	state, _ := c.StateForSession(queued.SessionID)
+	state := c.claimedTask(queued)
 	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.ExternalWaits)
 	pause := storage.TurnPause{SessionID: queued.SessionID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Interactive: len(waitEvents) > 0}
 	if len(outcome.Approvals) == 0 {
@@ -65,7 +65,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	if err := c.queue.store.PauseQueuedTurn(ctx, pause); err != nil {
 		return err
 	}
-	c.publishQueuedStatus(queued, TaskPaused)
+	c.releaseClaim(queued.SessionID, state.TaskID)
 	return nil
 }
 
@@ -85,11 +85,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	taskState, ok := c.StateForSession(queued.SessionID)
-	var taskID string
-	if ok && taskState.ExecutionID == queued.ExecutionID {
-		taskID = taskState.TaskID
-	}
+	taskID := c.claimedTask(queued).TaskID
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: errorString(outcome.Err), ModelFailure: outcome.ModelFailure}
 	turn := storage.TurnCompletion{
 		Conversation: outcome.conversation,
@@ -109,18 +105,32 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	if err := c.queue.complete(ctx, turn, outcome, c.prepareFollowUp); err != nil {
 		return err
 	}
-	c.publishQueuedStatus(queued, status)
+	c.releaseClaim(queued.SessionID, taskID)
 	return nil
 }
 
-func (c *Core) publishQueuedStatus(queued storage.QueuedTurn, status TaskStatus) {
-	c.mu.Lock()
-	c.tasks.recordQueued(queued, status)
-	c.mu.Unlock()
-	if hub := c.existingEventHub(queued.SessionID); hub != nil {
-		hub.clearAnswer(queued.ExecutionID)
+func (c *Core) claimedTask(q storage.QueuedTurn) TaskState {
+	state, ok := c.runningTask(q.SessionID)
+	if !ok || state.QueueID != q.QueueID || state.ExecutionID != q.ExecutionID {
+		return TaskState{}
 	}
-	c.notifyEventHub(queued.SessionID)
+	return state
+}
+
+// Recovery can reuse an execution and queue ID. Only the task ID identifies
+// the attempt whose live state and answer preview may be released.
+func (c *Core) releaseClaim(sessionID, taskID string) {
+	if taskID != "" {
+		c.mu.Lock()
+		c.tasks.byID[sessionID].clearTask(taskID)
+		c.mu.Unlock()
+	}
+	if hub := c.existingEventHub(sessionID); hub != nil {
+		if taskID != "" {
+			hub.clearAnswer(taskID)
+		}
+		hub.notifyDurable()
+	}
 }
 
 // Keep the committed prefix and only user-authored inputs from the unfinished

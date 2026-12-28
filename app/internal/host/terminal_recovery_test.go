@@ -46,7 +46,8 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.workspace = "w"
-			c.tasks.record(TaskState{SessionID: "s", ExecutionID: "e", Status: status})
+			// The transaction can finish before the worker releases its instance.
+			c.tasks.start(TaskState{SessionID: "s", TaskID: "attempt", ExecutionID: "e", QueueID: "q", Status: TaskRunning}, nil)
 			rt := &SessionRuntime{core: c, sessionID: "s"}
 			checkIdle := func() {
 				t.Helper()

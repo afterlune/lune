@@ -100,8 +100,9 @@ func TestFailedOutcomeCommitStopsDrainUntilSessionReopens(t *testing.T) {
 		t.Fatalf("expected storage failure, got %v", waitErr)
 	}
 
-	if state, ok := client.StateForSession(saved.ID); ok && storage.IsTerminal(string(state.Status)) {
-		t.Fatal("published uncommitted outcome", state.Status)
+	view, err := rt.ControlView(t.Context())
+	if err != nil || view.LastResult != nil || view.State.Task.Status != TaskQueued || view.State.Task.ExecutionID != sub.ExecutionID || client.IsSessionRunning(saved.ID) {
+		t.Fatalf("expected recoverable queue without a live instance or receipt, got %+v %+v %v", view.State.Task, view.LastResult, err)
 	}
 	if notified.Load() != 0 {
 		t.Fatal("uncommitted result reached observer")

@@ -23,7 +23,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 		state := taskState
 		purpose := modelruntime.UsagePurposeFromContext(ctx)
 		if link := taskState.delegation; link != nil {
-			root, ok := c.StateForSession(link.RootSessionID)
+			root, ok := c.runningTask(link.RootSessionID)
 			if !ok || root.ExecutionID != link.RootExecutionID {
 				c.logger.Error("missing root execution for child usage")
 				return

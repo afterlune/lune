@@ -57,9 +57,9 @@ func TestCoreAcceptsHostProviderAndRegisteredTool(t *testing.T) {
 	if calls != 1 || invocationID == "" {
 		t.Fatalf("host tool calls=%d invocationID=%q", calls, invocationID)
 	}
-	state, ok := client.StateForSession(session.ID)
-	if !ok || state.Status != TaskCompleted {
-		t.Fatalf("session task state = %#v, found=%v", state, ok)
+	state := lastTestResult(t, client, session.ID)
+	if state.ExecutionID != response.ExecutionID || state.Status != TaskCompleted {
+		t.Fatalf("session receipt = %#v", state)
 	}
 	var started, finished bool
 	for _, event := range events {

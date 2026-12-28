@@ -94,7 +94,7 @@ func BenchmarkSessionCoordinatorHighConcurrency(b *testing.B) {
 		id := 0
 		for pb.Next() {
 			sess := fmt.Sprintf("session-%d", id%20)
-			_ = c.State()
+			_ = c.ActiveTasks()
 			_ = c.IsSessionRunning(sess)
 			id++
 		}

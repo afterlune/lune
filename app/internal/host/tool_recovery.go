@@ -345,7 +345,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 }
 
 func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
-	if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
+	if c.IsSessionRunning(sessionID) {
 		return nil, nil
 	}
 	pendingState, found, err := c.pendingState(ctx, sessionID)

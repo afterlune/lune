@@ -90,9 +90,6 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	}
 	ctx = context.WithValue(ctx, childKey{}, link)
 	result, err = c.joinChild(ctx, link, history, settings, input, limit)
-	c.mu.Lock()
-	c.tasks.releaseChild(link)
-	c.mu.Unlock()
 	if result.Status == TaskPaused || (err != nil && result.Status == "") {
 		return result, &internaltool.ChildPause{Cause: errors.Join(&TaskPausedError{BudgetReason: result.BudgetReason}, err)}
 	}
