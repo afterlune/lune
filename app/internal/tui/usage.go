@@ -12,6 +12,7 @@ import (
 // live usage events and compaction all write through this type, so a session
 // never ends up with a half-updated footer.
 type sessionUsage struct {
+	requests int
 	// Cumulative usage of the whole session, including subagents.
 	totalInputTokens   int64
 	totalOutputTokens  int64
@@ -43,6 +44,7 @@ func (u *sessionUsage) reset() {
 // applyTotals installs the persisted session counters and marks them seeded so
 // live events keep accumulating from the stored baseline.
 func (u *sessionUsage) applyTotals(usage core.UsageTotals) {
+	u.requests = usage.Requests
 	u.totalInputTokens = usage.Input
 	u.totalOutputTokens = usage.Output
 	u.cachedTokens = usage.Cached
@@ -70,15 +72,6 @@ func (u *sessionUsage) applyLeadRequest(usage core.Usage, estimated, window int6
 	u.lastRequestID, u.lastRequestAttempt = requestID, attempt
 	u.lastRequestChanges = append([]string(nil), changes...)
 	u.estimatedInputTokens = estimated
-}
-
-// addEventUsage accumulates one live usage event into the session totals.
-func (u *sessionUsage) addEventUsage(usage core.Usage) {
-	u.totalInputTokens += usage.InputTokens
-	u.totalOutputTokens += usage.OutputTokens
-	u.cachedTokens += usage.InputTokensDetails.CachedTokens
-	u.cacheInput += usage.CacheInput()
-	u.reasoningTokens += usage.OutputTokensDetails.ReasoningTokens
 }
 
 // beginCompaction marks a compaction pass as running so the footer can say so.

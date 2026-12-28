@@ -43,7 +43,7 @@ type runState struct {
 	lastEventCursor  int64
 	resumedExecution string
 	autoPlanID       string
-	countedUsage     map[usageRequest]struct{}
+
 	// streamReconnects counts the failed reconnects of the current stream.
 	streamReconnects int
 	streamOffline    bool
@@ -95,35 +95,6 @@ type runState struct {
 	reasoningStartTime     time.Time
 	reasoningLiveCollapsed bool
 	thinking               bool
-}
-
-type usageRequest struct {
-	execution, agent string
-	id               string
-	attempt          int
-}
-
-func (r *runState) countUsage(execution, agent, id string, attempt int) bool {
-	if id == "" {
-		return true
-	}
-	key := usageRequest{execution: execution, agent: normalizeAgentID(agent), id: id, attempt: max(attempt, 1)}
-	if _, seen := r.countedUsage[key]; seen {
-		return false
-	}
-	// Older session snapshots stored the request and attempt without an execution ID.
-	if execution != "" {
-		legacy := key
-		legacy.execution = ""
-		if _, seen := r.countedUsage[legacy]; seen {
-			return false
-		}
-	}
-	if r.countedUsage == nil {
-		r.countedUsage = make(map[usageRequest]struct{})
-	}
-	r.countedUsage[key] = struct{}{}
-	return true
 }
 
 // newRunState returns the empty run state used by a fresh model.

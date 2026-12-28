@@ -43,119 +43,24 @@ export function latestInputRecord(records?: UsageRecord[], leadOnly = false): Us
   return undefined
 }
 
-function extractEventUsageNumbers(event: RuntimeEvent) {
-  const u = event.usage ?? {}
-  const input = u.input_tokens ?? u.input ?? 0
-  const output = u.output_tokens ?? u.output ?? 0
-  const cached = u.input_tokens_details?.cached_tokens ?? u.cached ?? 0
-  const cacheInput = u.input_tokens_details?.cache_reported && cached >= 0 && cached <= input
-    ? input : (u.cache_input ?? 0)
-  const cacheCreation = (u.input_tokens_details?.cache_creation_tokens ?? u.cache_creation ?? 0) +
-    (u.input_tokens_details?.cache_write_tokens ?? u.cache_write ?? 0)
-  const reasoning = u.output_tokens_details?.reasoning_tokens ?? u.reasoning ?? 0
-  const rawTotal = u.total_tokens ?? u.total ?? 0
-  const total = rawTotal > 0 ? rawTotal : input + output
-  const estimatedInput = input > 0 ? 0 : Math.max(0, event.estimatedInputTokens ?? 0)
-  return { input, output, cached, cacheInput, cacheCreation, reasoning, total, estimatedInput, available: input > 0 || output > 0 || total > 0 }
-}
-
-function usageKey(execution: string | undefined, id: string, attempt?: number, agent?: string, purpose?: string) {
-  return `req:${id}:${attempt ?? 0}:${agent ?? ''}:${purpose ?? ''}` + (execution ? `:${execution}` : '')
-}
-
-export function usageEventDedupKey(event: RuntimeEvent): string | null {
-  if (event.requestId) return usageKey(event.executionId, event.requestId, event.requestAttempt, event.agentId, event.usagePurpose)
-  if (event.cursor && event.cursor > 0) return `cursor:${event.cursor}`
-  return null
-}
-
-export function seedAppliedUsageKeys(session: SessionSummary): Set<string> {
-  const keys = new Set<string>()
-  for (const r of session.usageRequests ?? []) {
-    if (r.request_id) keys.add(usageKey(r.execution_id, r.request_id, r.request_attempt, r.agent_id, r.purpose))
-  }
-  return keys
-}
-
-export function mergeAppliedUsageKeys(existing: Set<string>, session: SessionSummary): Set<string> {
-  const merged = seedAppliedUsageKeys(session)
-  for (const key of existing) {
-    if (key.startsWith('cursor:')) merged.add(key)
-  }
-  return merged
-}
-
+// A request ordinal belongs to the whole session, even when the loaded
+// records are just the last page. Never infer it from the page length.
 export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): SessionSummary {
-  const nums = extractEventUsageNumbers(event)
-  const cur = session.sessionUsage ?? { requests: 0, measured: 0, input: 0, output: 0, reasoning: 0, total: 0, cached: 0 }
-  const sessionUsage = {
-    ...cur,
-    requests: cur.requests + 1,
-    measured: cur.measured + (nums.available ? 1 : 0),
-    input: cur.input + nums.input,
-    estimated_input: (cur.estimated_input ?? 0) + nums.estimatedInput,
-    output: cur.output + nums.output,
-    reasoning: cur.reasoning + nums.reasoning,
-    total: (cur.total || (cur.input + cur.output)) + nums.total,
-    cached: cur.cached + nums.cached,
-    cache_input: (cur.cache_input ?? 0) + nums.cacheInput,
-    cache_creation: (cur.cache_creation ?? 0) + nums.cacheCreation,
+  const update = event.usageUpdate
+  if (!update || update.record.request <= (session.sessionUsage?.requests ?? 0)) return session
+  const { record, agent } = update
+  const key = record.agent_id ?? ''
+  const speeds = { ...session.agentUsage?.[key]?.speeds }
+  if (agent.speed?.version === 3) {
+    speeds[[agent.speed.provider ?? '', agent.speed.model ?? ''].join('\u0000')] = agent.speed
   }
-  const agentKey = (event.agentId || '').trim() || 'lead'
-  const prevAgent = session.agentUsage?.[agentKey] ?? {
-    requests: 0, measured: 0, input: 0, estimated_input: 0, output: 0, reasoning: 0, total: 0, cached: 0, cache_creation: 0,
+  return {
+    ...session,
+    sessionUsage: update.session,
+    taskUsage: update.task,
+    agentUsage: { ...session.agentUsage, [key]: { ...agent, speeds } },
+    usageRequests: [...(session.usageRequests ?? []), record].slice(-update.recentLimit),
   }
-  const speeds = { ...prevAgent.speeds }
-  const speed = event.speed
-  if (speed?.version === 3) {
-    const key = [speed.provider ?? '', speed.model ?? ''].join('\u0000')
-    if (speed.requests >= (speeds[key]?.requests ?? 0)) speeds[key] = speed
-  }
-  const agentUsage = {
-    ...(session.agentUsage ?? {}),
-    [agentKey]: {
-      speeds,
-      speed: speed?.version === 3 ? speed : prevAgent.speed,
-      requests: prevAgent.requests + 1,
-      measured: prevAgent.measured + (nums.available ? 1 : 0),
-      input: prevAgent.input + nums.input,
-      estimated_input: (prevAgent.estimated_input ?? 0) + nums.estimatedInput,
-      output: prevAgent.output + nums.output,
-      reasoning: prevAgent.reasoning + nums.reasoning,
-      total: (prevAgent.total || (prevAgent.input + prevAgent.output)) + nums.total,
-      cached: prevAgent.cached + nums.cached,
-      cache_input: (prevAgent.cache_input ?? 0) + nums.cacheInput,
-      cache_creation: (prevAgent.cache_creation ?? 0) + nums.cacheCreation,
-    },
-  }
-  const record: UsageRecord = {
-    execution_id: event.executionId,
-    timing: event.timing,
-    request_id: event.requestId,
-    request_attempt: event.requestAttempt,
-    request_changes: event.requestChanges,
-    request: (session.usageRequests?.length ?? 0) + 1,
-    usage: {
-      input_tokens: nums.input,
-      input_tokens_details: {
-        cached_tokens: nums.cached,
-        cache_reported: nums.cacheInput > 0,
-        ...(nums.cacheCreation > 0 ? { cache_creation_tokens: nums.cacheCreation } : {}),
-      },
-      output_tokens: nums.output,
-      output_tokens_details: { reasoning_tokens: nums.reasoning },
-      total_tokens: nums.total,
-    },
-    estimated_input_tokens: nums.estimatedInput || undefined,
-    available: nums.available,
-    context_window: event.contextWindow && event.contextWindow > 0 ? event.contextWindow : undefined,
-    agent_id: event.agentId,
-    purpose: event.usagePurpose,
-    provider: event.provider,
-    model_profile: event.modelProfile,
-    model: event.model,
-  }
-  return { ...session, sessionUsage, agentUsage, usageRequests: [...(session.usageRequests ?? []), record] }
 }
 
 export interface LiveContextOverride {

@@ -86,12 +86,8 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 	for agentID, totals := range saved.AgentUsage {
 		stats := m.ensureAgentMetrics(agentID)
 		stats.loadSpeeds(totals)
-		stats.InputTokens = totals.Input
-		stats.EstimatedInputTokens = totals.EstimatedInput
-		stats.OutputTokens = totals.Output
-		stats.CachedTokens = totals.Cached
-		stats.CacheInput = totals.CacheInput
-		stats.ReasoningTokens = totals.Reasoning
+		stats.applyTotals(totals)
+
 	}
 	if len(saved.AgentUsage) == 0 && (saved.SessionUsage.Input > 0 || saved.SessionUsage.Output > 0) {
 		stats := m.ensureAgentMetrics("lead")
@@ -207,13 +203,10 @@ func compactAgentTask(task string) string {
 	return truncateString(task, 220)
 }
 
-func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
+func (m *tuiModel) recordAgentUsage(update *core.UsageUpdate, current bool) {
+	event := update.Record
 	stats := m.ensureAgentMetrics(event.AgentID)
-	stats.InputTokens += event.Usage.InputTokens
-	stats.OutputTokens += event.Usage.OutputTokens
-	stats.CachedTokens += event.Usage.InputTokensDetails.CachedTokens
-	stats.CacheInput += event.Usage.CacheInput()
-	stats.ReasoningTokens += event.Usage.OutputTokensDetails.ReasoningTokens
+	stats.applyTotals(update.Agent)
 	if !current {
 		return
 	}
@@ -231,7 +224,16 @@ func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	if event.Model != "" {
 		stats.Model = event.Model
 	}
-	stats.applySpeed(event.Speed)
+	stats.applySpeed(update.Agent.Speed)
+}
+
+func (stats *agentRuntimeMetrics) applyTotals(totals core.UsageTotals) {
+	stats.InputTokens = totals.Input
+	stats.EstimatedInputTokens = totals.EstimatedInput
+	stats.OutputTokens = totals.Output
+	stats.CachedTokens = totals.Cached
+	stats.CacheInput = totals.CacheInput
+	stats.ReasoningTokens = totals.Reasoning
 }
 
 func (stats *agentRuntimeMetrics) loadSpeeds(totals core.UsageTotals) {

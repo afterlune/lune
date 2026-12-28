@@ -18,6 +18,7 @@ import (
 func TestRestoreSuppressesUsageChurn(t *testing.T) {
 	m := newTUIModel(nil, nil, "restore-usage")
 	m.beginSessionRestore()
+	m.usage.requests = 1
 	m.usage.totalInputTokens = 1000
 	m.usage.cachedTokens = 400
 	m.usage.lastInputTokens = 900
@@ -36,6 +37,7 @@ func TestRestoreSuppressesUsageChurn(t *testing.T) {
 		EstimatedInputTokens: 1200,
 		RequestID:            "req-replay",
 	}
+	event = usageFixture(core.UsageTotals{Requests: 1, Input: 1000, Cached: 400}, event)
 	mod, _ := m.processRuntimeEventNoRefresh(event)
 	m = mod.(*tuiModel)
 
@@ -56,6 +58,7 @@ func TestRestoreSuppressesUsageChurn(t *testing.T) {
 	}
 	event.Cursor++
 	event.RequestID = "req-live"
+	event = usageFixture(core.UsageTotals{Requests: 2, Input: 1500, Cached: 600}, event)
 	mod, _ = m.processRuntimeEventNoRefresh(event)
 	m = mod.(*tuiModel)
 
@@ -318,15 +321,17 @@ func TestFinishRestoreResyncsIdleState(t *testing.T) {
 func TestSnapshotUsageDeduplicatesReconnectAndPreservesLiveContext(t *testing.T) {
 	m := newTUIModel(nil, nil, "restore-usage")
 	m.loadSessionSnapshot(core.Session{
-		SessionUsage:  core.UsageTotals{Input: 1000},
+		SessionUsage:  core.UsageTotals{Requests: 1, Input: 1000},
 		UsageRequests: []core.UsageRecord{{RequestID: "before", RequestAttempt: 1, Available: true, Usage: core.Usage{InputTokens: 1000}}},
 	})
 	m.run.running, m.run.runningExecution = true, "current"
 	event := core.Event{Kind: core.EventUsage, AgentID: "lead", ExecutionID: "current", RequestAttempt: 1,
 		RequestID: "live", Usage: core.Usage{InputTokens: 200}, ContextWindow: 84000}
+	event = usageFixture(core.UsageTotals{Requests: 2, Input: 1200}, event)
 	m.processRuntimeEventNoRefresh(event)
 	m.processRuntimeEventNoRefresh(event)
 	event.RequestID, event.ExecutionID, event.ContextWindow = "before", "old", 64000
+	event = usageFixture(core.UsageTotals{Requests: 1, Input: 1000}, event)
 	m.processRuntimeEventNoRefresh(event)
 	if m.usage.totalInputTokens != 1200 || m.usage.lastRequestID != "live" || m.usage.contextWindow != 84000 {
 		t.Fatalf("duplicate or stale usage changed the live footer: %+v", m.usage)

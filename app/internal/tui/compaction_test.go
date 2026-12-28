@@ -177,14 +177,14 @@ func TestCompactionFooterStates(t *testing.T) {
 		t.Fatalf("compacted footer = %q", got)
 	}
 
-	mod, _ := m.processRuntimeEventNoRefresh(core.Event{
+	mod, _ := m.processRuntimeEventNoRefresh(usageFixture(core.UsageTotals{Requests: 1, Input: 92000, Output: 0, Cached: 0}, core.Event{
 		Kind:                 core.EventUsage,
 		AgentID:              "lead",
 		UsagePurpose:         core.UsagePurposeMain,
 		Usage:                core.Usage{InputTokens: 92_000},
 		EstimatedInputTokens: 92_000,
 		ContextWindow:        1_000_000,
-	})
+	}))
 	m = mod.(*tuiModel)
 
 	if got := formatContextAndTokenSummary(m, 0); !strings.Contains(got, "Context: 92k/1M (9.2%)") {

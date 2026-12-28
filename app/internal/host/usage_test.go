@@ -152,6 +152,9 @@ func TestOnAgentUsageContextEmitsRequestDurationMs(t *testing.T) {
 		select {
 		case ev := <-events:
 			if ev.Kind == EventUsage {
+				if u := ev.UsageUpdate; u == nil || u.Record.Request != 1 || u.Agent.Output != 85 || u.Session.Total != 95 || u.Task.Input != 10 || u.RecentLimit != recentUsageLimit {
+					t.Fatal("missing usage projection")
+				}
 				if ev.RequestDurationMs != 425 || ev.Usage.OutputTokens != 85 {
 					t.Fatalf("usage event = %#v, want requestDurationMs=425 outputTokens=85", ev)
 				}

@@ -53,7 +53,7 @@ func TestUsageEventAccumulatesAndKeepsWindow(t *testing.T) {
 	// what stops a restored snapshot from double counting.
 	m.run.running = true
 
-	m.Update(runtimeEventMsg{event: core.Event{
+	m.Update(runtimeEventMsg{event: usageFixture(core.UsageTotals{Requests: 2, Input: 3000, Output: 900, Cached: 2300}, core.Event{
 		Kind:          core.EventUsage,
 		RequestID:     "req-2",
 		ContextWindow: 0,
@@ -62,7 +62,7 @@ func TestUsageEventAccumulatesAndKeepsWindow(t *testing.T) {
 			InputTokensDetails: core.TokenInputDetails{CachedTokens: 1500},
 			OutputTokens:       400,
 		},
-	}})
+	})})
 
 	if m.usage.totalInputTokens != 3000 || m.usage.totalOutputTokens != 900 || m.usage.cachedTokens != 2300 {
 		t.Fatalf("usage totals must accumulate on the seeded baseline: in=%d out=%d cached=%d",
@@ -225,4 +225,12 @@ func TestDelayedSessionResultsAreIgnoredAfterReturningToSameSession(t *testing.T
 		t.Fatalf("a stale session result changed the current task: running=%v discard=%v execution=%q entries=%+v",
 			m.run.running, m.run.discardInFlight, m.run.runningExecution, m.entries)
 	}
+}
+
+func usageFixture(session core.UsageTotals, event core.Event) core.Event {
+	r := core.UsageRecord{Request: session.Requests, ExecutionID: event.ExecutionID, RequestID: event.RequestID, AgentID: event.AgentID, ModelProfile: event.ModelProfile, Model: event.Model, Provider: event.Provider, Purpose: event.UsagePurpose, Usage: event.Usage, Available: true, EstimatedInputTokens: event.EstimatedInputTokens, ContextWindow: event.ContextWindow}
+	a := core.UsageTotals{Speed: event.Speed}
+	a.AddRequest(r)
+	event.UsageUpdate = &core.UsageUpdate{Record: r, Session: session, Agent: a}
+	return event
 }

@@ -10,7 +10,6 @@ import {
   applyUsageEvent,
   deriveSessionUsageMetrics,
   formatTokenCount, formatCachedInput,
-  mergeAppliedUsageKeys,
 } from '../src/renderer/usage-metrics.ts'
 import {
   loadLastSessionSettings,
@@ -68,6 +67,26 @@ test('formatTokenCount handles 0, raw integers, K, M boundary, and rounding', ()
   assert.equal(formatTokenCount(1_250_000), '1.3M')
 })
 
+function projectedUsage(request, input, output, cached, cache_input, event) {
+  const record = { request, execution_id: event.executionId, provider: event.provider, agent_id: event.agentId, purpose: event.usagePurpose, usage: event.usage,
+    timing: event.timing, model: event.model, model_profile: event.modelProfile, context_window: event.contextWindow }
+  const session = { requests: request, input, output, total: input + output, cached, cache_input }
+  const agent = { input: event.usage.input_tokens, output: event.usage.output_tokens, cached: event.usage.input_tokens_details?.cached_tokens,
+    cache_input: event.usage.input_tokens, speed: event.speed }
+  return { kind: 'usage', usageUpdate: { record, session, agent, task: session, recentLimit: 200 } }
+}
+
+test('usage suffix retains host ordinals on reconnect and ignores older events', () => {
+  const initial = {sessionUsage: {requests: 350}, usageRequests: Array.from({length: 200}, (_, i) => ({request: i + 151}))}
+  const event = projectedUsage(351, 892, 37, 123, 892, {usage: {input_tokens: 9}})
+  const updated = applyUsageEvent(initial, event)
+  assert.equal(updated.usageRequests.length, 200)
+  assert.equal(updated.usageRequests[0].request, 152)
+  assert.equal(updated.usageRequests.at(-1).request, 351)
+  assert.equal(updated.sessionUsage.input, 892)
+  assert.equal(applyUsageEvent(updated, event), updated)
+})
+
 test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead context, and compaction', () => {
   const baseSession = {
     id: 's1',
@@ -114,7 +133,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
   assert.equal(initial.cachePct, 50)
   assert.equal(initial.total, 104_000)
 
-  const afterSub = applyUsageEvent(baseSession, {
+  const afterSub = applyUsageEvent(baseSession, projectedUsage(3, 190000, 5000, 130000, 190000, {
     kind: 'usage',
     cursor: 10,
     requestId: 'r3',
@@ -126,14 +145,14 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
       output_tokens: 1_000,
       total_tokens: 91_000,
     },
-  })
+  }))
   const subMetrics = deriveSessionUsageMetrics({ session: afterSub, runtime })
   assert.equal(subMetrics.usedContext, 40_000)
   assert.equal(subMetrics.input, 190_000)
   assert.equal(subMetrics.cached, 130_000)
   assert.equal(subMetrics.total, 195_000)
 
-  const afterLead = applyUsageEvent(afterSub, {
+  const afterLead = applyUsageEvent(afterSub, projectedUsage(4, 272000, 7000, 190000, 272000, {
     kind: 'usage',
     cursor: 11,
     requestId: 'r4',
@@ -149,7 +168,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
       output_tokens: 2_000,
       total_tokens: 84_000,
     },
-  })
+  }))
   const leadMetrics = deriveSessionUsageMetrics({ session: afterLead, runtime })
   assert.equal(leadMetrics.usedContext, 82_000)
   assert.equal(leadMetrics.contextPct, 41)
@@ -163,10 +182,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
   assert.equal(compacted.usedContext, 24_000)
   assert.equal(compacted.contextPct, 12)
 
-  const mergedKeys = mergeAppliedUsageKeys(new Set(['cursor:99', 'req:old:0::']), afterLead)
-  assert.equal(mergedKeys.has('cursor:99'), true)
-  assert.equal(mergedKeys.has('req:r4:0:lead:main'), true)
-  assert.equal(mergedKeys.has('req:old:0::'), false)
+
 })
 
 test('session-defaults handles scoped memory, explicit Auto override, and deleted model fallback', () => {
@@ -267,7 +283,7 @@ test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical su
     ],
   }
 
-  session = applyUsageEvent(session, {
+  session = applyUsageEvent(session, projectedUsage(2, 42000, 1700, 21000, 42000, {
     kind: 'usage',
     cursor: 20,
     requestId: 'sub-1',
@@ -276,7 +292,7 @@ test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical su
     modelProfile: 'flash',
     contextWindow: 128_000,
     usage: { input_tokens: 32_000, input_tokens_details: { cache_reported: true, cached_tokens: 16_000 }, output_tokens: 1_200, total_tokens: 33_200 },
-  })
+  }))
 
   const snaps = deriveAgentSnapshots({
     session,
@@ -318,10 +334,10 @@ test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical su
 
 test('agent speeds use Core snapshots and persist across executions', () => {
   const speed = { provider: 'p', model: 'a', version: 3, executionId: 'run', generationTPS: 300, throughputTPS: 200, requests: 1, outputTokens: 1200, reasoningTokens: 0 }
-  const session = applyUsageEvent({ id: 's', settings: { modelProfile: 'test' } }, {
+  const session = applyUsageEvent({ id: 's', settings: { modelProfile: 'test' } }, projectedUsage(1, 0, 1200, 0, 0, {
     kind: 'usage', executionId: 'run', agentId: 'lead', usagePurpose: 'main', provider: 'p', model: 'a', speed,
     timing: { ttftMs: 2000, generationDurationMs: 4000 }, usage: { output_tokens: 1200 },
-  })
+  }))
   const args = { session, timeline: [], models: [], liveAgents: [], runtime: { task: { status: 'running', executionId: 'run' }, queue: [] }, taskIsRunning: true }
   assert.equal(session.usageRequests[0].timing.ttftMs, 2000)
   assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, 300)
@@ -848,17 +864,17 @@ test('draft ownership survives reconnects but not session deletion', () => {
 test('a missing cache counter differs from zero and cannot dilute the session rate', () => {
   const runtime = { task: {}, queue: [] }
   const start = { id: 'test', settings: {} }
-  const known = applyUsageEvent(start, {
+  const known = applyUsageEvent(start, projectedUsage(1, 100, 0, 0, 100, {
     kind: 'usage', usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 0, cache_reported: true } },
-  })
+  }))
   assert.equal(deriveSessionUsageMetrics({ session: known, runtime }).cachePct, 0)
   assert.equal(formatCachedInput(0, 0), '0 (0%)')
-  const mixed = applyUsageEvent(known, { kind: 'usage', usage: { input_tokens: 500 } })
+  const mixed = applyUsageEvent(known, projectedUsage(2, 600, 0, 0, 100, { kind: 'usage', usage: { input_tokens: 500 } }))
   const stats = deriveSessionUsageMetrics({ session: mixed, runtime })
   assert.equal(stats.input, 600)
   assert.equal(stats.cachePct, null)
   assert.equal(formatCachedInput(stats.cached, stats.cachePct), '—')
-  const missing = applyUsageEvent(mixed, { kind: 'usage', usage: {} })
+  const missing = applyUsageEvent(mixed, projectedUsage(3, 600, 0, 0, 100, { kind: 'usage', usage: {} }))
   assert.equal(deriveSessionUsageMetrics({ session: missing, runtime }).usedContext, 500)
 })
 

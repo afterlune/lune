@@ -271,7 +271,7 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 		t.Fatal("stale sample")
 	}
 	summary := core.GenerationMetrics{Version: 3, ExecutionID: "task", Requests: 2, GenerationTPS: 240, ThroughputTPS: 120, AverageTTFTMs: 250, TTFTSamples: 2}
-	usage := core.Event{Kind: core.EventUsage, ExecutionID: "task", RequestID: "q", AgentID: "lead", RequestDurationMs: 1000, Speed: summary, Usage: core.Usage{OutputTokens: 120}}
+	usage := usageFixture(core.UsageTotals{Requests: 1, Input: 0, Output: 120, Cached: 0}, core.Event{Kind: core.EventUsage, ExecutionID: "task", RequestID: "q", AgentID: "lead", RequestDurationMs: 1000, Speed: summary, Usage: core.Usage{OutputTokens: 120}})
 	m.processRuntimeEventNoRefresh(usage)
 	m.processRuntimeEventNoRefresh(usage)
 	if lead.Speed != summary || lead.OutputTokens != 120 || agentSpeedLabel(lead) != "240.0 tok/s" {
@@ -292,13 +292,13 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 func TestCacheCoverageDistinguishesUnknownFromZero(t *testing.T) {
 	m := newTUIModel(nil, nil, "scope")
 	zero := core.Usage{InputTokens: 100, InputTokensDetails: core.TokenInputDetails{CacheReported: true}}
-	m.usage.addEventUsage(zero)
+	m.usage.applyTotals(core.UsageTotals{Input: 100, CacheInput: 100})
 	m.usage.applyLeadRequest(zero, 0, 10000, "one", 1, nil)
 	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: 0% session") || !strings.Contains(m.usage.lastCacheLabel(), "100 uncached") {
 		t.Fatal("reported zero is a cache miss")
 	}
 	unknown := core.Usage{InputTokens: 400}
-	m.usage.addEventUsage(unknown)
+	m.usage.applyTotals(core.UsageTotals{Input: 500, CacheInput: 100})
 	m.usage.applyLeadRequest(unknown, 0, 10000, "two", 1, nil)
 	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: — session") || m.usage.lastCacheLabel() != "unavailable" {
 		t.Fatal("absent counter became a measured miss")

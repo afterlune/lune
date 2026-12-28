@@ -83,6 +83,7 @@ type Event struct {
 	Timing               RequestTiming             `json:"timing,omitzero"`
 	Speed                GenerationMetrics         `json:"speed,omitzero"`
 	Tool                 ToolCall                  `json:"tool,omitempty"`
+	UsageUpdate          *UsageUpdate              `json:"usageUpdate,omitempty"`
 	Usage                Usage                     `json:"usage,omitempty"`
 	UsagePurpose         UsagePurpose              `json:"usagePurpose,omitempty"`
 	Approval             *ApprovalRequest          `json:"approval,omitempty"`

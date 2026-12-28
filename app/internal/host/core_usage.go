@@ -150,6 +150,18 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 	return err
 }
 
+const recentUsageLimit = 200
+
+// UsageUpdate is the committed projection immediately after Record. Consumers
+// replace totals and retain only the indicated suffix of recent records.
+type UsageUpdate struct {
+	Record      UsageRecord `json:"record"`
+	Session     UsageTotals `json:"session"`
+	Task        UsageTotals `json:"task"`
+	Agent       UsageTotals `json:"agent"`
+	RecentLimit int         `json:"recentLimit"`
+}
+
 type usageView struct {
 	UsageRequests []UsageRecord          `json:"usage_requests"`
 	AgentUsage    map[string]UsageTotals `json:"agent_usage"`
@@ -163,8 +175,8 @@ func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 	key := record.Provider + "\x00" + record.Model
 	record.Request = saved.SessionUsage.Requests + 1
 	saved.UsageRequests = append(saved.UsageRequests, *record)
-	if len(saved.UsageRequests) > 200 {
-		saved.UsageRequests = saved.UsageRequests[len(saved.UsageRequests)-200:]
+	if len(saved.UsageRequests) > recentUsageLimit {
+		saved.UsageRequests = saved.UsageRequests[len(saved.UsageRequests)-recentUsageLimit:]
 	}
 	if saved.AgentUsage == nil {
 		saved.AgentUsage = make(map[string]UsageTotals)
@@ -249,8 +261,12 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 			if err != nil {
 				return change, err
 			}
+			agent := view.AgentUsage[record.AgentID]
+			// The unbounded speed index lives in the snapshot. Only one model can change.
+			agent.Speeds = nil
 			change.Event = mustMarshalEvent(Event{
-				Kind: EventUsage, SessionID: id, TaskID: record.TaskID, ExecutionID: record.ExecutionID,
+				UsageUpdate: &UsageUpdate{Record: record, Session: view.SessionUsage, Task: view.TaskUsage, Agent: agent, RecentLimit: recentUsageLimit},
+				Kind:        EventUsage, SessionID: id, TaskID: record.TaskID, ExecutionID: record.ExecutionID,
 				RequestID: record.RequestID, RequestAttempt: record.RequestAttempt, RequestChanges: record.RequestChanges,
 				AgentID: record.AgentID, ModelProfile: record.ModelProfile, Provider: record.Provider, Model: record.Model,
 				Usage: record.Usage, UsagePurpose: record.Purpose, ContextWindow: record.ContextWindow,

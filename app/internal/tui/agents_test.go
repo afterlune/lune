@@ -20,10 +20,10 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 		AgentID: "lead/researcher", AgentName: "researcher", AgentRole: "worker",
 		AgentTask: "Inspect the provider boundary", ContextWindow: 64000, ModelProfile: "review", Model: "wire-model",
 	}, true)
-	m.recordAgentUsage(core.Event{
+	m.recordAgentUsage(usageFixture(core.UsageTotals{}, core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
 		Usage: core.Usage{InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 250}, OutputTokens: 80, TotalTokens: 1080},
-	}, true)
+	}).UsageUpdate, true)
 	stats := m.agentMetric("lead/researcher")
 	m.recordAgentStream(core.Event{
 		AgentID: "lead/researcher", ModelProfile: "review",
@@ -43,11 +43,11 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 		t.Fatalf("context/speed labels = %q / %q", agentContextLabel(stats), agentSpeedLabel(stats))
 	}
 
-	m.recordAgentUsage(core.Event{
+	m.recordAgentUsage(usageFixture(core.UsageTotals{}, core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
 		Speed: core.GenerationMetrics{Version: 3, ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
 		Usage: core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
-	}, true)
+	}).UsageUpdate, true)
 	if agentSpeedLabel(stats) != "200.0 tok/s" {
 		t.Fatalf("worker speed: %+v", stats)
 	}
@@ -60,11 +60,11 @@ func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *test
 	m.usage.seededSessionUsage = true
 	m.agentMetrics["lead"] = &agentRuntimeMetrics{ID: "lead", Name: "Main agent", Status: "Running", Speed: core.GenerationMetrics{GenerationTPS: 42}}
 	m.agentMetrics["lead/worker"] = &agentRuntimeMetrics{ID: "lead/worker", Name: "worker", Role: "worker", Status: "Running", ContextWindow: 128000}
-	m.processRuntimeEventNoRefresh(core.Event{
+	m.processRuntimeEventNoRefresh(usageFixture(core.UsageTotals{Requests: 1, Input: 900, Output: 100, Cached: 0}, core.Event{
 		Kind: core.EventUsage, AgentID: "lead/worker", UsagePurpose: core.UsagePurpose("subagent"),
 		ContextWindow: 128000,
 		Usage:         core.Usage{InputTokens: 900, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 300}, OutputTokens: 100, TotalTokens: 1000},
-	})
+	}))
 	if m.agentMetrics["lead"].Speed.GenerationTPS != 42 {
 		t.Fatalf("worker usage replaced main speed: got %v", m.agentMetrics["lead"].Speed.GenerationTPS)
 	}
@@ -406,9 +406,9 @@ func TestSubagentTrackingAndCommands(t *testing.T) {
 	}
 
 	// 4. /agents opens the interactive list with the main agent and worker.
-	m.recordAgentUsage(core.Event{AgentID: "researcher-1", ContextWindow: 64000, Usage: core.Usage{
+	m.recordAgentUsage(usageFixture(core.UsageTotals{}, core.Event{AgentID: "researcher-1", ContextWindow: 64000, Usage: core.Usage{
 		InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 400}, OutputTokens: 200, TotalTokens: 1200,
-	}}, true)
+	}}).UsageUpdate, true)
 	_, _ = m.handleAgentsCommand([]string{"/agents"})
 	if !m.modals.agents.open {
 		t.Fatal("/agents did not open the interactive panel")
@@ -498,18 +498,18 @@ func TestSubagentUsageDoesNotReplaceLeadContextMetrics(t *testing.T) {
 	m.run.running = true
 	m.usage.contextWindow = 1000000
 
-	m.handleRuntimeEvent(core.Event{
+	m.handleRuntimeEvent(usageFixture(core.UsageTotals{Requests: 1, Input: 42000, Output: 200, Cached: 0}, core.Event{
 		Kind: core.EventUsage, AgentID: "lead", UsagePurpose: core.UsagePurposeMain, ContextWindow: 1000000,
 		Usage: core.Usage{InputTokens: 42000, OutputTokens: 200},
-	})
-	m.handleRuntimeEvent(core.Event{
+	}))
+	m.handleRuntimeEvent(usageFixture(core.UsageTotals{Requests: 2, Input: 222000, Output: 1200, Cached: 0}, core.Event{
 		Kind: core.EventUsage, AgentID: "lead/researcher", UsagePurpose: core.UsagePurpose("subagent"),
 		EstimatedInputTokens: 180000, Usage: core.Usage{InputTokens: 180000, OutputTokens: 1000},
-	})
-	m.handleRuntimeEvent(core.Event{
+	}))
+	m.handleRuntimeEvent(usageFixture(core.UsageTotals{Requests: 3, Input: 231000, Output: 1200, Cached: 0}, core.Event{
 		Kind: core.EventUsage, AgentID: "memory", UsagePurpose: core.UsagePurposeCompaction,
 		EstimatedInputTokens: 9000, Usage: core.Usage{InputTokens: 9000},
-	})
+	}))
 
 	if m.usage.lastInputTokens != 42000 || m.usage.estimatedInputTokens != 0 || m.usage.contextWindow != 1000000 {
 		t.Fatalf("subagent usage changed lead context metrics: input=%d estimated=%d context=%d", m.usage.lastInputTokens, m.usage.estimatedInputTokens, m.usage.contextWindow)
@@ -518,10 +518,10 @@ func TestSubagentUsageDoesNotReplaceLeadContextMetrics(t *testing.T) {
 		t.Fatalf("session totals should include all agent usage: input=%d output=%d", m.usage.totalInputTokens, m.usage.totalOutputTokens)
 	}
 
-	m.handleRuntimeEvent(core.Event{
+	m.handleRuntimeEvent(usageFixture(core.UsageTotals{Requests: 4, Input: 231000, Output: 1200, Cached: 0}, core.Event{
 		Kind: core.EventUsage, AgentID: "lead", UsagePurpose: core.UsagePurposeMain, ContextWindow: 1000000,
 		EstimatedInputTokens: 55000,
-	})
+	}))
 	if m.usage.lastInputTokens != 0 || m.usage.estimatedInputTokens != 55000 {
 		t.Fatalf("latest lead estimate should replace prior measured input: input=%d estimated=%d", m.usage.lastInputTokens, m.usage.estimatedInputTokens)
 	}

@@ -321,10 +321,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			return m, nil
 		}
 		if event.ExecutionID == "" || event.ExecutionID == m.run.runningExecution || (m.run.runningExecution == "" && event.ExecutionID == m.run.taskSnapshot.ExecutionID) {
-			key := usageRequest{execution: event.ExecutionID, agent: normalizeAgentID(event.AgentID), id: event.Stream.RequestID, attempt: max(1, event.Stream.RequestAttempt)}
-			if _, done := m.run.countedUsage[key]; !done {
-				m.recordAgentStream(event)
-			}
+			m.recordAgentStream(event)
 		}
 		// Isolate concurrent subagent streams from the lead assistant stream!
 		agentID := strings.TrimSpace(event.AgentID)
@@ -713,20 +710,18 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 
 	case core.EventUsage:
-		if !m.run.countUsage(event.ExecutionID, event.AgentID, event.RequestID, event.RequestAttempt) {
+		update := event.UsageUpdate
+		if update == nil || update.Session.Requests <= m.usage.requests {
 			return m, nil
 		}
-		current := event.ExecutionID == "" ||
-			(event.ExecutionID == m.run.runningExecution || m.run.runningExecution == "" && event.ExecutionID == m.run.taskSnapshot.ExecutionID)
-		if m.run.running || !m.usage.seededSessionUsage || event.RequestID != "" {
-			m.usage.addEventUsage(event.Usage)
-			if strings.TrimSpace(event.AgentID) != "" || isLeadMainUsage(event.AgentID, event.UsagePurpose) {
-				m.recordAgentUsage(event, current)
-			}
+		m.usage.applyTotals(update.Session)
+		record := update.Record
+		current := record.ExecutionID == "" || record.ExecutionID == m.run.runningExecution || m.run.runningExecution == "" && record.ExecutionID == m.run.taskSnapshot.ExecutionID
+		if strings.TrimSpace(record.AgentID) != "" || isLeadMainUsage(record.AgentID, record.Purpose) {
+			m.recordAgentUsage(update, current)
 		}
-		if current && (event.Usage.InputTokens > 0 || event.EstimatedInputTokens > 0) && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
-			m.usage.applyLeadRequest(event.Usage,
-				event.EstimatedInputTokens, event.ContextWindow, event.RequestID, event.RequestAttempt, event.RequestChanges)
+		if current && (record.Usage.InputTokens > 0 || record.EstimatedInputTokens > 0) && isLeadMainUsage(record.AgentID, record.Purpose) {
+			m.usage.applyLeadRequest(record.Usage, record.EstimatedInputTokens, record.ContextWindow, record.RequestID, record.RequestAttempt, record.RequestChanges)
 		}
 
 	case core.EventModelRecoveryRequired:

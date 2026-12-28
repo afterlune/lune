@@ -44,6 +44,7 @@ export interface GenerationMetrics {
 }
 
 export interface UsageTotals {
+  unconfirmed?: number
   speeds?: Record<string, GenerationMetrics>
   speed?: GenerationMetrics
   requests: number
@@ -75,6 +76,7 @@ export interface ModelUsage {
 }
 
 export interface UsageRecord {
+  failed?: boolean
   execution_id?: string
   timing?: RequestTiming
   request_id?: string
@@ -209,6 +211,7 @@ export interface Pending {
 }
 
 export interface RuntimeEvent {
+  usageUpdate?: { record: UsageRecord; session: UsageTotals; task: UsageTotals; agent: UsageTotals; recentLimit: number }
   kind: string
   cursor?: number
   occurredAt?: string

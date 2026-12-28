@@ -15,7 +15,7 @@ import {
 } from './session-defaults'
 import {
   applyUsageEvent, deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, isLeadMainUsage,
-  mergeAppliedUsageKeys, usageEventDedupKey, type LiveContextOverride,
+  type LiveContextOverride,
 } from './usage-metrics'
 import { useTranslation } from 'react-i18next'
 import { LanguagePicker, useLanguage } from './language'
@@ -422,7 +422,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   translateRef.current = t
   const activeSessionIdRef = useRef(activeSessionId)
   const [liveContextOverride, setLiveContextOverride] = useState<LiveContextOverride>({ compacting: false })
-  const appliedUsageKeysRef = useRef<Set<string>>(new Set())
   const sessionsRef = useRef<SessionSummary[]>(sessions)
   sessionsRef.current = sessions
   const modelsRef = useRef<ModelOption[]>(models)
@@ -1032,7 +1031,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setActiveSession(null)
     setActiveSessionId('')
     setLiveContextOverride({ compacting: false })
-    appliedUsageKeysRef.current = new Set()
     projection.current = undefined
     setTimeline([])
     setHistory([])
@@ -1147,7 +1145,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (changed || capturedMapChanged) setTimeline(mergeCapturedReasoning(entries, capturedMap))
     activeSessionRef.current = summary
     setActiveSession(summary)
-    appliedUsageKeysRef.current = mergeAppliedUsageKeys(appliedUsageKeysRef.current, summary)
     if (changed) setHistory(messages)
     setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId ||
       (!next.inputs.has(item.executionId) && item.executionId !== view.lastResult?.executionId)))
@@ -1292,7 +1289,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setActiveSession(cachedSession)
     if (!preserveTranscript) {
       setLiveContextOverride({ compacting: false })
-      appliedUsageKeysRef.current = cachedSession ? mergeAppliedUsageKeys(new Set(), cachedSession) : new Set()
       projection.current = undefined
       setTimeline([])
       setHistory([])
@@ -1437,14 +1433,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           failed,
         }, ...items].slice(0, 5))
       } else if (event.kind === 'usage') {
-        const dedupKey = usageEventDedupKey(event)
-        if (dedupKey && appliedUsageKeysRef.current.has(dedupKey)) return
-        if (event.executionId && event.requestId) {
-          const legacyKey = usageEventDedupKey({ ...event, executionId: undefined })
-          if (legacyKey && appliedUsageKeysRef.current.has(legacyKey)) return
-        }
-        if (dedupKey) appliedUsageKeysRef.current.add(dedupKey)
-        if (isLeadMainUsage(event.agentId, event.usagePurpose)) {
+        const update = event.usageUpdate
+        if (!update) { void refreshAll(); return }
+        if (update.record.request <= (activeSessionRef.current?.sessionUsage?.requests ?? 0)) return
+        if (isLeadMainUsage(update.record.agent_id, update.record.purpose)) {
           setLiveContextOverride((prev) => (prev.afterTokens !== undefined ? { ...prev, afterTokens: undefined } : prev))
         }
         setActiveSession((prev) => {

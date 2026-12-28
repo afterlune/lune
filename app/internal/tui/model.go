@@ -213,9 +213,6 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 		m.reasoningEffort = settings.DefaultReasoningEffort
 	}
 	m.usage.applyTotals(saved.SessionUsage)
-	for _, record := range saved.UsageRequests {
-		m.run.countUsage(record.ExecutionID, record.AgentID, record.RequestID, record.RequestAttempt)
-	}
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
 	m.usage.setContextWindow(m.resolvedWindow(saved.Settings))

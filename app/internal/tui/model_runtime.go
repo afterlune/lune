@@ -117,20 +117,14 @@ func (m *tuiModel) finishSessionRestore() {
 
 func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 	m.usage.applyTotals(saved.SessionUsage)
-	for _, record := range saved.UsageRequests {
-		m.run.countUsage(record.ExecutionID, record.AgentID, record.RequestID, record.RequestAttempt)
-	}
 	m.usage.clearLastRequest()
 
 	if len(saved.AgentUsage) > 0 {
 		for agentID, totals := range saved.AgentUsage {
 			stats := m.ensureAgentMetrics(agentID)
 			stats.loadSpeeds(totals)
-			stats.InputTokens = totals.Input
-			stats.OutputTokens = totals.Output
-			stats.CachedTokens = totals.Cached
-			stats.CacheInput = totals.CacheInput
-			stats.ReasoningTokens = totals.Reasoning
+			stats.applyTotals(totals)
+
 		}
 	} else if m.usage.seededSessionUsage {
 		stats := m.ensureAgentMetrics("lead")
