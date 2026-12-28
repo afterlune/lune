@@ -2147,7 +2147,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await client.request<{
+      const result = await drafts.submit(scope, sourceSessionId, 'review.start', sourceExecutionId, path.trim(), submissionId => client.request<{
         changed: boolean
         session?: SessionSummary
         executionId?: string
@@ -2156,16 +2156,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         path?: string
         materialsDigest?: string
       }>('review.start', {
+        submissionId,
         sourceSessionId,
         ...(sourceExecutionId ? { sourceExecutionId } : {}),
         ...(path.trim() ? { path: path.trim() } : {}),
-      })
+      }))
       if (!result.changed || !result.session) {
         setInfo(t('No text changes to review. Git-ignored and binary files are excluded.'))
         return
       }
       if (!result.materialsDigest) throw new Error('Core did not return a review evidence digest.')
-      if (clientRef.current !== client) return
+      if (clientRef.current !== client || activeSessionIdRef.current !== sourceSessionId) return
       setSearch('')
       activeSessionRef.current = result.session
       setActiveSession(result.session)
@@ -2187,18 +2188,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await client.request<{
+      const result = await drafts.submit(scope, sourceSessionId, 'diagnosis.start', sourceExecutionId, '', submissionId => client.request<{
         session: SessionSummary
         executionId: string
         sourceSessionId: string
         sourceExecutionId?: string
         evidenceDigest: string
       }>('diagnosis.start', {
+        submissionId,
         sourceSessionId,
         ...(sourceExecutionId ? { sourceExecutionId } : {}),
-      })
+      }))
       if (!result.evidenceDigest) throw new Error('Core did not return a diagnosis evidence digest.')
-      if (clientRef.current !== client) return
+      if (clientRef.current !== client || activeSessionIdRef.current !== sourceSessionId) return
       setSearch('')
       activeSessionRef.current = result.session
       setActiveSession(result.session)
@@ -2471,11 +2473,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const implementPlan = (sourceExecutionId: string, planModeChoice: 'same_context' | 'new_context') => void sessionAction(async () => {
     if (streamBlocked) return
     if (!client || !activeSessionId) return
-    const result = await client.request<{ sessionId: string }>('turn.implementPlan', {
+    const result = await drafts.submit(scope, activeSessionId, 'turn.implementPlan', sourceExecutionId, planModeChoice, submissionId => client.request<{ sessionId: string }>('turn.implementPlan', {
+      submissionId,
       sessionId: activeSessionId,
       sourceExecutionId,
       mode: planModeChoice,
-    })
+    }))
+    if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
     setPlanMode(false)
     if (result.sessionId && result.sessionId !== activeSessionId) {
       setActiveSessionId(result.sessionId)

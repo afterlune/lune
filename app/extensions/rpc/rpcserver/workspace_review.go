@@ -1,9 +1,7 @@
 package rpcserver
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,6 +12,7 @@ import (
 )
 
 type workspaceReviewStartParams struct {
+	SubmissionID      string `json:"submissionId"`
 	SourceSessionID   string `json:"sourceSessionId"`
 	SourceExecutionID string `json:"sourceExecutionId,omitempty"`
 	Path              string `json:"path,omitempty"`
@@ -40,7 +39,13 @@ func (c *connection) startWorkspaceReview(raw json.RawMessage) (any, *rpcError) 
 		return nil, &rpcError{Code: -32602, Message: "sourceSessionId is required"}
 	}
 
-	source, err := c.server.core.GetSession(c.ctx, params.SourceSessionID)
+	action := analysisAction{"review", params.SourceSessionID, params.SourceExecutionID, params.Path, params.SubmissionID}
+	if prior, found, err := c.previousAnalysis(action); err != nil {
+		return nil, err
+	} else if found {
+		return reviewStarted(prior), nil
+	}
+	source, err := c.server.core.SessionMetadata(c.ctx, params.SourceSessionID)
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -63,18 +68,57 @@ func (c *connection) startWorkspaceReview(raw json.RawMessage) (any, *rpcError) 
 		Kind: "review", SourceSessionID: source.ID, SourceExecutionID: params.SourceExecutionID,
 		EvidenceDigest: materials.Digest, Path: params.Path,
 	}
-	reviewSession, executionID, err := c.startReadOnlyAnalysis(source, "Review · ", prompt, metadata)
+	target, err := c.startReadOnlyAnalysis(source, "Review · ", prompt, metadata, action)
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	return workspaceReviewStartResult{
-		Changed: true, Session: reviewSession, ExecutionID: executionID,
-		SourceSessionID: source.ID, SourceExecutionID: params.SourceExecutionID, Path: params.Path,
-		MaterialsDigest: materials.Digest,
-	}, nil
+	return reviewStarted(target), nil
 }
 
-func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, prompt string, analysis core.AnalysisMetadata) (sessionSummary, string, error) {
+func reviewStarted(s sessionSummary) workspaceReviewStartResult {
+	a := s.Analysis
+	return workspaceReviewStartResult{Changed: true, Session: s, ExecutionID: a.ExecutionID, SourceSessionID: a.SourceSessionID, SourceExecutionID: a.SourceExecutionID, Path: a.Path, MaterialsDigest: a.EvidenceDigest}
+}
+
+type analysisAction struct{ kind, source, execution, path, id string }
+
+func (a analysisAction) digest() []byte {
+	raw, _ := json.Marshal([4]string{a.kind, a.source, a.execution, a.path})
+	digest := sha256.Sum256(raw)
+	return digest[:]
+}
+
+func (c *connection) previousAnalysis(a analysisAction) (sessionSummary, bool, *rpcError) {
+	if strings.TrimSpace(a.id) == "" || len(a.id) > 128 {
+		return sessionSummary{}, false, &rpcError{Code: -32602, Message: "valid submissionId is required"}
+	}
+	sub, found, err := c.server.core.LookupSubmission(c.ctx, a.source, a.id, a.digest())
+	if err != nil {
+		return sessionSummary{}, false, applicationError(err)
+	}
+	if !found {
+		return sessionSummary{}, false, nil
+	}
+	target, err := c.analysisTarget(sub, a)
+	if err != nil {
+		return sessionSummary{}, false, applicationError(err)
+	}
+	return target, true, nil
+}
+
+func (c *connection) analysisTarget(sub core.TurnSubmission, a analysisAction) (sessionSummary, error) {
+	target, err := c.server.core.SessionMetadata(c.ctx, sub.SessionID)
+	if err != nil {
+		return sessionSummary{}, err
+	}
+	link := target.Analysis
+	if link == nil || link.Kind != a.kind || link.SourceSessionID != a.source || link.SourceExecutionID != a.execution || link.Path != a.path || link.ExecutionID != sub.ExecutionID {
+		return sessionSummary{}, errors.New("analysis receipt does not match target")
+	}
+	return summarizeSession(target), nil
+}
+
+func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, prompt string, analysis core.AnalysisMetadata, action analysisAction) (sessionSummary, error) {
 	var readMode core.PermissionMode
 	for _, m := range c.server.core.PermissionProvider().Modes() {
 		if m.WriteWorkspace || m.Unrestricted {
@@ -86,7 +130,7 @@ func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, pro
 		}
 	}
 	if readMode == "" {
-		return sessionSummary{}, "", errors.New("workspace review requires a read-only permission profile")
+		return sessionSummary{}, errors.New("workspace review requires a read-only permission profile")
 	}
 	titleSource := strings.TrimSpace(source.Title)
 	if titleSource == "" {
@@ -97,31 +141,15 @@ func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, pro
 	}
 	input, err := json.Marshal(prompt)
 	if err != nil {
-		return sessionSummary{}, "", err
+		return sessionSummary{}, err
 	}
-	var submissionNonce [24]byte
-	if _, err := rand.Read(submissionNonce[:]); err != nil {
-		return sessionSummary{}, "", err
-	}
-	submissionID := "analysis-" + hex.EncodeToString(submissionNonce[:])
-	digestInput, err := json.Marshal(struct {
-		SessionID    string          `json:"sessionId"`
-		SubmissionID string          `json:"submissionId"`
-		Input        json.RawMessage `json:"input"`
-	}{source.ID, submissionID, input})
+	sub, err := c.server.core.SubmitDerivedTurn(c.ctx, source, core.TurnRequest{
+		Input: core.TaskInput{Raw: input}, PermissionMode: readMode, PermissionLimit: readMode, SubmissionID: action.id, SubmissionDigest: action.digest(),
+	}, core.DerivedTurn{NewSession: true, Title: titlePrefix + titleSource, Analysis: &analysis})
 	if err != nil {
-		return sessionSummary{}, "", err
+		return sessionSummary{}, err
 	}
-	submissionDigest := sha256.Sum256(digestInput)
-	sub, err := c.server.core.SubmitDerivedTurn(c.ctx, source, core.TurnRequest{Input: core.TaskInput{Raw: input}, PermissionMode: readMode, PermissionLimit: readMode, SubmissionID: submissionID, SubmissionDigest: submissionDigest[:]}, core.DerivedTurn{NewSession: true, Title: titlePrefix + titleSource, Analysis: &analysis})
-	if err != nil {
-		return sessionSummary{}, "", err
-	}
-	target, err := c.server.core.SessionMetadata(c.ctx, sub.SessionID)
-	if err != nil {
-		return sessionSummary{}, "", err
-	}
-	return summarizeSession(target), sub.ExecutionID, nil
+	return c.analysisTarget(sub, action)
 }
 
 func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {

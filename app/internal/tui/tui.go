@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -108,6 +109,12 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		sessionID = targetID
 	}
 
+	pendingDir := filepath.Join(client.StateDir(), "pending-input")
+	pending, recoveredID, pendingErr := recoverSubmission(ctx, client, pendingDir, sessionID)
+	if pending != nil {
+		defer pending.release()
+		sessionID = recoveredID
+	}
 	// Apply the model profile now for an existing session. A draft session keeps it
 	// pending so launching the TUI never persists an empty session.
 	if opts.ModelProfile != "" {
@@ -151,6 +158,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	model.pendingDir = pendingDir
 	model.sandboxDisabled = opts.NoSandbox
 	if sessionID == "" {
 		model.permissionMode, model.planPermission = settings.PermissionPresets(core.SessionSettings{})
@@ -208,6 +216,12 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 			}
 		}
 	}()
+	if pendingErr != nil {
+		model.addSystemEntry("Pending submission could not be checked: " + pendingErr.Error())
+	}
+	if err := model.restoreSubmission(ctx, pending); err != nil {
+		model.addSystemEntry(err.Error())
+	}
 	defer model.cancelMCPAuthentication(false)
 	defer model.modals.close()
 

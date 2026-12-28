@@ -230,12 +230,16 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		})
 	case "turn.implementPlan":
 		var planParams struct {
+			SubmissionID      string                  `json:"submissionId"`
 			SessionID         string                  `json:"sessionId"`
 			SourceExecutionID string                  `json:"sourceExecutionId"`
 			Mode              plan.ImplementationMode `json:"mode,omitempty"`
 		}
 		if err := c.readParams(raw, &planParams); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(planParams.SubmissionID) == "" || len(planParams.SubmissionID) > 128 {
+			return nil, &rpcError{Code: -32602, Message: "valid submissionId is required"}
 		}
 		if strings.TrimSpace(planParams.SourceExecutionID) == "" {
 			return nil, &rpcError{Code: -32602, Message: "sourceExecutionId is required"}
@@ -252,7 +256,7 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		}
 		return c.withRuntime(c.ctx, planParams.SessionID, func(_ *core.SessionRuntime) (any, error) {
 			return plan.ImplementPlan(c.ctx, c.server.core, planParams.SessionID, planParams.SourceExecutionID, plan.ImplementationOptions{
-				Mode: planParams.Mode, PermissionMode: permissionMode, PermissionLimit: c.server.maxPermissionMode,
+				SubmissionID: planParams.SubmissionID, Mode: planParams.Mode, PermissionMode: permissionMode, PermissionLimit: c.server.maxPermissionMode,
 			})
 		})
 	}

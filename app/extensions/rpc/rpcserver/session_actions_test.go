@@ -490,7 +490,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}
 	var impl plan.Implementation
 	decodeResult(t, client.call(t, "turn.implementPlan", map[string]any{
-		"sessionId": session.ID, "sourceExecutionId": planSub.ExecutionID, "mode": "new_context",
+		"submissionId": "apply-plan-1", "sessionId": session.ID, "sourceExecutionId": planSub.ExecutionID, "mode": "new_context",
 	}), &impl)
 	if impl.SessionID == "" || impl.SessionID == session.ID {
 		t.Fatalf("implementPlan session = %q, source = %q", impl.SessionID, session.ID)

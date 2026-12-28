@@ -19,6 +19,7 @@ import (
 const taskFailureWithoutDetails = "Task failed. Check the Lune TUI log in your user config directory."
 
 type planImplementedMsg struct {
+	pending           *pendingSubmission
 	impl              plan.Implementation
 	planText          string
 	sessionID         string
@@ -335,6 +336,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if (msg.sessionID != "" && msg.sessionID != m.sessionID) || !m.matchesBinding(msg.bindingGeneration) {
 			return m, nil
 		}
+		if msg.err == nil {
+			msg.pending.acknowledged()
+		}
 		if msg.countedSubmission {
 			m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
 		}
@@ -342,7 +346,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			if msg.entryID != "" {
 				for i := range m.entries {
 					if m.entries[i].ID == msg.entryID && (m.entries[i].Kind == KindQueued || m.entries[i].Kind == KindUser) {
-						if errors.Is(msg.err, core.ErrTaskPaused) && m.input.composer.Value() == "" {
+						if m.input.composer.Value() == "" && (msg.pending != nil || errors.Is(msg.err, core.ErrTaskPaused)) {
+							msg.pending.acknowledged()
 							m.input.composer.SetValue(m.entries[i].Text)
 						}
 						m.entries = append(m.entries[:i], m.entries[i+1:]...)
@@ -523,6 +528,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			planCmds = append(planCmds, m.subscribeRuntimeEvents())
 		}
+		msg.pending.acknowledged()
 		message := "Starting plan implementation."
 		m.addSystemEntry(message)
 		if archive := planArchiveCmd(m.workspaceStateDir(), msg.planText); archive != nil {

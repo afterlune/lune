@@ -895,3 +895,14 @@ test('session and agent totals use the committed provider total, never a partial
   assert.equal(agents[0].totalTokens,140)
   assert.equal(agents.find(a=>a.id==='lead/sub').totalTokens,85)
 })
+
+test('workflow submission retains a lost acknowledgement, isolates sources and allows an explicit rerun', async () => {
+  const drafts = new SessionDrafts()
+  const submit = (source, send) => drafts.submit('ws', source, 'plan', 'execution', 'new_context', send)
+  let lost
+  await assert.rejects(submit('one', async id => { lost = id; throw new Error('connection lost') }))
+  assert.ok(lost)
+  assert.notEqual(await submit('two', async id => id), lost)
+  assert.equal(await submit('one', async id => id), lost)
+  assert.notEqual(await submit('one', async id => id), lost)
+})

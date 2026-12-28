@@ -72,6 +72,11 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 		return m.cancelActivePlanReview()
 	}
 
+	pending := &pendingSubmission{PlanExecution: review.ExecutionID, Mode: mode, Digest: plan.SubmissionDigest(m.sessionID, review.ExecutionID, mode)}
+	if err := m.stageSubmission(pending); err != nil {
+		m.addSystemEntry("Could not save pending plan: " + err.Error())
+		return m, nil
+	}
 	permissionMode := m.permissionMode
 	m.activePlanReview = nil
 	m.planMode = false
@@ -88,8 +93,9 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 		ctx = context.Background()
 	}
 	return m, func() tea.Msg {
-		impl, err := plan.ImplementPlan(ctx, client, sessionID, review.ExecutionID, plan.ImplementationOptions{Mode: mode, PermissionMode: permissionMode})
-		return planImplementedMsg{impl: impl, planText: review.Text, sessionID: sessionID, bindingGeneration: bindingGeneration, err: err}
+		defer pending.release()
+		impl, err := plan.ImplementPlan(ctx, client, sessionID, review.ExecutionID, plan.ImplementationOptions{SubmissionID: pending.ID, Mode: mode, PermissionMode: permissionMode})
+		return planImplementedMsg{pending: pending, impl: impl, planText: review.Text, sessionID: sessionID, bindingGeneration: bindingGeneration, err: err}
 	}
 }
 

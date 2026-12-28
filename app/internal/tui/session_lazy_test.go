@@ -133,6 +133,7 @@ func TestFirstLazySessionTurnSubscribesBeforeLiveOutput(t *testing.T) {
 	defer cancel()
 
 	m := newTUIModel(client, nil, "")
+	m.pendingDir = t.TempDir()
 	mod, submit := m.submitTurn("hello")
 	m = mod.(*tuiModel)
 	if m.sessionID == "" || m.runtime == nil || m.run.runtimeCancel == nil {
@@ -155,7 +156,15 @@ func TestFirstLazySessionTurnSubscribesBeforeLiveOutput(t *testing.T) {
 	if !ok || submitted.err != nil {
 		t.Fatalf("first turn submission failed: %#v", submitted)
 	}
+	pending, target, err := recoverSubmission(ctx, client, m.pendingDir, "")
+	if err != nil || pending == nil || target != m.sessionID || pending.Text != "" {
+		t.Fatalf("lost acknowledgement: %v %v", target, err)
+	}
+	pending.release()
 	mod, _ = m.Update(submitted)
+	if next, _, err := recoverSubmission(ctx, client, m.pendingDir, ""); err != nil || next != nil {
+		t.Fatal("acknowledged submission retained", err)
+	}
 	m = mod.(*tuiModel)
 
 	select {
@@ -359,5 +368,42 @@ func TestNewDraftKeepsDefaultOrExplicitProfile(t *testing.T) {
 	m = mod.(*tuiModel)
 	if m.currentModelProfile != "fast" {
 		t.Fatalf("expected an explicit /model choice to survive /new, got %q", m.currentModelProfile)
+	}
+}
+
+func TestUnsentSubmissionRecovery(t *testing.T) {
+	client := newLazySessionTestCore(t)
+	ctx := t.Context()
+	saved, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(client, nil, saved.ID)
+	m.pendingDir = t.TempDir()
+	req := core.TurnRequest{Input: core.TaskInput{Raw: []byte(`"expanded-content"`)}}
+	draft, err := m.prepareInput("@source", &req, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(draft.path); err != nil || strings.Contains(string(data), "expanded-content") {
+		t.Fatal(err)
+	}
+	if got, _, err := recoverSubmission(ctx, client, m.pendingDir, ""); err != nil || got != nil {
+		t.Fatal("stole an active submission", err)
+	}
+	draft.release()
+	if got, _, err := recoverSubmission(ctx, client, m.pendingDir, "other"); err != nil || got != nil {
+		t.Fatal("restored to different session", err)
+	}
+	got, id, err := recoverSubmission(ctx, client, m.pendingDir, "")
+	if err != nil || id != saved.ID || got == nil {
+		t.Fatal(id, err)
+	}
+	defer got.release()
+	if err := m.restoreSubmission(ctx, got); err != nil || m.input.composer.Value() != "@source" || !m.planMode {
+		t.Fatal("draft was not restored", err)
+	}
+	if queued, err := client.QueuedTurns(ctx, id); err != nil || len(queued) > 0 {
+		t.Fatal("draft was submitted", err)
 	}
 }

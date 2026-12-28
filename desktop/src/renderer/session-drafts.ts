@@ -44,6 +44,19 @@ export function draftScope(connection: RuntimeConnection | null, workspaceId: st
 
 // The owner lives only for this window. Never serialize file data or credentials.
 export class SessionDrafts {
+  // An unacknowledged action keeps its ID across transport reconnects.
+  // Only an acknowledged action can be run again with a fresh identity.
+  private actions = new Map<string, string>()
+
+  async submit<T>(scope: string, source: string, action: string, execution: string, option: string, send: (id: string) => Promise<T>): Promise<T> {
+    const key = JSON.stringify([scope, source, action, execution, option])
+    const id = this.actions.get(key) ?? crypto.randomUUID()
+    this.actions.set(key, id)
+    const result = await send(id)
+    if (this.actions.get(key) === id) this.actions.delete(key)
+    return result
+  }
+
   private byScope = new Map<string, Map<string, SessionDraft>>()
 
   forSession(scope: string, session: string): SessionDraft {

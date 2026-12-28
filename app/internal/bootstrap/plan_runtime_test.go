@@ -145,7 +145,7 @@ func TestImplementPlanUserInput(t *testing.T) {
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			provider := &planRuntimeProvider{responses: []*model.ModelResponse{
-				completedText("<proposed_plan>Inspect the repository.</proposed_plan>"), completedText("done"),
+				completedText("<proposed_plan>Inspect the repository.</proposed_plan>"), completedText("done"), completedText("again"),
 			}}
 			runtime := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), provider, nil)
 			defer runtime.Close(context.Background())
@@ -160,7 +160,7 @@ func TestImplementPlanUserInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			impl, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{Mode: tc.mode})
+			impl, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{SubmissionID: "implement", Mode: tc.mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,6 +173,10 @@ func TestImplementPlanUserInput(t *testing.T) {
 			if err != nil || result.Status != core.TaskCompleted {
 				t.Fatalf("implementation status=%s error=%v", result.Status, err)
 			}
+			replayed, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{SubmissionID: "implement", Mode: tc.mode})
+			if err != nil || replayed.SessionID != impl.SessionID || replayed.Submission.ExecutionID != impl.Submission.ExecutionID {
+				t.Fatalf("duplicate submission: %+v %v", replayed, err)
+			}
 			requests := provider.snapshotRequests()
 			if len(requests) != 2 {
 				t.Fatalf("got %d requests", len(requests))
@@ -180,6 +184,29 @@ func TestImplementPlanUserInput(t *testing.T) {
 			got := modelRequestText(requests[1])
 			if !strings.HasSuffix(got, "\n"+tc.want) || strings.Contains(got, "original planning request") != (tc.mode == workflowplan.ImplementSameContext) {
 				t.Fatalf("unexpected implementation context: %q", got)
+			}
+			if tc.mode == workflowplan.ImplementNewContext {
+				again, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{SubmissionID: "again", Mode: tc.mode})
+				if err != nil || again.SessionID == impl.SessionID || again.Submission.ExecutionID == impl.Submission.ExecutionID {
+					t.Fatalf("explicit rerun: %+v %v", again, err)
+				}
+				rt, err := runtime.OpenSessionRuntime(ctx, again.SessionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rt.Close(context.Background())
+				if res, err := rt.WaitTurn(ctx, again.Submission.ExecutionID); err != nil || res.Status != core.TaskCompleted {
+					t.Fatal(res.Status, err)
+				}
+				if err := session.Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := runtime.DeleteSession(ctx, impl.SessionID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{SubmissionID: "implement", Mode: tc.mode}); err == nil {
+					t.Fatal("deleted target silently recreated")
+				}
 			}
 		})
 	}

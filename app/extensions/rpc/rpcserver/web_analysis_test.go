@@ -64,7 +64,7 @@ func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {
 		ExecutionID     string         `json:"executionId"`
 		MaterialsDigest string         `json:"materialsDigest"`
 	}
-	decodeResult(t, client.call(t, "review.start", map[string]any{"sourceSessionId": source.ID}), &review)
+	decodeResult(t, client.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &review)
 	if !review.Changed || review.Session.ID == "" || review.Session.ID == source.ID || review.ExecutionID == "" || len(review.MaterialsDigest) != 64 {
 		t.Fatalf("review start result = %+v", review)
 	}
@@ -113,7 +113,7 @@ func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {
 		ExecutionID    string         `json:"executionId"`
 		EvidenceDigest string         `json:"evidenceDigest"`
 	}
-	decodeResult(t, client.call(t, "diagnosis.start", map[string]any{"sourceSessionId": source.ID}), &diagnosis)
+	decodeResult(t, client.call(t, "diagnosis.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-diagnosis"}), &diagnosis)
 	if diagnosis.Session.ID == "" || diagnosis.Session.ID == source.ID || diagnosis.ExecutionID == "" || len(diagnosis.EvidenceDigest) != 64 {
 		t.Fatalf("diagnosis start result = %+v", diagnosis)
 	}
@@ -184,7 +184,7 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 		Session     sessionSummary `json:"session"`
 		ExecutionID string         `json:"executionId"`
 	}
-	decodeResult(t, clientA.call(t, "review.start", map[string]any{"sourceSessionId": source.ID}), &review)
+	decodeResult(t, clientA.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &review)
 	var initial core.TurnResult
 	decodeResult(t, clientA.call(t, "turn.wait", map[string]any{"sessionId": review.Session.ID, "executionId": review.ExecutionID}), &initial)
 	if initial.Status != core.TaskCompleted {
@@ -232,7 +232,7 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 		Session     sessionSummary `json:"session"`
 		ExecutionID string         `json:"executionId"`
 	}
-	decodeResult(t, clientA.call(t, "diagnosis.start", map[string]any{"sourceSessionId": source.ID}), &diagnosis)
+	decodeResult(t, clientA.call(t, "diagnosis.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-diagnosis"}), &diagnosis)
 	var diagnosisTurn core.TurnResult
 	decodeResult(t, clientA.call(t, "turn.wait", map[string]any{"sessionId": diagnosis.Session.ID, "executionId": diagnosis.ExecutionID}), &diagnosisTurn)
 	if diagnosisTurn.Status != core.TaskCompleted || diagnosis.Session.Analysis == nil || diagnosis.Session.Analysis.Kind != "diagnosis" {
@@ -255,6 +255,19 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 	t.Cleanup(server.Close)
 	reopenedClient := dialTestRPC(t, server.URL, "test-token", server.Certificate())
 	t.Cleanup(reopenedClient.close)
+	var replayed workspaceReviewStartResult
+	decodeResult(t, reopenedClient.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &replayed)
+	if replayed.Session.ID != review.Session.ID || replayed.ExecutionID != review.ExecutionID {
+		t.Fatal("review replay created work")
+	}
+	if conflict := reopenedClient.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review", "path": "other"}); conflict.Error == nil {
+		t.Fatal("changed review reused receipt")
+	}
+	var replayedDiagnosis taskDiagnosisStartResult
+	decodeResult(t, reopenedClient.call(t, "diagnosis.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-diagnosis"}), &replayedDiagnosis)
+	if replayedDiagnosis.Session.ID != diagnosis.Session.ID || replayedDiagnosis.ExecutionID != diagnosis.ExecutionID {
+		t.Fatal("diagnosis replay created work")
+	}
 	var reopened sessionSummary
 	decodeResult(t, reopenedClient.call(t, "session.get", map[string]any{"sessionId": review.Session.ID}), &reopened)
 	if reopened.Analysis == nil || reopened.Analysis.SourceSessionID != source.ID || reopened.Analysis.ExecutionID != review.ExecutionID {
@@ -345,7 +358,7 @@ func TestAnalysisLookupDoesNotInventReportForUnfinishedTurn(t *testing.T) {
 		Session     sessionSummary `json:"session"`
 		ExecutionID string         `json:"executionId"`
 	}
-	decodeResult(t, client.call(t, "review.start", map[string]any{"sourceSessionId": source.ID}), &review)
+	decodeResult(t, client.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &review)
 	select {
 	case <-provider.entered:
 	case <-time.After(3 * time.Second):

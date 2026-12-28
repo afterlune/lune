@@ -60,6 +60,7 @@ func restoreWatchdogCmd(generation uint64) tea.Cmd {
 }
 
 type turnSubmittedMsg struct {
+	pending           *pendingSubmission
 	sessionID         string
 	bindingGeneration uint64
 	entryID           string
@@ -361,6 +362,12 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		Extensions:     workflowplan.TurnExtensions(planMode),
 		PermissionMode: permissionMode,
 	}
+	pending, err := m.prepareInput(text, &req, planMode)
+	if err != nil {
+		m.input.composer.SetValue(rawInput)
+		m.addSystemEntry("Could not save pending draft: " + err.Error())
+		return m, nil
+	}
 	var runtimeEventsCmd tea.Cmd
 	if creatingSession {
 		runtimeEventsCmd = m.startRuntimeEventSubscription(true)
@@ -397,8 +404,9 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 			if steerInput {
 				mode = core.SteerInput
 			}
+			defer pending.release()
 			sub, err := runtime.SubmitTurn(ctx, req, mode)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, steerRequested: steerInput, autoPlan: autoPlan, submission: sub, err: err}
+			return turnSubmittedMsg{pending: pending, sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, steerRequested: steerInput, autoPlan: autoPlan, submission: sub, err: err}
 		}
 		return m, tea.Batch(runtimeEventsCmd, submitCmd)
 	}
@@ -443,8 +451,9 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		runtimeEventsCmd,
 		tickClock(),
 		func() tea.Msg {
+			defer pending.release()
 			sub, err := runtime.SubmitTurn(ctx, req, core.StartIfIdle)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, autoPlan: autoPlan, submission: sub, err: err}
+			return turnSubmittedMsg{pending: pending, sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, autoPlan: autoPlan, submission: sub, err: err}
 		},
 	)
 }

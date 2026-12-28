@@ -47,6 +47,7 @@ const (
 
 // ImplementationOptions contains the host's context and execution authorization.
 type ImplementationOptions struct {
+	SubmissionID    string
 	Mode            ImplementationMode
 	PermissionMode  core.PermissionMode
 	PermissionLimit core.PermissionMode
@@ -68,9 +69,8 @@ type Host interface {
 	IsSessionRunning(sessionID string) bool
 	PermissionMode() core.PermissionMode
 	PermissionProvider() permissions.Provider
-	CreateSessionWithSettings(ctx context.Context, metadata json.RawMessage, settings core.SessionSettings) (core.Session, error)
-	DeleteSession(ctx context.Context, sessionID string) error
-	SubmitTurn(ctx context.Context, sessionID string, request core.TurnRequest, mode core.SubmissionMode) (core.TurnSubmission, error)
+	LookupSubmission(context.Context, string, string, []byte) (core.TurnSubmission, bool, error)
+	SubmitDerivedTurn(context.Context, core.Session, core.TurnRequest, core.DerivedTurn) (core.TurnSubmission, error)
 }
 
 // Extract recognizes one complete <proposed_plan>...</proposed_plan> block in a
@@ -139,6 +139,14 @@ func closeIndex(text string) (int, int) {
 	return index, len(closeTag)
 }
 
+// SubmissionDigest binds a user action to immutable source identity. Model
+// and permission defaults may change after admission and must not change a retry.
+func SubmissionDigest(sessionID, executionID string, mode ImplementationMode) []byte {
+	raw, _ := json.Marshal([4]string{"implement-plan", sessionID, executionID, string(mode)})
+	digest := sha256.Sum256(raw)
+	return digest[:]
+}
+
 // ImplementPlan validates sourceExecutionID contains the latest completed
 // proposed plan for sessionID and submits a follow-up turn to execute it.
 func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID string, options ImplementationOptions) (Implementation, error) {
@@ -148,6 +156,15 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 	mode := options.Mode
 	if mode != ImplementSameContext && mode != ImplementNewContext {
 		return Implementation{}, fmt.Errorf("unsupported plan implementation mode %q", mode)
+	}
+	if strings.TrimSpace(options.SubmissionID) == "" || len(options.SubmissionID) > 128 {
+		return Implementation{}, errors.New("valid plan submission ID required")
+	}
+	digest := SubmissionDigest(sessionID, sourceExecutionID, mode)
+	if sub, found, err := host.LookupSubmission(ctx, sessionID, options.SubmissionID, digest); err != nil {
+		return Implementation{}, err
+	} else if found {
+		return Implementation{SessionID: sub.SessionID, Submission: sub}, nil
 	}
 	plan, source, err := validatePlanSource(ctx, host, sessionID, sourceExecutionID)
 	if err != nil {
@@ -171,7 +188,6 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 		}
 		executionPermission = core.PermissionMode(capped)
 	}
-	targetSessionID := sessionID
 	inputText := "Implement the plan."
 	if mode == ImplementNewContext {
 		inputText = "Implement the following plan. This is a new session without the previous conversation.\n\n" + plan.Text
@@ -180,36 +196,13 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 	if err != nil {
 		return Implementation{}, err
 	}
-	if mode == ImplementNewContext {
-		target, err := host.CreateSessionWithSettings(ctx, json.RawMessage("null"), source.Settings)
-		if err != nil {
-			return Implementation{}, err
-		}
-		targetSessionID = target.ID
-	}
-	var submissionID string
-	var digest []byte
-	if mode == ImplementSameContext {
-		submissionID = "implement-plan:" + sourceExecutionID
-		sum := sha256.Sum256([]byte(plan.Text))
-		digest = sum[:]
-	}
-	submission, err := host.SubmitTurn(ctx, targetSessionID, core.TurnRequest{
-		Input:            input,
-		PermissionMode:   executionPermission,
-		PermissionLimit:  options.PermissionLimit,
-		SubmissionID:     submissionID,
-		SubmissionDigest: digest,
-	}, core.StartIfIdle)
+	submission, err := host.SubmitDerivedTurn(ctx, source, core.TurnRequest{
+		Input: input, PermissionMode: executionPermission, PermissionLimit: options.PermissionLimit, SubmissionID: options.SubmissionID, SubmissionDigest: digest,
+	}, core.DerivedTurn{NewSession: mode == ImplementNewContext})
 	if err != nil {
-		if targetSessionID != sessionID {
-			if deleteErr := host.DeleteSession(context.Background(), targetSessionID); deleteErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove unused plan session: %w", deleteErr))
-			}
-		}
 		return Implementation{}, err
 	}
-	return Implementation{SessionID: targetSessionID, Submission: submission}, nil
+	return Implementation{SessionID: submission.SessionID, Submission: submission}, nil
 }
 
 func validatePlanSource(ctx context.Context, host Host, sessionID, executionID string) (*ProposedPlan, core.Session, error) {

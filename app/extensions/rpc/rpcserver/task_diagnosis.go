@@ -14,6 +14,7 @@ import (
 )
 
 type taskDiagnosisStartParams struct {
+	SubmissionID      string `json:"submissionId"`
 	SourceSessionID   string `json:"sourceSessionId"`
 	SourceExecutionID string `json:"sourceExecutionId,omitempty"`
 }
@@ -82,6 +83,12 @@ func (c *connection) startTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if params.SourceSessionID == "" {
 		return nil, &rpcError{Code: -32602, Message: "sourceSessionId is required"}
 	}
+	action := analysisAction{"diagnosis", params.SourceSessionID, params.SourceExecutionID, "", params.SubmissionID}
+	if prior, found, err := c.previousAnalysis(action); err != nil {
+		return nil, err
+	} else if found {
+		return diagnosisStarted(prior), nil
+	}
 	source, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID)
 	if err != nil {
 		return nil, applicationError(err)
@@ -92,14 +99,16 @@ func (c *connection) startTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 		Kind: "diagnosis", SourceSessionID: source.ID, SourceExecutionID: params.SourceExecutionID,
 		EvidenceDigest: fmt.Sprintf("%x", digest),
 	}
-	session, executionID, err := c.startReadOnlyAnalysis(source, "Diagnosis · ", prompt, metadata)
+	target, err := c.startReadOnlyAnalysis(source, "Diagnosis · ", prompt, metadata, action)
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	return taskDiagnosisStartResult{
-		Session: session, ExecutionID: executionID, SourceSessionID: source.ID,
-		SourceExecutionID: params.SourceExecutionID, EvidenceDigest: fmt.Sprintf("%x", digest),
-	}, nil
+	return diagnosisStarted(target), nil
+}
+
+func diagnosisStarted(s sessionSummary) taskDiagnosisStartResult {
+	a := s.Analysis
+	return taskDiagnosisStartResult{Session: s, ExecutionID: a.ExecutionID, SourceSessionID: a.SourceSessionID, SourceExecutionID: a.SourceExecutionID, EvidenceDigest: a.EvidenceDigest}
 }
 
 func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
