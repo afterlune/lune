@@ -219,7 +219,9 @@ const TimelineHistory = memo(function TimelineHistory({
                     <summary className="flex cursor-pointer items-center gap-[7px] px-3 py-2 font-mono text-[12.5px] text-ink">
                       <ChevronRight size={13} className="disclosure-chevron" aria-hidden="true" />
                       <span>{call.name}</span>
-                      {call.failed && (
+                      {call.outcome && !['succeeded', 'failed'].includes(call.outcome)
+                        ? <span className="ml-auto">{call.outcome}</span>
+                        : call.failed && (
                         <span className="tool-failed-tag ml-auto rounded bg-danger-bg px-1.5 py-[1px] font-sans text-[11px] text-danger">
                           {t('Failed')}{call.exitCode ? ` · ${call.exitCode}` : ''}
                         </span>
@@ -703,6 +705,7 @@ export function TimelineView({
                 <Terminal size={13} className="shrink-0" aria-hidden="true" />
               )}
               <span className="live-tool-name">{step.name}</span>
+              {step.outcome && step.outcome !== 'succeeded' && <span>{step.outcome}</span>}
               {step.durationMs !== undefined && step.status !== 'running' && (
                 <span className="live-tool-dur ml-auto font-mono text-[11px] text-ink-muted">
                   {step.durationMs < 1000 ? `${step.durationMs}ms` : `${(step.durationMs / 1000).toFixed(1)}s`}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -34,14 +35,15 @@ type SessionView struct {
 // identity. CallEntryID ties a tool result to a call even when a later turn
 // reuses the provider's call ID.
 type TimelineEntry struct {
-	ID           string          `json:"id"`
-	ExecutionID  string          `json:"executionId,omitempty"`
-	InputID      string          `json:"inputId,omitempty"`
-	StreamID     string          `json:"streamId,omitempty"`
-	InvocationID string          `json:"invocationId,omitempty"`
-	CallEntryID  string          `json:"callEntryId,omitempty"`
-	Narration    bool            `json:"narration,omitempty"`
-	Item         json.RawMessage `json:"item"`
+	Outcome      model.ToolOutcome `json:"outcome,omitzero"`
+	ID           string            `json:"id"`
+	ExecutionID  string            `json:"executionId,omitempty"`
+	InputID      string            `json:"inputId,omitempty"`
+	StreamID     string            `json:"streamId,omitempty"`
+	InvocationID string            `json:"invocationId,omitempty"`
+	CallEntryID  string            `json:"callEntryId,omitempty"`
+	Narration    bool              `json:"narration,omitempty"`
+	Item         json.RawMessage   `json:"item"`
 }
 
 // View takes no ownership of work and never schedules recovery.
@@ -261,6 +263,7 @@ func projectItems(session string, items []json.RawMessage, origins []storage.Ori
 			speakers = nil
 			calls[callKey{o.ExecutionID, info.CallID}] = i
 		case "function_call_output", "custom_tool_call_output":
+			entry.Outcome = o.Outcome
 			if j, ok := calls[callKey{o.ExecutionID, info.CallID}]; ok {
 				entry.CallEntryID = entries[j].ID
 				entries[j].InvocationID = o.InvocationID

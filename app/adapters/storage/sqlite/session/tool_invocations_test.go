@@ -23,14 +23,14 @@ func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
 	if err := store.ClaimToolInvocationRetry(ctx, initial.RunID, initial.InvocationID); err == nil {
 		t.Fatal("claimed a retry before the host resolved the unknown outcome")
 	}
-	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil); err != nil {
+	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil, nil); err != nil {
 		t.Fatalf("ResolveToolInvocation retry: %v", err)
 	}
 	if err := store.ClaimToolInvocationRetry(ctx, initial.RunID, initial.InvocationID); err != nil {
 		t.Fatalf("ClaimToolInvocationRetry: %v", err)
 	}
 	output := json.RawMessage(`{"call_id":"call-1","output":"done"}`)
-	if err := store.SaveToolInvocationOutput(ctx, initial.RunID, initial.InvocationID, ToolInvocationCompleted, output, nil); err != nil {
+	if err := store.SaveToolInvocationOutput(ctx, initial.RunID, initial.InvocationID, ToolInvocationCompleted, output, nil, []byte(`{}`)); err != nil {
 		t.Fatalf("SaveToolInvocationOutput: %v", err)
 	}
 	replayed, created, err := store.StartToolInvocation(ctx, initial)
@@ -55,10 +55,10 @@ func TestToolInvocationCanBeResolvedWithoutExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 			output := json.RawMessage(`{"call_id":"call-2","output":"supplied"}`)
-			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, status, output); err != nil {
+			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, status, output, []byte(`{}`)); err != nil {
 				t.Fatalf("ResolveToolInvocation result: %v", err)
 			}
-			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil); err == nil {
+			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil, nil); err == nil {
 				t.Fatal("resolved result overwritten")
 			}
 			stored, created, err := store.StartToolInvocation(ctx, initial)
@@ -82,7 +82,7 @@ func TestToolInvocationRetryCanReturnToUnknownForLegacyRecovery(t *testing.T) {
 	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil); err != nil {
+	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {

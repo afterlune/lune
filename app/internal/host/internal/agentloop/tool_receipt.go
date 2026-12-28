@@ -14,6 +14,7 @@ import (
 // ToolReceipt is the private record shared by invocation storage and the
 // out-of-order entries of a batch. Only Result().Output goes to the model.
 type ToolReceipt struct {
+	Outcome        model.ToolOutcome        `json:"outcome,omitzero"`
 	Private        lune.PrivateReceipt      `json:"private,omitzero"`
 	ID             string                   `json:"id,omitempty"`
 	Status         string                   `json:"status,omitempty"`
@@ -24,7 +25,7 @@ type ToolReceipt struct {
 }
 
 func ReceiptFromOutput(out model.InputFunctionCallOutput) ToolReceipt {
-	r := ToolReceipt{ID: out.ID, Status: out.Status, Private: out.Private, CallID: out.CallID, Output: out.Output}
+	r := ToolReceipt{Outcome: out.Outcome, ID: out.ID, Status: out.Status, Private: out.Private, CallID: out.CallID, Output: out.Output}
 	if out.TranscriptOnly != nil {
 		r.TranscriptOnly = model.NewToolOutputParts(out.TranscriptOnly...)
 	}
@@ -32,7 +33,7 @@ func ReceiptFromOutput(out model.InputFunctionCallOutput) ToolReceipt {
 }
 
 func (r ToolReceipt) Result() model.InputFunctionCallOutput {
-	return model.InputFunctionCallOutput{ID: r.ID, Status: r.Status, Private: r.Private, CallID: r.CallID, Output: r.Output, TranscriptOnly: r.TranscriptOnly.Parts}
+	return model.InputFunctionCallOutput{Outcome: r.Outcome, ID: r.ID, Status: r.Status, Private: r.Private, CallID: r.CallID, Output: r.Output, TranscriptOnly: r.TranscriptOnly.Parts}
 }
 
 func (r ToolReceipt) clone() (ToolReceipt, error) {

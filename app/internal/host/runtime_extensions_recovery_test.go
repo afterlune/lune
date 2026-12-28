@@ -207,7 +207,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	if err := client.invocations.MarkToolInvocationUnknown(ctx, runID, invocationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invocationID, storage.ToolInvocationRetry, nil); err != nil {
+	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invocationID, storage.ToolInvocationRetry, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -256,7 +256,7 @@ func TestSettledOutputRequiresExactOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.invocations.SaveToolInvocationOutput(ctx, who.RunID, who.InvocationID, storage.ToolInvocationCompleted, output, nil); err != nil {
+	if err := c.invocations.SaveToolInvocationOutput(ctx, who.RunID, who.InvocationID, storage.ToolInvocationCompleted, output, nil, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := c.settledOutput(ctx, call)
@@ -278,17 +278,18 @@ type observedTool struct {
 	pending  bool
 }
 
-func (t *observedTool) LookupInvocation(ctx context.Context, _ json.RawMessage) (string, bool, error) {
+func (t *observedTool) LookupInvocation(ctx context.Context, _ json.RawMessage) (publictool.InvocationResult, bool, error) {
 	if t.pending {
-		return "", false, publictool.ErrObservationPending
+		return publictool.InvocationResult{}, false, publictool.ErrObservationPending
 	}
 	if publictool.InvocationID(ctx) != "inv" || !t.observed {
-		return "", false, nil
+		return publictool.InvocationResult{}, false, nil
 	}
 	if t.name == "command" {
-		return `{"command":{"status":"failed","exit_code":17}}`, true, nil
+		exit := 17
+		return publictool.InvocationResult{Output: "clipped", Command: &publictool.CommandInfo{Status: publictool.CommandFailed, ExitCode: &exit}}, true, nil
 	}
-	return "already completed", true, nil
+	return publictool.InvocationResult{Output: "already completed"}, true, nil
 }
 
 func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {

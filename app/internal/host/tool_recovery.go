@@ -26,12 +26,6 @@ func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage
 	return json.Marshal(agentloop.ReceiptFromOutput(output))
 }
 
-func encodeToolCallSuspend(callID string, suspend *publictool.SuspendError) (json.RawMessage, error) {
-	stored := agentloop.ToolReceipt{CallID: callID, Suspend: suspend}
-	data, err := json.Marshal(stored)
-	return json.RawMessage(data), err
-}
-
 func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, *publictool.SuspendError, error) {
 	var stored agentloop.ToolReceipt
 	if err := json.Unmarshal(data, &stored); err != nil {
@@ -77,16 +71,11 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 			if err != nil {
 				return zero, false, err
 			}
-			encoded, err := encodeToolCallOutput(out)
-			if err == nil {
-				err = c.invocations.SaveToolInvocationOutput(ctx, row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded, nil)
+			event := finishEvent(ctx, row, out.Outcome, true)
+			if err := c.commitToolResult(ctx, row, out, nil, nil, event); err != nil {
+				return zero, false, err
 			}
-			if err != nil {
-				return zero, false, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
-			}
-			row.Status, row.Output = storage.ToolInvocationCompleted, encoded
-			replayed, err := c.replayToolCall(ctx, row)
-			return replayed, err == nil, err
+			return out, true, nil
 		}
 		if link, err := c.runningChild(ctx, row); err != nil || link != nil {
 			// Delegation resumes the linked child under the original invocation.
@@ -109,24 +98,10 @@ func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (
 	if wait != nil {
 		return model.InputFunctionCallOutput{}, wait
 	}
-	event := Event{Kind: EventToolFinished, SessionID: row.SessionID, TaskID: publictool.CallIdentityFromContext(ctx).TaskID, AgentID: row.AgentID, ExecutionID: row.ExecutionID, Tool: ToolCall{
-		ID: row.CallID, InvocationID: row.InvocationID, AgentID: row.AgentID, Name: row.Name, Arguments: append(json.RawMessage(nil), row.Arguments...), Recovered: true,
-	}}
-	// Only a completed command page can attest to an exit. A host-supplied
-	// resolution is not execution evidence.
-	if row.Status == storage.ToolInvocationCompleted && output.Output.Text != nil {
-		switch row.Name {
-		case "command", "command_input", "command_status", "command_stop":
-			var page publictool.CommandOutput
-			if json.Unmarshal([]byte(*output.Output.Text), &page) == nil {
-				switch page.Command.Status {
-				case CommandRunning, CommandStopping, CommandSucceeded, CommandFailed, CommandCancelled, CommandTimedOut, CommandInterrupted:
-					event.CommandStatus, event.CommandExitCode = page.Command.Status, page.Command.ExitCode
-				}
-			}
-		}
-	}
-	c.emitWithContext(ctx, event)
+	// The durable finish was committed with the receipt. Replaying the
+	// checkpoint can refresh a connected observer but cannot append a second finish.
+	event := finishEvent(ctx, row, output.Outcome, true)
+	c.publishLiveEvent(safeEventProjection(event))
 	return output, nil
 }
 
@@ -163,7 +138,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
 	}
 	run := func(attemptCtx context.Context) (model.InputFunctionCallOutput, error) {
-		out, err := runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
+		out, err := c.runAndSaveToolCall(attemptCtx, record, execute)
 		if !errors.Is(err, publictool.ErrOutcomeUnknown) {
 			return out, err
 		}
@@ -227,42 +202,67 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	}
 }
 
-func runAndSaveToolCall(ctx context.Context, store storage.InvocationOutputStore, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+// The registry observer supplies transient details synchronously. Buffer
+// them only for this invocation until the durable outcome has committed.
+type toolFinishKey struct{}
+
+func finishEvent(ctx context.Context, row storage.ToolInvocation, outcome model.ToolOutcome, recovered bool) Event {
+	return Event{Kind: EventToolFinished, SessionID: row.SessionID, TaskID: publictool.CallIdentityFromContext(ctx).TaskID, AgentID: row.AgentID, ExecutionID: row.ExecutionID,
+		CommandStatus: CommandStatus(outcome.CommandStatus), CommandExitCode: outcome.ExitCode,
+		Tool: ToolCall{ID: row.CallID, ExecutionID: row.ExecutionID, InvocationID: row.InvocationID, AgentID: row.AgentID, Name: row.Name, Arguments: row.Arguments, Recovered: recovered, Outcome: outcome.Kind, Failed: outcome.Failed(), Canceled: outcome.Kind == model.OutcomeCancelled, Skipped: outcome.Kind == model.OutcomeSkipped}}
+}
+
+func (c *Core) runAndSaveToolCall(ctx context.Context, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	var write *taskdiff.Write
 	if record.Name == "edit_file" || record.Name == "write_file" {
 		ctx, write = taskdiff.Capture(ctx, record.InvocationID)
 	}
-	output, execErr := execute(ctx)
+	pending := Event{Tool: ToolCall{InvocationID: record.InvocationID}}
+	output, execErr := execute(context.WithValue(ctx, toolFinishKey{}, &pending))
 	if write != nil && write.Path == "" {
 		write = nil
 	}
+	var suspend *publictool.SuspendError
 	if execErr != nil {
-		var suspendErr *publictool.SuspendError
-		if errors.As(execErr, &suspendErr) {
-			encoded, err := encodeToolCallSuspend(record.CallID, suspendErr)
-			if err != nil {
-				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
-			}
-			if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded, write); err != nil {
-				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
-			}
-			return model.InputFunctionCallOutput{}, suspendErr
+		if !errors.As(execErr, &suspend) {
+			return model.InputFunctionCallOutput{}, execErr
 		}
+		output.CallID = record.CallID
+		output.Outcome.Kind = model.OutcomeWaiting
+	}
+	if output.Outcome.Kind == "" {
+		output.Outcome.Kind = model.OutcomeSuccess
+	}
+	event := finishEvent(ctx, record, output.Outcome, false)
+	event.Tool.Duration, event.Tool.Details, event.Tool.AttemptID = pending.Tool.Duration, pending.Tool.Details, pending.Tool.AttemptID
+	if err := c.commitToolResult(ctx, record, output, suspend, write, event); err != nil {
+		return model.InputFunctionCallOutput{}, err
+	}
+	if execErr != nil {
 		return model.InputFunctionCallOutput{}, execErr
-	}
-	encoded, err := encodeToolCallOutput(output)
-	if err != nil {
-		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)
-	}
-	if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded, write); err != nil {
-		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 	}
 	return output, nil
 }
 
+func (c *Core) commitToolResult(ctx context.Context, row storage.ToolInvocation, out model.InputFunctionCallOutput, suspend *publictool.SuspendError, write *taskdiff.Write, event Event) error {
+	receipt := agentloop.ReceiptFromOutput(out)
+	receipt.Suspend = suspend
+	encoded, err := json.Marshal(receipt)
+	if err == nil {
+		err = c.invocations.SaveToolInvocationOutput(context.WithoutCancel(ctx), row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded, write, mustMarshalEvent(event))
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+	}
+	event.Kind = EventToolDetails
+	c.publishLiveEvent(event)
+	c.notifyEventHub(row.SessionID)
+	return nil
+}
+
 func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool.CallIdentity, record storage.ToolInvocation) {
 	c.emitWithContext(ctx, Event{
-		Kind: EventToolRecoveryRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+		Kind: EventToolRecoveryRequired, Tool: ToolCall{ID: record.CallID, InvocationID: record.InvocationID, Name: record.Name, Outcome: model.OutcomeUnknown}, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
@@ -298,7 +298,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		return errors.New("tool invocation is not awaiting recovery in this session")
 	}
 	resolution := storage.ToolInvocationRetry
-	var output json.RawMessage
+	var output, event json.RawMessage
 	decision := choice.Decision
 	if decision != ToolRecoveryResolve && choice.Output != "" {
 		return errors.New("only resolve accepts output")
@@ -314,7 +314,12 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 			text = "Host-supplied result for an unknown tool outcome: " + choice.Output
 		}
 		bounded, _ := tool.BudgetModelToolOutput(ctx, model.NewToolOutputText(text))
-		result, encodeErr := encodeToolCallOutput(model.InputFunctionCallOutput{
+		outcome := model.ToolOutcome{Kind: model.OutcomeSkipped}
+		if decision == ToolRecoveryResolve {
+			outcome.Kind = model.OutcomeResolved
+		}
+		event = mustMarshalEvent(finishEvent(ctx, record, outcome, true))
+		result, encodeErr := encodeToolCallOutput(model.InputFunctionCallOutput{Outcome: outcome,
 			CallID: record.CallID, Output: bounded,
 		})
 		if encodeErr != nil {
@@ -329,7 +334,11 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		}
 		resolution = storage.ToolInvocationRetry
 	}
-	return c.invocations.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
+	if err := c.invocations.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output, event); err != nil {
+		return err
+	}
+	c.notifyEventHub(sessionID)
+	return nil
 }
 
 func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
@@ -402,7 +411,7 @@ func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskStat
 		return err
 	}
 	for i := range requests {
-		c.emitWithContext(ctx, Event{Kind: EventToolRecoveryRequired, SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, AgentID: requests[i].AgentID, ToolRecovery: &requests[i]})
+		c.emitWithContext(ctx, Event{Kind: EventToolRecoveryRequired, Tool: ToolCall{ID: requests[i].CallID, InvocationID: requests[i].InvocationID, Name: requests[i].Tool, Outcome: model.OutcomeUnknown}, SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, AgentID: requests[i].AgentID, ToolRecovery: &requests[i]})
 	}
 	return &ToolRecoveryRequiredError{InvocationID: requests[0].InvocationID}
 }
@@ -413,5 +422,9 @@ func (c *Core) lookupInvocation(ctx context.Context, row storage.ToolInvocation)
 	if !ok || err != nil {
 		return model.InputFunctionCallOutput{}, false, err
 	}
-	return model.InputFunctionCallOutput{CallID: row.CallID, Output: model.NewToolOutputText(text)}, true, nil
+	outcome := model.ToolOutcome{Kind: model.OutcomeSuccess}
+	if text.Command != nil {
+		outcome = text.Command.Outcome(outcome.Kind)
+	}
+	return model.InputFunctionCallOutput{Outcome: outcome, CallID: row.CallID, Output: model.NewToolOutputText(text.Output)}, true, nil
 }

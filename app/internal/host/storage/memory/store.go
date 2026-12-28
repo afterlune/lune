@@ -1549,9 +1549,12 @@ func (s *SessionStore) ClaimToolInvocationRetry(_ context.Context, runID, invoca
 	return nil
 }
 
-func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
+func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !json.Valid(output) || !json.Valid(event) || (status != storage.ToolInvocationCompleted && status != storage.ToolInvocationSkipped) {
+		return errors.New("invalid invocation receipt or event")
+	}
 	k := invocationKey{runID, invocationID}
 	inv, ok := s.invocations[k]
 	if !ok || (inv.Status != storage.ToolInvocationRunning && inv.Status != storage.ToolInvocationRetry && inv.Status != storage.ToolInvocationUnknown) {
@@ -1569,15 +1572,16 @@ func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invoca
 	inv.Status = status
 	inv.Output = cloneRaw(output)
 	inv.UpdatedAt = time.Now()
+	s.appendEventLocked(inv.SessionID, event, inv.UpdatedAt)
 	s.invocations[k] = inv
 	return nil
 }
 
-func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error {
+func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID, invocationID, resolution string, output, event json.RawMessage) error {
 	if resolution != storage.ToolInvocationRetry && resolution != storage.ToolInvocationSkipped && resolution != storage.ToolInvocationResolved {
 		return fmt.Errorf("unsupported tool invocation resolution %q", resolution)
 	}
-	if resolution != storage.ToolInvocationRetry && !json.Valid(output) {
+	if resolution != storage.ToolInvocationRetry && (!json.Valid(output) || !json.Valid(event)) {
 		return errors.New("resolved tool invocation output must be valid JSON")
 	}
 	s.mu.Lock()
@@ -1588,6 +1592,9 @@ func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID
 		return errors.New("tool invocation is not awaiting recovery")
 	}
 	inv.Status = resolution
+	if resolution != storage.ToolInvocationRetry {
+		s.appendEventLocked(inv.SessionID, event, time.Now())
+	}
 	if len(output) > 0 {
 		inv.Output = cloneRaw(output)
 	}

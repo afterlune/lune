@@ -298,10 +298,17 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 		status = event.Details.Command.Command.Status
 		exitCode = event.Details.Command.Command.ExitCode
 	}
-	c.emitWithContext(event.Context, Event{Kind: kind, AgentID: event.AgentID, CommandStatus: status, CommandExitCode: exitCode, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
+	e := Event{Kind: kind, AgentID: event.AgentID, CommandStatus: status, CommandExitCode: exitCode, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
 		ExecutionID: event.ExecutionID, ID: event.CallID, InvocationID: event.InvocationID, AttemptID: event.AttemptID, AgentID: event.AgentID, Name: event.Name, Arguments: event.Arguments, Started: event.Started,
 		Details: event.Details, Duration: event.Duration, Recovered: event.Recovered, Failed: event.Failed, Canceled: event.Canceled,
-	}})
+	}}
+	if !event.Started {
+		if pending, ok := event.Context.Value(toolFinishKey{}).(*Event); ok && pending.Tool.InvocationID == event.InvocationID {
+			*pending = e
+			return
+		}
+	}
+	c.emitWithContext(event.Context, e)
 }
 
 func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {

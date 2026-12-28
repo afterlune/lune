@@ -52,6 +52,7 @@ type diagnosisEvent struct {
 	AgentTask     string `json:"agentTask,omitempty"`
 	Tool          string `json:"tool,omitempty"`
 	CommandID     string `json:"commandId,omitempty"`
+	ToolOutcome   string `json:"toolOutcome,omitempty"`
 	CommandStatus string `json:"commandStatus,omitempty"`
 	CommandExit   *int   `json:"commandExitCode,omitempty"`
 	Status        string `json:"status,omitempty"`
@@ -211,7 +212,7 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.S
 			Cursor: event.Cursor, Kind: string(event.Kind), ExecutionID: event.ExecutionID, TaskID: event.TaskID,
 			AgentID: event.AgentID, AgentName: event.AgentName, AgentRole: event.AgentRole,
 			AgentTask: truncateRunes(event.AgentTask, 1200), Tool: event.Tool.Name,
-			CommandID: event.CommandID, CommandStatus: string(event.CommandStatus), CommandExit: event.CommandExitCode,
+			ToolOutcome: event.Tool.Outcome, CommandID: event.CommandID, CommandStatus: string(event.CommandStatus), CommandExit: event.CommandExitCode,
 			Status: string(event.Status), BudgetReason: string(event.BudgetReason), ModelFailure: event.ModelFailure,
 			Error: truncateRunes(event.Err, 1600),
 		}

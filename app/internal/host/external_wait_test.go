@@ -236,11 +236,11 @@ type suspendFaultStore struct {
 	failResumeInput atomic.Bool
 }
 
-func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
+func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	if s.failSaveOutput.Swap(false) {
 		return errors.New("injected save tool output failure")
 	}
-	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output, write)
+	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output, write, event)
 }
 
 func (s *suspendFaultStore) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
@@ -286,7 +286,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	if _, _, err := client.invocations.StartToolInvocation(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	_, saveErr := runAndSaveToolCall(context.Background(), client.invocations, rec, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	_, saveErr := client.runAndSaveToolCall(context.Background(), rec, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		return publicmodel.InputFunctionCallOutput{}, &publictool.SuspendError{WaitID: "w-save-fail"}
 	})
 	if !errors.Is(saveErr, ErrToolInvocationPersistence) {

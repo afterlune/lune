@@ -174,63 +174,57 @@ func (s *Store) ClaimToolInvocationRetry(ctx context.Context, runID, invocationI
 	return nil
 }
 
-func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
+func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	if status != ToolInvocationCompleted && status != ToolInvocationSkipped {
 		return fmt.Errorf("unsupported completed tool invocation status %q", status)
 	}
-	if !json.Valid(output) {
-		return errors.New("tool invocation output must be valid JSON")
+	if !json.Valid(output) || !json.Valid(event) {
+		return errors.New("invalid invocation receipt or event")
 	}
-	exec := s.db.ExecContext
-	var tx *sql.Tx
-	if write != nil {
-		var err error
-		tx, err = s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		exec = tx.ExecContext
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	result, err := exec(ctx, `UPDATE tool_invocations SET status = ?, output = ?, updated_at = ?
-		WHERE run_id = ? AND invocation_id = ? AND status IN (?, ? , ?)
-	`, status, []byte(output), time.Now().UnixNano(), runID, invocationID,
-		ToolInvocationRunning, ToolInvocationRetry, ToolInvocationUnknown)
+	defer tx.Rollback()
+	now := time.Now()
+	var sessionID, executionID string
+	err = tx.QueryRowContext(ctx, `UPDATE tool_invocations SET status=?,output=?,updated_at=?
+ WHERE run_id=? AND invocation_id=? AND status IN (?,?,?) RETURNING session_id,execution_id`,
+		status, []byte(output), now.UnixNano(), runID, invocationID, ToolInvocationRunning, ToolInvocationRetry, ToolInvocationUnknown).Scan(&sessionID, &executionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("tool invocation is no longer in a writable state")
+	}
 	if err != nil {
 		return fmt.Errorf("save tool invocation output: %w", err)
 	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("check tool invocation output update: %w", err)
-	}
-	if updated == 0 {
-		return errors.New("tool invocation is no longer in a writable state")
-	}
-	if tx != nil {
-		var sessionID, executionID string
-		if err := tx.QueryRowContext(ctx, "SELECT session_id,execution_id FROM tool_invocations WHERE run_id=? AND invocation_id=?", runID, invocationID).Scan(&sessionID, &executionID); err != nil {
-			return err
-		}
+	if write != nil {
 		if err := saveTaskChange(ctx, tx, sessionID, executionID, *write); err != nil {
 			return err
 		}
-		return tx.Commit()
 	}
-	return nil
+	if _, err = appendRuntimeEventTx(ctx, tx, sessionID, event, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (s *Store) ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error {
+func (s *Store) ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output, event json.RawMessage) error {
 	if resolution != ToolInvocationRetry && resolution != ToolInvocationSkipped && resolution != ToolInvocationResolved {
 		return fmt.Errorf("unsupported tool invocation resolution %q", resolution)
 	}
-	if resolution != ToolInvocationRetry && !json.Valid(output) {
+	if resolution != ToolInvocationRetry && (!json.Valid(output) || !json.Valid(event)) {
 		return errors.New("resolved tool invocation output must be valid JSON")
 	}
 	var savedOutput any
 	if len(output) > 0 {
 		savedOutput = []byte(output)
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE tool_invocations SET status = ?, output = ?, updated_at = ?
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE tool_invocations SET status = ?, output = ?, updated_at = ?
 		WHERE session_id = ? AND run_id = ? AND invocation_id = ? AND status = ?`, resolution, savedOutput, time.Now().UnixNano(),
 		sessionID, runID, invocationID, ToolInvocationUnknown)
 	if err != nil {
@@ -243,5 +237,10 @@ func (s *Store) ResolveToolInvocation(ctx context.Context, sessionID, runID, inv
 	if updated == 0 {
 		return errors.New("tool invocation is not awaiting recovery")
 	}
-	return nil
+	if resolution != ToolInvocationRetry {
+		if _, err = appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

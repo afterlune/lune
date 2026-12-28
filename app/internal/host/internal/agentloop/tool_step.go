@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+
 	"time"
 
 	"github.com/afterlune/lune"
@@ -118,6 +118,10 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 			CallID: call.CallID,
 			Output: a.formatExternalWaitOutput(ctx, state.ExternalWaitResult),
 		}
+		output.Outcome.Kind = model.OutcomeSuccess
+		if state.ExternalWaitResult.Err != "" {
+			output.Outcome.Kind = model.OutcomeFailure
+		}
 		state.ExternalWaitState = ExternalWaitState{}
 
 		state = a.appendToolOutput(state, output)
@@ -134,7 +138,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 	}
 	if state.ApprovalDecision == publictool.ApprovalDeny {
 		call := state.PendingCalls[state.PendingIndex]
-		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID,
+		state = a.appendToolOutput(state, model.InputFunctionCallOutput{Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, CallID: call.CallID,
 			Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name))})
 		return a.finishDeniedBatch(ctx, state)
 	}
@@ -177,16 +181,16 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 	case modelruntime.CategorySelectorName:
 		if len(a.currentCategories()) == 0 {
 			output = model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+				CallID:  call.CallID,
+				Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
 			}
 			break
 		}
 		categories := a.visibleCategories(ctx, state, mode)
 		if len(categories) == 0 {
 			output = model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+				CallID:  call.CallID,
+				Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
 			}
 			break
 		}
@@ -206,12 +210,15 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category, "requested_tools", requested)
 		}
 		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
+		if err != nil {
+			output.Outcome.Kind = model.OutcomeFailure
+		}
 	default:
 		status := a.toolAvailability(ctx, state, mode, call.Name)
 		if status != runtimepermission.ToolAvailable {
 			wasVisible := contains(state.VisibleTools, call.Name)
 			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && wasVisible {
-				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: tool %q is unavailable under the current permissions", call.Name))}
+				output = model.InputFunctionCallOutput{CallID: call.CallID, Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: tool %q is unavailable under the current permissions", call.Name))}
 				state = a.appendToolOutput(state, output)
 				return a.finishDeniedBatch(ctx, state)
 			}
@@ -225,8 +232,8 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 				)
 			}
 			output = model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, status, mode, "")),
+				CallID:  call.CallID,
+				Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, status, mode, "")),
 			}
 			if status == runtimepermission.ToolDeniedByPermissionMode {
 				return a.finishDeniedBatch(ctx, a.appendToolOutput(state, output))
@@ -264,8 +271,8 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 					"expected_category", category,
 				)
 				output = model.InputFunctionCallOutput{
-					CallID: call.CallID,
-					Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolAvailable, mode, discoverableCategory)),
+					CallID:  call.CallID,
+					Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolAvailable, mode, discoverableCategory)),
 				}
 				break
 			}
@@ -442,7 +449,7 @@ func (a *Agent) handleToolError(ctx context.Context, state State, call model.Out
 	}
 	var blocker *publictool.ExecutionBlockerError
 	if errors.As(err, &blocker) && state.NoInteractiveDecisions {
-		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()})
+		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: blocker.ToolOutput()})
 		return a.finishDeniedBatch(ctx, state)
 	}
 	var suspendErr *publictool.SuspendError
@@ -593,17 +600,7 @@ const repeatReadHint = "The same read returned unchanged evidence three times."
 func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
 	call := state.PendingCalls[state.PendingIndex]
 	meta, ok := a.tools.ToolMetadata(call.Name)
-	failure := false
-	if output.Output.Text != nil {
-		text := *output.Output.Text
-		switch call.Name {
-		case "command":
-			var page publictool.CommandOutput
-			failure = json.Unmarshal([]byte(text), &page) == nil && page.Command.Status.Failed(page.Command.ExitCode)
-		case "edit_file", "write_file":
-			failure = strings.HasPrefix(text, "Error: ")
-		}
-	}
+	failure := output.Outcome.Failed() && (call.Name == "command" || call.Name == "edit_file" || call.Name == "write_file")
 	if output.Output.Text == nil || (!failure && (!ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint)) {
 		state.ReadStreak = readStreak{}
 		return
@@ -645,6 +642,11 @@ func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutp
 	output.Private = lune.PrivateReceipt{}
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil
+	outcome := output.Outcome
+	if output.Status == model.ToolCallSkipped {
+		outcome.Kind = model.OutcomeSkipped
+	}
+	output.Outcome = model.ToolOutcome{}
 	start := len(state.Transcript.Items)
 	state.Transcript.Items = append(state.Transcript.Items, output)
 	if output.Status == model.ToolCallSkipped {
@@ -657,6 +659,7 @@ func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutp
 		})
 	}
 	state.recordOrigin(start, len(state.Transcript.Items)-start, "", toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]))
+	state.Origins[len(state.Origins)-1].Outcome = outcome
 	return state
 }
 

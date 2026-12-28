@@ -4,18 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // Origin ties a consecutive range of transcript items to the input, request
 // or invocation that produced it. The range locates items, it is not their ID.
 type Origin struct {
-	Start        int    `json:"start"`
-	Count        int    `json:"count"`
-	ExecutionID  string `json:"executionId"`
-	InputID      string `json:"inputId,omitempty"`
-	RequestID    string `json:"requestId,omitempty"`
-	Attempt      int    `json:"attempt,omitempty"`
-	InvocationID string `json:"invocationId,omitempty"`
+	Outcome      model.ToolOutcome `json:"outcome,omitzero"`
+	Start        int               `json:"start"`
+	Count        int               `json:"count"`
+	ExecutionID  string            `json:"executionId"`
+	InputID      string            `json:"inputId,omitempty"`
+	RequestID    string            `json:"requestId,omitempty"`
+	Attempt      int               `json:"attempt,omitempty"`
+	InvocationID string            `json:"invocationId,omitempty"`
 }
 
 // RetainedOrigins keeps only the unchanged prefix on a user-initiated edit.

@@ -123,11 +123,17 @@ func transcriptEntries(items []core.TimelineEntry) []TranscriptEntry {
 				if origin.CallEntryID == "" || entry.ID != origin.CallEntryID {
 					continue
 				}
-				if value.Status == publicmodel.ToolCallSkipped {
+				entry.ToolOutcome = origin.Outcome.Kind
+				if value.Status == publicmodel.ToolCallSkipped || origin.Outcome.Kind == publicmodel.OutcomeSkipped {
 					entry.ToolSkipped = true
 					entry.ToolOutput = outText
 				} else {
 					applyHistoricalToolOutput(entry, outText, commands)
+					if origin.Outcome.Kind != "" {
+						entry.ToolFailed = origin.Outcome.Failed()
+						entry.ToolStatus = publictool.CommandStatus(origin.Outcome.CommandStatus)
+						entry.ToolExitCode = origin.Outcome.ExitCode
+					}
 				}
 				break
 			}

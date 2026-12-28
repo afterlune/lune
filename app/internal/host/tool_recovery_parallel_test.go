@@ -338,7 +338,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 		t.Fatalf("resolveToolRecovery(non-idemp, retry) err = %v, want ErrToolRecoveryRetryNotAllowed", err)
 	}
 	// Force retry status in store to verify executeToolCall re-checks the policy.
-	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invNonIdemp, storage.ToolInvocationRetry, nil); err != nil {
+	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invNonIdemp, storage.ToolInvocationRetry, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	idNonIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invNonIdemp}

@@ -272,7 +272,7 @@ func TestPendingToolInvocationsExcludesRetryAndInjectRecordsResult(t *testing.T)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("pending unknown = (%#v, %v), want 1", pending, err)
 	}
-	if err := s.ResolveToolInvocation(ctx, "s1", "r1", "inv-retry", storage.ToolInvocationRetry, nil); err != nil {
+	if err := s.ResolveToolInvocation(ctx, "s1", "r1", "inv-retry", storage.ToolInvocationRetry, nil, nil); err != nil {
 		t.Fatalf("ResolveToolInvocation retry: %v", err)
 	}
 	pending, err = s.PendingToolInvocations(ctx, "s1", "e1")

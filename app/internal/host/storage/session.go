@@ -408,7 +408,7 @@ type InvocationStore interface {
 	PendingToolInvocations(ctx context.Context, sessionID, executionID string) ([]ToolInvocation, error)
 	MarkToolInvocationUnknown(ctx context.Context, runID, invocationID string) error
 	ClaimToolInvocationRetry(ctx context.Context, runID, invocationID string) error
-	ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error
+	ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output, event json.RawMessage) error
 }
 
 // UsageKey identifies one model attempt across acknowledgement loss, retries
@@ -454,7 +454,7 @@ type EventReader interface {
 }
 
 type InvocationOutputStore interface {
-	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error
+	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error
 }
 
 const SessionRunPrefix = "lune-session-"

@@ -241,29 +241,65 @@ func TestRecoveredCommandRetainsExitEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close(ctx)
-	raw, err := encodeToolCallOutput(publicmodel.InputFunctionCallOutput{CallID: "call", Output: publicmodel.NewToolOutputText(`{"command":{"status":"failed","exit_code":17},"output":"private"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, status := range []string{storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped} {
-		row := storage.ToolInvocation{SessionID: saved.ID, Name: "command", Status: status, CallID: "call", InvocationID: "inv", Output: raw}
-		if _, err := c.replayToolCall(ctx, row); err != nil {
+	exit := 17
+	for _, kind := range []string{publicmodel.OutcomeFailure, publicmodel.OutcomeCancelled, publicmodel.OutcomeSkipped, publicmodel.OutcomeResolved} {
+		row := storage.ToolInvocation{SessionID: saved.ID, RunID: c.checkpoints.CheckpointID(saved.ID), ExecutionID: "exec", Name: "command", CallID: "call", InvocationID: kind, Arguments: []byte("{}")}
+		if _, created, err := c.invocations.StartToolInvocation(ctx, row); err != nil || !created {
 			t.Fatal(err)
+		}
+		if kind == publicmodel.OutcomeSkipped || kind == publicmodel.OutcomeResolved {
+			if err := c.invocations.MarkToolInvocationUnknown(ctx, row.RunID, kind); err != nil {
+				t.Fatal(err)
+			}
+			choice := ToolRecoveryResolution{Decision: ToolRecoverySkip}
+			if kind == publicmodel.OutcomeResolved {
+				choice = ToolRecoveryResolution{Decision: ToolRecoveryResolve, Output: `{"command":{"status":"failed","exit_code":17}}`}
+			}
+			if err := c.resolveToolRecovery(ctx, saved.ID, kind, choice); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			outcome := publicmodel.ToolOutcome{Kind: kind}
+			if kind == publicmodel.OutcomeFailure {
+				outcome.CommandStatus = "failed"
+				outcome.ExitCode = &exit
+			} else {
+				row.Name = "edit_file"
+			}
+			out := publicmodel.InputFunctionCallOutput{CallID: row.CallID, Outcome: outcome, Output: publicmodel.NewToolOutputText("clipped")}
+			if err := c.commitToolResult(ctx, row, out, nil, nil, finishEvent(ctx, row, outcome, true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := c.invocations.GetToolInvocationForSession(ctx, saved.ID, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, _ := rt.LatestRuntimeEventCursor(ctx)
+		for range 2 {
+			out, err := c.replayToolCall(ctx, got)
+			if err != nil || out.Outcome.Kind != kind {
+				t.Fatal(err, out.Outcome.Kind)
+			}
+		}
+		after, _ := rt.LatestRuntimeEventCursor(ctx)
+		if before != after {
+			t.Fatal("replay duplicated completion")
 		}
 		events, err := rt.RecentRuntimeEvents(ctx, 1)
 		if err != nil || len(events) != 1 {
-			t.Fatal("missing recovered event", err)
+			t.Fatal(err)
 		}
-		event := events[0]
-		if !event.Tool.Recovered || event.Tool.Details != nil {
-			t.Fatal("missing recovery marker or leaked private data")
+		e := events[0]
+		if !e.Tool.Recovered || e.Tool.Details != nil || e.Tool.Outcome != kind || e.Tool.Skipped != (kind == publicmodel.OutcomeSkipped) || e.ToolFailed() != (kind == publicmodel.OutcomeFailure || kind == publicmodel.OutcomeCancelled) {
+			t.Fatal(e.Tool)
 		}
-		if status == storage.ToolInvocationCompleted {
-			if !event.ToolFailed() || event.CommandExitCode == nil || *event.CommandExitCode != 17 {
-				t.Fatal("lost failed exit on receipt replay")
+		if kind == publicmodel.OutcomeFailure {
+			if e.CommandExitCode == nil || *e.CommandExitCode != 17 {
+				t.Fatal("lost exit")
 			}
-		} else if event.CommandStatus != "" || event.CommandExitCode != nil {
-			t.Fatal("manual resolution reported a process exit")
+		} else if e.CommandExitCode != nil || e.CommandStatus != "" {
+			t.Fatal("fabricated exit")
 		}
 	}
 }

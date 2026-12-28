@@ -24,11 +24,11 @@ type receiptFailureStore struct {
 	suffix string
 }
 
-func (s *receiptFailureStore) SaveToolInvocationOutput(c context.Context, r, i, status string, out json.RawMessage, write *taskdiff.Write) error {
+func (s *receiptFailureStore) SaveToolInvocationOutput(c context.Context, r, i, status string, out json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	if strings.HasSuffix(i, s.suffix) && s.failed.CompareAndSwap(false, true) {
 		return errors.New("simulated receipt write failure")
 	}
-	return s.SessionStore.SaveToolInvocationOutput(c, r, i, status, out, write)
+	return s.SessionStore.SaveToolInvocationOutput(c, r, i, status, out, write, event)
 }
 
 type countingWriteTool struct {

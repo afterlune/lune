@@ -137,10 +137,14 @@ type ModelStreamEvent struct {
 // ToolFailed reports an unsuccessful tool or command outcome. A nonzero
 // exit can be a valid tool response even when the command itself failed.
 func (e Event) ToolFailed() bool {
+	if e.Tool.Outcome != "" {
+		return (publicmodel.ToolOutcome{Kind: e.Tool.Outcome}).Failed()
+	}
 	return e.Tool.Failed || e.Tool.Canceled || e.CommandStatus.Failed(e.CommandExitCode)
 }
 
 type ToolCall struct {
+	Outcome     string                       `json:"outcome,omitempty"`
 	ExecutionID string                       `json:"executionId,omitempty"`
 	Details     *publictool.ExecutionDetails `json:"-"`
 	ID          string                       `json:"id,omitempty"`

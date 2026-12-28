@@ -632,6 +632,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		for i := len(m.entries) - 1; i >= 0; i-- {
 			if m.entries[i].Kind == KindTool && m.entries[i].matchesTool(event) && (m.entries[i].ToolCallID == event.Tool.ID || (event.Tool.ID == "" && m.entries[i].ToolName == event.Tool.Name)) {
 				m.entries[i].ToolRunning = false
+				m.entries[i].ToolOutcome = event.Tool.Outcome
+				m.entries[i].ToolSkipped = event.Tool.Skipped
 				m.entries[i].ToolFailed = isFailed
 				m.entries[i].ToolStatus = event.CommandStatus
 				if event.CommandExitCode != nil {

@@ -254,7 +254,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			if publictool.NoInteractiveDecisions(ctx) {
 				return model.InputFunctionCallOutput{}, blocker
 			}
-			return model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()}, nil
+			return model.InputFunctionCallOutput{Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, CallID: call.CallID, Output: blocker.ToolOutput()}, nil
 		}
 		callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}, false)
 		return callOutput, nil
@@ -565,8 +565,18 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 		budgeted, truncated, origBytes = budgetTextWithError(ctx, result.Output, result.Err, defaultOutputLimit)
 		toolOutput = model.NewToolOutputText(budgeted)
 	}
+	outcome := model.ToolOutcome{Kind: model.OutcomeSuccess}
+	if result.Err != nil {
+		outcome.Kind = model.OutcomeFailure
+	}
+	if errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded) {
+		outcome.Kind = model.OutcomeCancelled
+	}
+	if result.Details != nil && result.Details.Command != nil {
+		outcome = result.Details.Command.Command.Outcome(outcome.Kind)
+	}
 	return model.InputFunctionCallOutput{
-		CallID: callID, Output: toolOutput, TranscriptOnly: append([]model.ContentPart(nil), result.TranscriptOnly...),
+		Outcome: outcome, CallID: callID, Output: toolOutput, TranscriptOnly: append([]model.ContentPart(nil), result.TranscriptOnly...),
 	}, truncated, origBytes
 }
 
@@ -590,9 +600,9 @@ func (r *Registry) observeToolEvent(event ToolEvent) {
 
 // LookupInvocation can only recover plain text results. An interceptor may have
 // transformed the output, so it must not be skipped when reconstructing one.
-func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.RawMessage) (string, bool, error) {
+func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.RawMessage) (publictool.InvocationResult, bool, error) {
 	if r == nil {
-		return "", false, nil
+		return publictool.InvocationResult{}, false, nil
 	}
 	r.mu.RLock()
 	registered := r.tools[name]
@@ -604,14 +614,14 @@ func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.
 	}
 	lookup, ok := unwrapPublicTool(registered).(publictool.InvocationLookup)
 	if !ok || intercepted {
-		return "", false, nil
+		return publictool.InvocationResult{}, false, nil
 	}
 	out, found, err := lookup.LookupInvocation(ctx, args)
 	if err != nil || !found {
-		return "", false, err
+		return publictool.InvocationResult{}, false, err
 	}
-	if len(out) > publictool.OutputMaxBytes {
-		return "", false, errors.New("recovered output exceeds tool budget")
+	if len(out.Output) > publictool.OutputMaxBytes {
+		return publictool.InvocationResult{}, false, errors.New("recovered output exceeds tool budget")
 	}
 	return out, true, nil
 }

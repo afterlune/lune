@@ -175,6 +175,16 @@ func formatToolOutputLineCount(output string) string {
 }
 
 func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action string, isSideEffect bool) {
+	switch entry.ToolOutcome {
+	case "resolved":
+		return "Supplied", true
+	case "cancelled":
+		return "Cancelled", true
+	case "waiting":
+		return "Waiting", true
+	case "unknown":
+		return "Unknown", true
+	}
 	if entry.ToolSkipped {
 		return "Skipped", true
 	}
@@ -397,7 +407,7 @@ func isCoreRoundKind(kind EntryKind) bool {
 // isCompactExploreStep reports whether a step renders as a single compact read-only
 // exploration line (Read / Listed / Searched / Found / Viewed) without preview output.
 func isCompactExploreStep(e TranscriptEntry) bool {
-	if e.Kind != KindTool || e.ToolSkipped || e.ToolExpanded || len(e.ToolChanges) > 0 {
+	if e.Kind != KindTool || e.ToolSkipped || (e.ToolOutcome != "" && e.ToolOutcome != "succeeded") || e.ToolExpanded || len(e.ToolChanges) > 0 {
 		return false
 	}
 	hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0

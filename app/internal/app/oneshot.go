@@ -232,7 +232,9 @@ func awaitOneShotTurn(ctx context.Context, runtime oneShotTurnRuntime, sessionID
 			case core.EventToolFinished:
 				if !strings.EqualFold(event.Tool.Name, "select_tool_category") {
 					status := "done"
-					if event.ToolFailed() {
+					if event.Tool.Outcome != "" && event.Tool.Outcome != "succeeded" && event.Tool.Outcome != "failed" {
+						status = event.Tool.Outcome
+					} else if event.ToolFailed() {
 						status = "failed"
 						if event.CommandExitCode != nil && *event.CommandExitCode != 0 {
 							status = fmt.Sprintf("failed, exit %d", *event.CommandExitCode)

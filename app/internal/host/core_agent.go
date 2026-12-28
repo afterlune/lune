@@ -74,7 +74,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 			c.emitWithContext(ctx, Event{
 				Kind: EventToolSkipped, SessionID: taskState.SessionID, TaskID: identity.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID,
 				Tool: ToolCall{
-					ID: call.CallID, Name: call.Name, Skipped: true, ExecutionID: state.ExecutionID, AgentID: state.AgentID,
+					ID: call.CallID, Name: call.Name, Outcome: publicmodel.OutcomeSkipped, Skipped: true, ExecutionID: state.ExecutionID, AgentID: state.AgentID,
 					Arguments: json.RawMessage(call.Arguments), Details: &publictool.ExecutionDetails{Output: reason},
 				},
 			})

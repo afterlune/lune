@@ -140,7 +140,29 @@ func (v InputFunctionCall) MarshalJSON() ([]byte, error) {
 
 const ToolCallSkipped = "skipped"
 
+// ToolOutcome describes an invocation independently of the model-visible payload.
+// CommandStatus describes the observed process, which may still be running.
+type ToolOutcome struct {
+	Kind          string `json:"kind"`
+	CommandStatus string `json:"commandStatus,omitempty"`
+	ExitCode      *int   `json:"exitCode,omitempty"`
+}
+
+const (
+	OutcomeSuccess   = "succeeded"
+	OutcomeFailure   = "failed"
+	OutcomeCancelled = "cancelled"
+	OutcomeSkipped   = "skipped"
+	OutcomeResolved  = "resolved"
+	OutcomeUnknown   = "unknown"
+	OutcomeWaiting   = "waiting"
+)
+
+func (o ToolOutcome) Failed() bool { return o.Kind == OutcomeFailure || o.Kind == OutcomeCancelled }
+
 type InputFunctionCallOutput struct {
+	Outcome ToolOutcome `json:"-"`
+
 	Private lune.PrivateReceipt `json:"-"`
 	ID      string              `json:"id,omitempty"`
 	Status  string              `json:"status,omitempty"`

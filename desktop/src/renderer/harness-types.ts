@@ -227,7 +227,7 @@ export interface RuntimeEvent {
   }
   error?: string
   modelFailure?: ModelFailure
-  tool?: { id?: string; invocationId?: string; agentId?: string; name?: string; arguments?: unknown; failed?: boolean; canceled?: boolean; duration?: number }
+  tool?: { outcome?: string; id?: string; invocationId?: string; agentId?: string; name?: string; arguments?: unknown; failed?: boolean; canceled?: boolean; duration?: number }
   stream?: { streamId?: string; sequence?: number; type?: string; purpose?: string; delta?: string; toolName?: string; requestId?: string; requestAttempt?: number; liveTokensPerSecond?: number }
   agentId?: string
   agentName?: string
@@ -296,6 +296,7 @@ export interface Activity {
 }
 
 export interface LiveToolStep {
+  outcome?: string
   id: string
   name: string
   status: 'running' | 'completed' | 'failed'
@@ -405,16 +406,20 @@ export interface HistoryAttachment {
   text?: string
 }
 
+function failedOutcome(kind: string) { return kind === 'failed' || kind === 'cancelled' }
+
 function commandFailed(status: unknown, exit: unknown): boolean {
   return (typeof exit === 'number' && exit !== 0) || status === 'failed' ||
     status === 'cancelled' || status === 'timed_out' || status === 'interrupted'
 }
 
 export function toolFailed(event: RuntimeEvent): boolean {
+  if (event.tool?.outcome) return failedOutcome(event.tool.outcome)
   return Boolean(event.tool?.failed || event.tool?.canceled || commandFailed(event.commandStatus, event.commandExitCode))
 }
 
 export interface ToolCallItem {
+  outcome?: string
   callId: string
   exitCode?: number
   name: string
@@ -424,6 +429,7 @@ export interface ToolCallItem {
 }
 
 export interface ViewEntry {
+  outcome?: { kind: string; commandStatus?: string; exitCode?: number }
   id: string
   executionId?: string
   inputId?: string
@@ -619,6 +625,13 @@ export function buildTimeline(history: ViewEntry[]): TimelineEntry[] {
       if (call) {
         const text = contentText(item.output) || (typeof item.output === 'string' ? item.output : '[non-text output]')
         call.output = text
+        if (entry.outcome) {
+          call.outcome = entry.outcome.kind
+          call.failed = failedOutcome(entry.outcome.kind)
+          call.exitCode = entry.outcome.exitCode
+          continue
+        }
+        if (item.status === 'skipped') call.outcome = 'skipped'
         if (item.is_error === true) call.failed = true
         if (['command', 'command_status', 'command_stop', 'command_input'].includes(call.name)) {
           // History stores a budgeted command page. Keep the original output

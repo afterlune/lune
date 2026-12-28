@@ -1542,12 +1542,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           }
         } else {
           const durationMs = event.tool?.duration ? Math.round(event.tool.duration / 1_000_000) : undefined
-          setLiveTools((steps) => steps.map((s) => s.id === stepId ? { ...s, status: failed ? 'failed' : 'completed', durationMs } : s))
+          setLiveTools((steps) => steps.map((s) => s.id === stepId ? { ...s, outcome: event.tool?.outcome, status: failed ? 'failed' : 'completed', durationMs } : s))
           if (event.tool?.agentId && event.tool.agentId !== 'lead') {
             setLiveAgents((agents) => agents.map((a) => {
               if (a.id !== event.tool?.agentId) return a
               const prevTools = a.tools ?? []
-              const nextTools = prevTools.map((s) => s.id === stepId ? { ...s, status: (failed ? 'failed' : 'completed') as 'failed' | 'completed', durationMs } : s)
+              const nextTools = prevTools.map((s) => s.id === stepId ? { ...s, outcome: event.tool?.outcome, status: (failed ? 'failed' : 'completed') as 'failed' | 'completed', durationMs } : s)
               return {
                 ...a,
                 currentTool: a.currentTool === name ? undefined : a.currentTool,

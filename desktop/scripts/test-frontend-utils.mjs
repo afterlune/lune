@@ -861,3 +861,15 @@ test('a missing cache counter differs from zero and cannot dilute the session ra
   const missing = applyUsageEvent(mixed, { kind: 'usage', usage: {} })
   assert.equal(deriveSessionUsageMetrics({ session: missing, runtime }).usedContext, 500)
 })
+
+test('host outcome survives clipped output and overrides apparent exit evidence', () => {
+  for (const kind of ['failed', 'cancelled', 'skipped', 'resolved', 'succeeded']) {
+    const [round] = buildTimeline([
+      {id: 'a', item: {type: 'function_call', call_id: 'x', name: 'command'}},
+      {id: 'b', callEntryId: 'a', outcome: {kind}, item: {type: 'function_call_output', call_id: 'x', output: '{"command":{"exit_code":17}}'}},
+    ])
+    assert.equal(round.calls[0].outcome, kind)
+    assert.equal(round.calls[0].exitCode, undefined)
+    assert.equal(round.calls[0].failed, ['failed', 'cancelled'].includes(kind))
+  }
+})

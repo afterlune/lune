@@ -28,10 +28,10 @@ func TestTaskChanges(t *testing.T) {
 			save := func(id string, w taskdiff.Write) {
 				t.Helper()
 				startEdit(t, s, id)
-				if err := s.SaveToolInvocationOutput(ctx, "run", id, ToolInvocationCompleted, turn.Event, &w); err != nil {
+				if err := s.SaveToolInvocationOutput(ctx, "run", id, ToolInvocationCompleted, turn.Event, &w, []byte(`{}`)); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.SaveToolInvocationOutput(ctx, "run", id, ToolInvocationCompleted, turn.Event, &w); err == nil {
+				if err := s.SaveToolInvocationOutput(ctx, "run", id, ToolInvocationCompleted, turn.Event, &w, []byte(`{}`)); err == nil {
 					t.Fatal("duplicate commit")
 				}
 			}
@@ -101,7 +101,7 @@ func TestTaskChangesRollback(t *testing.T) {
 	}
 	w := taskdiff.Write{Path: "a", BeforeHash: "a", AfterHash: "b", BeforeVersion: "1", AfterVersion: "2", Before: "baseline", After: "after", Captured: true}
 	save := func() error {
-		return s.SaveToolInvocationOutput(ctx, "run", "edit", ToolInvocationCompleted, turn.Event, &w)
+		return s.SaveToolInvocationOutput(ctx, "run", "edit", ToolInvocationCompleted, turn.Event, &w, []byte(`{}`))
 	}
 	exec("CREATE TRIGGER fail_change BEFORE INSERT ON task_changes BEGIN SELECT RAISE(ABORT,'injected'); END")
 	if save() == nil {
@@ -111,6 +111,18 @@ func TestTaskChangesRollback(t *testing.T) {
 		t.Fatal(row.Status, err)
 	}
 	exec("DROP TRIGGER fail_change")
+	exec("CREATE TRIGGER fail_finish BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT,'injected'); END")
+	if save() == nil {
+		t.Fatal("receipt committed without event")
+	}
+	if row, err := s.GetToolInvocation(ctx, "run", "edit"); err != nil || row.Status != ToolInvocationRunning {
+		t.Fatal(row.Status, err)
+	}
+	var changed int
+	if err := s.db.QueryRow("SELECT count(*) FROM task_changes").Scan(&changed); err != nil || changed != 0 {
+		t.Fatal(changed, err)
+	}
+	exec("DROP TRIGGER fail_finish")
 	if err := save(); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +160,7 @@ func TestTaskChangesBudget(t *testing.T) {
 				path := fmt.Sprintf("file-%04d", i)
 				w := taskdiff.Write{Path: path, BeforeHash: "one", AfterHash: "two", BeforeVersion: "v1", AfterVersion: "v2", Before: original, After: "short", Captured: true}
 				startEdit(t, s, path)
-				if err := s.SaveToolInvocationOutput(ctx, "run", path, ToolInvocationCompleted, turn.Event, &w); err != nil {
+				if err := s.SaveToolInvocationOutput(ctx, "run", path, ToolInvocationCompleted, turn.Event, &w, []byte(`{}`)); err != nil {
 					t.Fatal(err)
 				}
 			}

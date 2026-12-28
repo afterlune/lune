@@ -183,8 +183,8 @@ func TestKernelRegistryOverrideSchemaMustBeDeclared(t *testing.T) {
 
 type lookupStub struct{ kernelStubTool }
 
-func (k lookupStub) LookupInvocation(context.Context, json.RawMessage) (string, bool, error) {
-	return k.desc, true, nil
+func (k lookupStub) LookupInvocation(context.Context, json.RawMessage) (publictool.InvocationResult, bool, error) {
+	return publictool.InvocationResult{Output: k.desc}, true, nil
 }
 
 func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
@@ -229,7 +229,7 @@ func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
 		t.Fatalf("non-owned override run = %#v", res)
 	}
 	for raw, want := range map[string]string{`{"id":"owned-by-default"}`: "default control", `{"id":"new"}`: "override control"} {
-		if got, ok, err := reg.LookupInvocation(t.Context(), "control", json.RawMessage(raw)); err != nil || !ok || got != want {
+		if got, ok, err := reg.LookupInvocation(t.Context(), "control", json.RawMessage(raw)); err != nil || !ok || got.Output != want {
 			t.Fatal("recovery selected a different owner", got, err)
 		}
 	}

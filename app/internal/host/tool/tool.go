@@ -399,9 +399,23 @@ func (e *SuspendError) Error() string {
 // inspected. Keep its claim and allow later inspection, never redispatch.
 var ErrObservationPending = errors.New("tool worker status temporarily unavailable")
 
+type InvocationResult struct {
+	Output  string
+	Command *CommandInfo
+}
+
+func (c CommandInfo) Outcome(kind string) model.ToolOutcome {
+	if c.Status == CommandCancelled {
+		kind = model.OutcomeCancelled
+	} else if c.Status.Failed(c.ExitCode) && kind != model.OutcomeCancelled {
+		kind = model.OutcomeFailure
+	}
+	return model.ToolOutcome{Kind: kind, CommandStatus: string(c.Status), ExitCode: c.ExitCode}
+}
+
 // InvocationLookup reads a previously admitted operation's model-visible
 // response. It must never dispatch work. False means the owner cannot verify
 // the outcome and the host must retain the unknown-result decision.
 type InvocationLookup interface {
-	LookupInvocation(context.Context, json.RawMessage) (string, bool, error)
+	LookupInvocation(context.Context, json.RawMessage) (InvocationResult, bool, error)
 }
