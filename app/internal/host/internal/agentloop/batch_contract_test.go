@@ -225,7 +225,21 @@ func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: "first", Outcome: model.ToolOutcome{Kind: model.OutcomeSuccess}, Output: model.NewToolOutputText("answer")})
+	// Simulate restart immediately after consuming the reply, before the
+	// next tool step. Both siblings still have their original batch slots.
+	consume := func(state State, id string) State {
+		t.Helper()
+		cp := Checkpoint{State: state, Wait: ExternalWaitContinuation}
+		if err := a.applyReply(ctx, &cp, mustMarshal(t, ExternalWaitResponse{WaitID: id, Output: "answer"})); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := cloneJSON(cp.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return restored
+	}
+	s = consume(s, "first")
 	step, err = a.resumeBatch(ctx, s)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +254,7 @@ func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
 	if len(s.Transcript.Items) != 3 || !s.Transcript.Items[2].(model.InputMessage).DisplayOnly || len(s.History.Items) != 2 || s.Private.Values["private"] != "version" {
 		t.Fatal("joined receipt lost content")
 	}
-	s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: "last", Outcome: model.ToolOutcome{Kind: model.OutcomeSuccess}, Output: model.NewToolOutputText("answer")})
+	s = consume(s, "last")
 	step, err = a.resumeBatch(ctx, s)
 	if err != nil || step.State.HasCalls() || len(step.State.History.Items) != 3 || len(step.State.PendingReceipts) != 0 {
 		t.Fatal("batch did not drain", err)

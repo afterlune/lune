@@ -38,6 +38,7 @@ type turnEvidence struct {
 	Commands          int                  `json:"commands"`
 	FailedCommands    int                  `json:"failedCommands"`
 	LastExit          *int                 `json:"lastExitCode,omitempty"`
+	Tests             []testStatus         `json:"submittedTests,omitempty"`
 	Verified          bool                 `json:"commandVerified"`
 	Compactions       []compactionEvidence `json:"compactions,omitempty"`
 }

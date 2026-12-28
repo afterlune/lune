@@ -156,9 +156,15 @@ func (e labExecutor) Execute(ctx context.Context, req tool.CommandRequest) (tool
 	// containing a test-like substring. The independent judge has its own sandbox.
 	before := e.tests.revision(e.workspace)
 	result, err := e.SandboxedCommandExecutor.Execute(ctx, req)
-	if err == nil && result.ExitCode != nil && *result.ExitCode == 0 && before != "" && before == e.tests.revision(e.workspace) {
-		e.tests.record(tool.CallIdentityFromContext(ctx).ExecutionID, req.InvocationID, before)
+	status := testUnknown
+	if before != "" && before == e.tests.revision(e.workspace) && result.ExitCode != nil && ctx.Err() == nil {
+		if *result.ExitCode != 0 {
+			status = testFailed
+		} else if err == nil {
+			status = testPassed
+		}
 	}
+	e.tests.record(tool.CallIdentityFromContext(ctx).ExecutionID, req.InvocationID, before, status)
 	return result, err
 }
 
@@ -178,15 +184,28 @@ func verificationCommand(command string) bool {
 	return false
 }
 
+type testStatus string
+
+const (
+	testPassed  testStatus = "passed"
+	testFailed  testStatus = "failed"
+	testUnknown testStatus = "unknown"
+)
+
+type testAttempt struct {
+	revision string
+	status   testStatus
+}
+
 type testRuns struct {
 	task      scenario
 	mu        sync.Mutex
-	tested    map[[2]string]string
+	tested    map[[2]string]testAttempt
 	submitted map[string]string
 }
 
 func newTestRuns(task scenario) *testRuns {
-	return &testRuns{task: task, tested: map[[2]string]string{}, submitted: map[string]string{}}
+	return &testRuns{task: task, tested: map[[2]string]testAttempt{}, submitted: map[string]string{}}
 }
 func (r *testRuns) revision(root string) string {
 	files, valid := submission(root, r.task)
@@ -195,19 +214,25 @@ func (r *testRuns) revision(root string) string {
 	}
 	return fingerprint(files)
 }
-func (r *testRuns) record(execution, invocation, revision string) {
+func (r *testRuns) record(execution, invocation, revision string, status testStatus) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.tested[[2]string{execution, invocation}] = revision
+	r.tested[[2]string{execution, invocation}] = testAttempt{revision, status}
 }
-func (r *testRuns) verified(execution, invocation string) bool {
+
+// Only a designated test of the submitted bytes can change its verdict.
+// Unrelated commands still contribute to failure and retry metrics.
+func (r *testRuns) forSubmission(execution, invocation string) (testStatus, bool) {
 	if r == nil || execution == "" || invocation == "" {
-		return false
+		return "", false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	revision := r.submitted[execution]
-	return revision != "" && r.tested[[2]string{execution, invocation}] == revision
+	attempt, ok := r.tested[[2]string{execution, invocation}]
+	if !ok || attempt.revision == "" || attempt.revision != r.submitted[execution] {
+		return "", false
+	}
+	return attempt.status, true
 }
 
 // A green command before an edit, or in a different execution, says
@@ -238,13 +263,24 @@ func (e commandEvidence) observe(c *caseReport, d *turnEvidence, event core.Even
 	case "command":
 		c.Commands++
 		failed = failed || event.CommandExitCode == nil || event.CommandStatus.Active()
-		if failed {
-			delete(e.verified, event.ExecutionID)
-		} else {
-			if e.tests.verified(event.ExecutionID, t.InvocationID) {
-				e.verified[event.ExecutionID] = true
-			}
+		if !failed {
 			c.CommandsOK++
+		}
+		if status, matched := e.tests.forSubmission(event.ExecutionID, t.InvocationID); matched {
+			if failed && status == testPassed {
+				status = testFailed
+				if event.CommandExitCode == nil || event.CommandStatus.Active() {
+					status = testUnknown
+				}
+			}
+			if d != nil {
+				d.Tests = append(d.Tests, status)
+			}
+			if status == testPassed {
+				e.verified[event.ExecutionID] = true
+			} else {
+				delete(e.verified, event.ExecutionID)
+			}
 		}
 	}
 	e.failed[key] = failed

@@ -154,7 +154,7 @@ func TestCommandEvidenceRequiresVerificationAfterEdits(t *testing.T) {
 	runs := newTestRuns(scenario{})
 	for _, id := range []string{"first", "second"} {
 		runs.submitted[id] = "rev"
-		runs.record(id, "test", "rev")
+		runs.record(id, "test", "rev", testPassed)
 	}
 	e := commandEvidence{tests: runs, failed: map[[2]string]bool{}, verified: map[string]bool{}}
 	var c caseReport
@@ -426,17 +426,19 @@ func TestVerificationBindsCommandToSubmittedRevision(t *testing.T) {
 	if first == "" {
 		t.Fatal("no revision")
 	}
-	tests.record("x", "test", first)
+	tests.record("x", "test", first, testPassed)
 	tests.submitted["x"] = first
 	tests.submitted["y"] = first
-	if !tests.verified("x", "test") || tests.verified("y", "test") || tests.verified("x", "pwd") {
+	_, other := tests.forSubmission("y", "test")
+	_, unrelated := tests.forSubmission("x", "pwd")
+	if status, ok := tests.forSubmission("x", "test"); !ok || status != testPassed || other || unrelated {
 		t.Fatal("evidence crossed an invocation or execution")
 	}
 	if err := os.WriteFile(filepath.Join(root, "rules.go"), []byte("package main\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	tests.submitted["x"] = tests.revision(root)
-	if tests.verified("x", "test") {
+	if _, ok := tests.forSubmission("x", "test"); ok {
 		t.Fatal("stale revision was accepted")
 	}
 	evidence := commandEvidence{tests: tests, failed: map[[2]string]bool{}, verified: map[string]bool{}}
@@ -447,5 +449,50 @@ func TestVerificationBindsCommandToSubmittedRevision(t *testing.T) {
 	}
 	if len(evidence.verified) != 0 || c.CommandsOK != 3 {
 		t.Fatal("successful commands conflated with verification")
+	}
+}
+
+func TestUnrelatedFailurePreservesVerification(t *testing.T) {
+	tests := newTestRuns(scenario{})
+	tests.submitted["turn"] = "final"
+	tests.record("turn", "test", "final", testPassed)
+	evidence := commandEvidence{tests: tests, failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	var c caseReport
+	for code, id := range []string{"test", "grep-no-match"} {
+		evidence.observe(&c, nil, core.Event{ExecutionID: "turn", Tool: core.ToolCall{Name: "command", InvocationID: id}, CommandExitCode: &code})
+	}
+	if !evidence.verified["turn"] || c.ToolFailures != 1 || c.CommandsOK != 1 {
+		t.Fatal("unrelated command invalidated the test or was not counted")
+	}
+}
+
+func TestLastVerificationForSubmittedRevision(t *testing.T) {
+	runs := newTestRuns(scenario{})
+	runs.submitted["e"] = "final"
+	e := commandEvidence{tests: runs, failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	var c caseReport
+	var d turnEvidence
+	ok, fail := 0, 1
+	for _, tc := range []struct {
+		id, rev string
+		status  testStatus
+		exit    *int
+		want    bool
+	}{
+		{"first", "final", testPassed, &ok, true},
+		{"other-version", "old", testFailed, &fail, true},
+		{"recheck", "final", testFailed, &fail, false},
+		{"retry", "final", testPassed, &ok, true},
+		{"lost", "final", testUnknown, nil, false},
+		{"final", "final", testPassed, &ok, true},
+	} {
+		runs.record("e", tc.id, tc.rev, tc.status)
+		e.observe(&c, &d, core.Event{ExecutionID: "e", Tool: core.ToolCall{Name: "command", InvocationID: tc.id}, CommandExitCode: tc.exit})
+		if e.verified["e"] != tc.want {
+			t.Fatal(tc.id)
+		}
+	}
+	if len(d.Tests) != 5 || d.Tests[1] != testFailed || d.Tests[3] != testUnknown || c.ToolFailures != 3 {
+		t.Fatal("incomplete test evidence", d.Tests, c.ToolFailures)
 	}
 }

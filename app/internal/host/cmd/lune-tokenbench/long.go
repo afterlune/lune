@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	reportVersion     = 4
+	reportVersion     = 5
 	caseBudget        = 100_000
 	caseTimeout       = 10 * time.Minute
 	pressureWindow    = int64(16384)
