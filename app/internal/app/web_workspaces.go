@@ -330,11 +330,16 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 			if err != nil {
 				return core.SessionSettings{}, "", err
 			}
-			choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
+			choice, notice := settings.ResolveDraft(last, client.ListModelProfiles(), client.DefaultModelProfile())
 			draft, err := choice.Draft()
 			return draft, notice, err
 		},
-		Save: prefs.Save,
+		Save: func(profile, effort string) error {
+			if profile != "" {
+				return prefs.SelectModel(profile)
+			}
+			return prefs.SetEffort(effort)
+		},
 	}
 	if mcpRT != nil {
 		mcpCtrl.MCP = mcpRT

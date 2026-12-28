@@ -84,7 +84,7 @@ func printModelSource(workspace, id string, w io.Writer) error {
 			profiles = append(profiles, core.ModelOption{Profile: key})
 		}
 	}
-	choice, notice := settings.ResolveDraft(last, profiles)
+	choice, notice := settings.ResolveDraft(last, profiles, project.Models.DefaultProfile)
 	selection := "explicit"
 	if id != "" {
 		notice = ""

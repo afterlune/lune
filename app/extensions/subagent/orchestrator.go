@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strings"
 
 	core "github.com/afterlune/lune/app/internal/host"
@@ -286,4 +287,23 @@ func resolveTurn(settings core.SessionSettings, intent core.TurnSettingsIntent, 
 		return core.ResolvedTurnSettings{}, fmt.Errorf("Orchestrator subagent budget: %w", err)
 	}
 	return core.ResolvedTurnSettings{SessionSettings: settings, EnforceContextBudget: true, Extensions: intent.Extensions}, nil
+}
+
+// MergeRoleChanges applies only fields changed in the picker. Enable/disable
+// does not replace a workspace's model presets with those of an old session.
+func MergeRoleChanges(current, before, after OrchestratorSettings) OrchestratorSettings {
+	current.Enabled = after.Enabled
+	if before.AutoExecute != after.AutoExecute {
+		current.AutoExecute = after.AutoExecute
+	}
+	if (after.Enabled && current.Planning.Profile == "") || !reflect.DeepEqual(before.Planning, after.Planning) {
+		current.Planning = after.Planning
+	}
+	if (after.Enabled && current.Execution.Profile == "") || !reflect.DeepEqual(before.Execution, after.Execution) {
+		current.Execution = after.Execution
+	}
+	if (after.Enabled && current.Subagent.Profile == "") || !reflect.DeepEqual(before.Subagent, after.Subagent) {
+		current.Subagent = after.Subagent
+	}
+	return current
 }

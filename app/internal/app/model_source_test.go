@@ -227,7 +227,15 @@ func TestDraftModelSourceAndCompactionDefaults(t *testing.T) {
 	last.Orchestrator.Execution.Profile = "other"
 	last.Orchestrator.Planning.Profile = "main"
 	last.Orchestrator.Subagent.Profile = "main"
-	if err := store.SaveLastSessionSettings(ws, last); err != nil {
+	prefs, _ := store.WorkspaceDefaults(ws, false)
+	prev, _ := prefs.Load()
+	if err := prefs.SelectModel(last.ModelProfile); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SetEffort(last.ReasoningEffort); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SetRoles(prev.Orchestrator, last.Orchestrator); err != nil {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
@@ -239,7 +247,7 @@ func TestDraftModelSourceAndCompactionDefaults(t *testing.T) {
 		t.Fatal("diagnostic did not use the execution role")
 	}
 	for _, tc := range []struct{ saved, flag, want, source string }{{"other", "", "other", "workspace"}, {"other", "main", "main", "explicit"}, {"deleted", "", "main", "project"}} {
-		if err := store.SaveModelChoice(ws, tc.saved, "low"); err != nil {
+		if err := prefs.SelectModel(tc.saved); err != nil {
 			t.Fatal(err)
 		}
 		var b bytes.Buffer

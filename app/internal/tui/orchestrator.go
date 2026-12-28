@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -44,17 +45,19 @@ const (
 const orchestratorWideWidth = 52
 
 type orchestratorPicker struct {
-	draft      subagent.OrchestratorSettings
-	profiles   []core.ModelOption
-	defaults   core.ContextDefaults
-	session    core.SessionSettings
-	row, field int
-	action     int
-	editing    int
-	picker     *ActiveModelPicker
-	effort     int
-	text       string
-	err        string
+	workspaceRoles subagent.OrchestratorSettings
+	initial        subagent.OrchestratorSettings
+	draft          subagent.OrchestratorSettings
+	profiles       []core.ModelOption
+	defaults       core.ContextDefaults
+	session        core.SessionSettings
+	row, field     int
+	action         int
+	editing        int
+	picker         *ActiveModelPicker
+	effort         int
+	text           string
+	err            string
 }
 
 func orchestratorRoleName(row int) string {
@@ -122,6 +125,15 @@ func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	p := &orchestratorPicker{draft: m.orchestrator, profiles: m.client.ListModelProfiles(), defaults: m.client.ProjectContextDefaults()}
+	p.initial = m.orchestrator
+	if m.settingsStore != nil {
+		last, err := m.settingsStore.LastSessionSettings(m.workspace)
+		if err != nil {
+			m.addSystemEntry("Cannot load role preferences: " + err.Error())
+			return m, nil
+		}
+		p.workspaceRoles = last.Orchestrator
+	}
 	if len(p.profiles) == 0 {
 		m.addSystemEntry("No model profiles")
 		return m, nil
@@ -479,9 +491,12 @@ func (m *tuiModel) applyOrchestrator(enable bool) {
 		m.addSystemEntry("Could not update Orchestrator: " + err.Error())
 		return
 	}
+	picker := m.orchestratorPicker
 	m.orchestrator = next
 	m.orchestratorPicker = nil
-	m.saveLastSessionDefaults()
+	m.remember(func(p settings.WorkspaceDefaults) error {
+		return p.SetRoles(picker.workspaceRoles, subagent.MergeRoleChanges(picker.workspaceRoles, picker.initial, next))
+	})
 	m.refreshMainContextWindow()
 	if enable {
 		m.addSystemEntry("Orchestrator on")

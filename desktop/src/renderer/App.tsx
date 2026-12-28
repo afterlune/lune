@@ -2112,7 +2112,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       })
       if (result?.notice && clientRef.current === client) setActionError(result.notice)
       if (remote && (selecting || effortOnly)) {
-        saveLastSessionSettings(remote, { modelProfile: selecting ? nextSettings.modelProfile : undefined, reasoningEffort: nextSettings.reasoningEffort })
+        saveLastSessionSettings(remote, selecting ? { modelProfile: nextSettings.modelProfile } : { reasoningEffort: nextSettings.reasoningEffort })
       }
     } catch (error) {
       if (activeSessionRef.current?.id === targetSessionId && activeSessionRef.current.settings === nextSettings) {

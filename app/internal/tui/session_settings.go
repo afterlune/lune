@@ -17,7 +17,7 @@ func (m *tuiModel) selectModelProfile(profile string) error {
 	m.orchestrator.Enabled = false
 	m.setProfile(profile)
 	m.refreshMainContextWindow()
-	m.saveLastSessionDefaults()
+	m.remember(func(p settings.WorkspaceDefaults) error { return p.SelectModel(profile) })
 	return nil
 }
 

@@ -235,7 +235,11 @@ func TestIndependentWebPreferences(t *testing.T) {
 	if err = store.SaveWebConfig("", doc, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.SaveModelChoice(ws, "a", "high"); err != nil {
+	prefs, _ := store.WorkspaceDefaults(ws, false)
+	if err := prefs.SetEffort("high"); err != nil {
+		t.Fatal(err)
+	}
+	if err = prefs.SelectModel("a"); err != nil {
 		t.Fatal(err)
 	}
 	spaces := &webWorkspaces{store: store, token: rand.Text(), diagnostics: io.Discard}
@@ -274,7 +278,8 @@ func TestIndependentWebPreferences(t *testing.T) {
 		return s.ID
 	}
 	id := create()
-	call("session.setSettings", map[string]any{"sessionId": id, "settings": map[string]string{"modelProfile": "b", "reasoningEffort": "low"}, "rememberModel": true})
+	call("session.setSettings", map[string]any{"sessionId": id, "settings": map[string]string{"modelProfile": "b"}, "rememberModel": true})
+	call("session.setSettings", map[string]any{"sessionId": id, "settings": map[string]string{"reasoningEffort": "low"}, "rememberEffort": true})
 	next, err := spaces.entries[opened.ID].core.GetSession(ctx, create())
 	if err != nil || next.Settings.ModelProfile != "b" || next.Settings.ReasoningEffort != "low" {
 		t.Error("independent workspace forgot its model", err)

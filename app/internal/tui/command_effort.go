@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
 // reasoningEffortOptions returns the selectable reasoning-effort levels in display order.
@@ -80,11 +81,7 @@ func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.reasoningEffort = value
-	if m.settingsStore != nil {
-		if err := m.settingsStore.SaveModelChoice(m.workspace, "", value); err != nil {
-			m.addSystemEntry("Could not remember workspace settings: " + err.Error())
-		}
-	}
+	m.remember(func(p settings.WorkspaceDefaults) error { return p.SetEffort(value) })
 	m.addSystemEntry(fmt.Sprintf("Effort · `%s`", m.currentReasoningEffortLabel()))
 	m.updateLayout()
 	return m, nil

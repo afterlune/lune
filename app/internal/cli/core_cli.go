@@ -58,6 +58,7 @@ type cliCore interface {
 	SetPermissionMode(core.PermissionMode) error
 	ProjectContextDefaults() core.ContextDefaults
 	ListModelProfiles() []core.ModelOption
+	DefaultModelProfile() string
 	ModelForSession(context.Context, string) string
 	SetSessionSettings(context.Context, string, core.SessionSettings) error
 	MCPServers() []mcp.ServerStatus
@@ -172,7 +173,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			fmt.Fprintln(stderr, "Could not load workspace settings:", err)
 			return
 		}
-		choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
+		choice, notice := settings.ResolveDraft(last, client.ListModelProfiles(), client.DefaultModelProfile())
 		if notice != "" {
 			fmt.Fprintln(stderr, notice)
 		}
@@ -188,7 +189,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 		if sessionID == "" {
 			if pending.ModelProfile != option.Profile {
-				pending.FastMode = false
+				pending.FastProfile = ""
 			}
 			pending.ModelProfile = option.Profile
 			pending.Orchestrator.Enabled = false
@@ -236,7 +237,15 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if opts.preferences == nil {
 			return
 		}
-		if err := opts.preferences.SaveModelChoice(client.Workspace(), choice.ModelProfile, choice.ReasoningEffort); err != nil {
+		p, err := opts.preferences.WorkspaceDefaults(client.Workspace(), false)
+		if err == nil {
+			if choice.ModelProfile != "" {
+				err = p.SelectModel(choice.ModelProfile)
+			} else {
+				err = p.SetEffort(choice.ReasoningEffort)
+			}
+		}
+		if err != nil {
 			fmt.Fprintln(stderr, "Could not remember workspace settings:", err)
 		}
 	}

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
+	"github.com/afterlune/lune/app/internal/settings"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +48,30 @@ func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 	if !hasCompletion() {
 		t.Fatal("Fast is missing for the configured GPT profile")
 	}
+	path := t.TempDir() + "/settings.db"
+	first, err := settings.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := settings.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	m.settingsStore = first
+	prefs, _ := second.WorkspaceDefaults(m.workspace, false)
+	if err := prefs.SetEffort("low"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SelectModel("deepseek"); err != nil {
+		t.Fatal(err)
+	}
 	m.handleSlashCommand("/fast on")
+	pref, err := second.LastSessionSettings(m.workspace)
+	if err != nil || pref.ModelProfile != "deepseek" || pref.ReasoningEffort != "low" || pref.FastProfile != "" {
+		t.Errorf("old Fast selection overwrote newer defaults: %+v, %v", pref, err)
+	}
 	if err := m.ensureSession(ctx); err != nil {
 		t.Fatal(err)
 	}

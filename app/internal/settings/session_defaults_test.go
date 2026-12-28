@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"errors"
+	"github.com/afterlune/lune/app/extensions/subagent"
 	core "github.com/afterlune/lune/app/internal/host"
 	"runtime"
 	"testing"
@@ -13,12 +15,12 @@ func TestLastSessionSettingsRoundTripPerWorkspace(t *testing.T) {
 	}
 	defer store.Close()
 
-	first := LastSessionSettings{ModelProfile: "chatgpt:acct:gpt-6", ReasoningEffort: "low", FastMode: true}
-	if err := store.SaveLastSessionSettings("/work/one", first); err != nil {
+	first := LastSessionSettings{ModelProfile: "chatgpt:acct:gpt-6", ReasoningEffort: "low", FastProfile: "chatgpt:acct:gpt-6"}
+	if err := seedDefaults(store, "/work/one", first); err != nil {
 		t.Fatal(err)
 	}
 	second := LastSessionSettings{ModelProfile: "deepseek:flash", ReasoningEffort: "max"}
-	if err := store.SaveLastSessionSettings("/work/two", second); err != nil {
+	if err := seedDefaults(store, "/work/two", second); err != nil {
 		t.Fatal(err)
 	}
 
@@ -66,17 +68,18 @@ func TestModelChoicePreservesRoleDefaultsAndScopesFastMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	last := LastSessionSettings{ModelProfile: "original", ReasoningEffort: "high", FastMode: true}
+	last := LastSessionSettings{ModelProfile: "original", ReasoningEffort: "high", FastProfile: "original"}
 	last.Orchestrator.Planning.Profile = "planning"
-	if err := store.SaveLastSessionSettings("/work", last); err != nil {
+	if err := seedDefaults(store, "/work", last); err != nil {
 		t.Fatal(err)
 	}
+	prefs, _ := store.WorkspaceDefaults("/work", false)
 	for _, profile := range []string{"original", "another"} {
-		if err := store.SaveModelChoice("/work", profile, "low"); err != nil {
+		if err := prefs.SelectModel(profile); err != nil {
 			t.Fatal(err)
 		}
 		got, err := store.LastSessionSettings("/work")
-		if err != nil || got.ModelProfile != profile || got.ReasoningEffort != "low" || got.FastMode != (profile == "original") || got.Orchestrator != last.Orchestrator {
+		if err != nil || got.ModelProfile != profile || got.ReasoningEffort != "high" || (got.FastProfile != "") != (profile == "original") || got.Orchestrator != last.Orchestrator {
 			t.Fatal(got, err)
 		}
 	}
@@ -103,29 +106,33 @@ func TestExplicitModelChoiceDisablesRolesAndRetainsAuto(t *testing.T) {
 	}
 	defer s.Close()
 	ws := t.TempDir()
-	last := LastSessionSettings{ModelProfile: "A", ReasoningEffort: "low", FastMode: true}
+	last := LastSessionSettings{ModelProfile: "A", ReasoningEffort: "low", FastProfile: "A"}
 	last.Orchestrator.Enabled = true
 	last.Orchestrator.Planning.Profile = "A"
 	last.Orchestrator.Execution.Profile = "A"
 	last.Orchestrator.Subagent.Profile = "A"
-	if err = s.SaveLastSessionSettings(ws, last); err != nil {
+	if err = seedDefaults(s, ws, last); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SaveModelChoice(ws, "B", ""); err != nil {
+	prefs, _ := s.WorkspaceDefaults(ws, false)
+	if err = prefs.SetEffort(""); err != nil {
+		t.Fatal(err)
+	}
+	if err = prefs.SelectModel("B"); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := s.LastSessionSettings(ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, notice := ResolveDraft(saved, []core.ModelOption{{Profile: "A"}, {Profile: "B"}})
-	if got.Orchestrator.Enabled || got.Orchestrator.Execution.Profile != "A" || got.FastMode || got.ModelProfile != "B" || notice != "" {
+	got, notice := ResolveDraft(saved, []core.ModelOption{{Profile: "A"}, {Profile: "B"}}, "")
+	if got.Orchestrator.Enabled || got.Orchestrator.Execution.Profile != "A" || got.FastProfile != "" || got.ModelProfile != "B" || notice != "" {
 		t.Errorf("stale role override after explicit model selection: %+v", got)
 	}
 	if got.ReasoningEffort != "" {
 		t.Errorf("explicit Auto became %q", got.ReasoningEffort)
 	}
-	got, _ = ResolveDraft(LastSessionSettings{}, nil)
+	got, _ = ResolveDraft(LastSessionSettings{}, nil, "")
 	if got.ReasoningEffort != DefaultReasoningEffort {
 		t.Fatal("lost initial default")
 	}
@@ -136,7 +143,7 @@ func TestDraftWithDeletedRole(t *testing.T) {
 	last.Orchestrator.Planning.Profile = "main"
 	last.Orchestrator.Execution.Profile = "main"
 	last.Orchestrator.Subagent.Profile = "gone"
-	got, notice := ResolveDraft(last, []core.ModelOption{{Profile: "main"}})
+	got, notice := ResolveDraft(last, []core.ModelOption{{Profile: "main"}}, "")
 	if got.Orchestrator.Enabled || got.ModelProfile != "main" || got.Orchestrator.Subagent.Profile != "gone" || notice == "" {
 		t.Fatal("missing role silently accepted or preset lost")
 	}
@@ -149,15 +156,16 @@ func TestEffortOnlyKeepsCurrentRoleAndProfile(t *testing.T) {
 	}
 	defer store.Close()
 	ws := t.TempDir()
-	last := LastSessionSettings{ModelProfile: "a", ReasoningEffort: "max", FastMode: true}
+	last := LastSessionSettings{ModelProfile: "a", ReasoningEffort: "max", FastProfile: "a"}
 	last.Orchestrator.Enabled = true
 	last.Orchestrator.Planning.Profile = "a"
 	last.Orchestrator.Execution.Profile = "b"
 	last.Orchestrator.Subagent.Profile = "a"
-	if err := store.SaveLastSessionSettings(ws, last); err != nil {
+	if err := seedDefaults(store, ws, last); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveModelChoice(ws, "", "low"); err != nil {
+	prefs, _ := store.WorkspaceDefaults(ws, false)
+	if err := prefs.SetEffort("low"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.LastSessionSettings(ws)
@@ -168,8 +176,71 @@ func TestEffortOnlyKeepsCurrentRoleAndProfile(t *testing.T) {
 	if got != last {
 		t.Fatal("effort replaced the selected profile or roles")
 	}
-	draft, note := ResolveDraft(got, []core.ModelOption{{Profile: "a", SupportsFastMode: true}, {Profile: "b"}})
+	draft, note := ResolveDraft(got, []core.ModelOption{{Profile: "a", SupportsFastMode: true}, {Profile: "b"}}, "")
 	if note != "" || draft != last {
 		t.Fatal("valid draft dropped a role or preference")
+	}
+}
+
+func seedDefaults(s *Store, workspace string, v LastSessionSettings) error {
+	p, err := s.WorkspaceDefaults(workspace, false)
+	if err != nil {
+		return err
+	}
+	if err = p.SelectModel(v.ModelProfile); err != nil {
+		return err
+	}
+	if err = p.SetEffort(v.ReasoningEffort); err != nil {
+		return err
+	}
+	if err = p.SetFast(v.ModelProfile, "", v.FastProfile != ""); err != nil {
+		return err
+	}
+	return p.SetRoles(subagent.OrchestratorSettings{}, v.Orchestrator)
+}
+
+func TestWorkspaceChoiceInterleaving(t *testing.T) {
+	path, ws := t.TempDir()+"/prefs.db", t.TempDir()
+	open := func() WorkspaceDefaults {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		p, err := s.WorkspaceDefaults(ws, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b := open(), open()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(a.SetFast("a", "a", true))
+	raw, err := b.Load()
+	check(err)
+	if raw.ModelProfile != "" || raw.FastProfile != "a" {
+		t.Fatal("Fast pinned project model")
+	}
+	check(b.SelectModel("b"))
+	check(a.SetEffort(""))
+	if err := a.SetFast("a", "a", true); !errors.Is(err, ErrPreferenceConflict) {
+		t.Fatal("stale Fast", err)
+	}
+	check(b.SetFast("b", "a", true))
+	next := raw.Orchestrator
+	next.Planning.Profile = "p"
+	check(b.SetRoles(raw.Orchestrator, next))
+	if err := a.SetRoles(raw.Orchestrator, raw.Orchestrator); !errors.Is(err, ErrPreferenceConflict) {
+		t.Fatal("stale roles", err)
+	}
+	got, err := a.Load()
+	check(err)
+	if got.FastProfile != "b" || got.ModelProfile != "b" || got.ReasoningEffort != "auto" || got.Orchestrator != next {
+		t.Fatal(got)
 	}
 }

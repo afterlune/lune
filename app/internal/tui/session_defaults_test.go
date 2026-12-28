@@ -15,12 +15,16 @@ func TestApplyLastSessionDefaultsSeedsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveLastSessionSettings("/work", settings.LastSessionSettings{
-		ModelProfile: "chatgpt:acct:gpt-6", ReasoningEffort: "low", FastMode: true,
-	}); err != nil {
+	prefs, _ := store.WorkspaceDefaults("/work", false)
+	if err := prefs.SelectModel("chatgpt:acct:gpt-6"); err != nil {
 		t.Fatal(err)
 	}
-
+	if err := prefs.SetEffort("low"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SetFast("chatgpt:acct:gpt-6", "", true); err != nil {
+		t.Fatal(err)
+	}
 	m := newTUIModel(nil, nil, "")
 	m.workspace = "/work"
 	m.settingsStore = store
@@ -44,12 +48,10 @@ func TestApplyLastSessionDefaultsKeepsExplicitDraftChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveLastSessionSettings("/work", settings.LastSessionSettings{
-		ModelProfile: "chatgpt:acct:gpt-6", ReasoningEffort: "low",
-	}); err != nil {
+	prefs, _ := store.WorkspaceDefaults("/work", false)
+	if err := prefs.SetEffort("low"); err != nil {
 		t.Fatal(err)
 	}
-
 	m := newTUIModel(nil, nil, "")
 	m.workspace = "/work"
 	m.settingsStore = store
@@ -66,10 +68,10 @@ func TestApplyLastSessionDefaultsLeavesBoundSessionAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveLastSessionSettings("/work", settings.LastSessionSettings{ReasoningEffort: "low"}); err != nil {
+	prefs, _ := store.WorkspaceDefaults("/work", false)
+	if err := prefs.SetEffort("low"); err != nil {
 		t.Fatal(err)
 	}
-
 	m := newTUIModel(nil, nil, "existing-session")
 	m.workspace = "/work"
 	m.settingsStore = store
@@ -91,7 +93,8 @@ func TestSaveLastSessionDefaultsRecordsCurrentChoices(t *testing.T) {
 	m.settingsStore = store
 	m.currentModelProfile = "deepseek:flash"
 	m.reasoningEffort = "xhigh"
-	m.saveLastSessionDefaults()
+	m.remember(func(p settings.WorkspaceDefaults) error { return p.SelectModel(m.currentModelProfile) })
+	m.remember(func(p settings.WorkspaceDefaults) error { return p.SetEffort(m.reasoningEffort) })
 
 	last, err := store.LastSessionSettings("/work")
 	if err != nil {

@@ -16,7 +16,7 @@ func (m *tuiModel) applyLastSessionDefaults() {
 	}
 	if m.client != nil {
 		var notice string
-		last, notice = settings.ResolveDraft(last, m.client.ListModelProfiles())
+		last, notice = settings.ResolveDraft(last, m.client.ListModelProfiles(), m.client.DefaultModelProfile())
 		if notice != "" {
 			m.addSystemEntry(notice)
 		}
@@ -28,25 +28,21 @@ func (m *tuiModel) applyLastSessionDefaults() {
 	if (last.ReasoningEffort != "" || m.client != nil) && m.reasoningEffort == settings.DefaultReasoningEffort {
 		m.reasoningEffort = last.ReasoningEffort
 	}
-	if last.FastMode && (last.ModelProfile == m.currentModelProfile || m.client == nil) {
+	if last.FastProfile != "" && (last.FastProfile == m.currentModelProfile || m.client == nil) {
 		m.fastMode = true
 	}
 }
 
-// saveLastSessionDefaults remembers the current choices for the next session.
-// It runs on explicit changes only, so browsing an old session never rewrites
-// the workspace default.
-func (m *tuiModel) saveLastSessionDefaults() {
+func (m *tuiModel) remember(change func(settings.WorkspaceDefaults) error) {
 	if m.settingsStore == nil {
 		return
 	}
-	if err := m.settingsStore.SaveLastSessionSettings(m.workspace, settings.LastSessionSettings{
-		ModelProfile:    m.currentModelProfile,
-		Orchestrator:    m.orchestrator,
-		ReasoningEffort: m.reasoningEffort,
-		FastMode:        m.fastMode,
-	}); err != nil {
-		m.addSystemEntry("Could not remember workspace settings: " + err.Error())
+	prefs, err := m.settingsStore.WorkspaceDefaults(m.workspace, false)
+	if err == nil {
+		err = change(prefs)
+	}
+	if err != nil {
+		m.addSystemEntry("Session updated, but could not remember workspace settings: " + err.Error())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
 func (m *tuiModel) supportsFastMode() bool {
@@ -38,7 +39,9 @@ func (m *tuiModel) handleFastCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.fastMode = enable
-	m.saveLastSessionDefaults()
+	m.remember(func(p settings.WorkspaceDefaults) error {
+		return p.SetFast(m.currentModelProfile, m.client.DefaultModelProfile(), enable)
+	})
 	if enable {
 		m.addSystemEntry("Fast on · New turns may cost more or use more quota")
 	} else {

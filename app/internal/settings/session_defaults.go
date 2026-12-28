@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 
 	"github.com/afterlune/lune/app/extensions/subagent"
 	core "github.com/afterlune/lune/app/internal/host"
@@ -16,7 +17,7 @@ type LastSessionSettings struct {
 	Orchestrator    subagent.OrchestratorSettings
 	ModelProfile    string
 	ReasoningEffort string
-	FastMode        bool
+	FastProfile     string
 }
 
 const (
@@ -71,7 +72,7 @@ func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, erro
 func (p WorkspaceDefaults) Load() (LastSessionSettings, error) {
 	s, workspace := p.store, p.key
 	var last LastSessionSettings
-	var fast, orchestrator string
+	var orchestrator string
 	err := s.db.QueryRow(`SELECT
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
@@ -79,11 +80,11 @@ func (p WorkspaceDefaults) Load() (LastSessionSettings, error) {
     coalesce((SELECT value FROM app_settings WHERE key=?),'')`,
 		lastSessionKey(lastModelProfileField, workspace), lastSessionKey(lastReasoningEffortField, workspace),
 		lastSessionKey(lastFastModeField, workspace), lastSessionKey("last_orchestrator", workspace),
-	).Scan(&last.ModelProfile, &last.ReasoningEffort, &fast, &orchestrator)
+	).Scan(&last.ModelProfile, &last.ReasoningEffort, &last.FastProfile, &orchestrator)
 	if err != nil {
 		return LastSessionSettings{}, err
 	}
-	last.FastMode = fast == "1"
+
 	if orchestrator != "" {
 		if err := json.Unmarshal([]byte(orchestrator), &last.Orchestrator); err != nil {
 			return LastSessionSettings{}, err
@@ -92,73 +93,82 @@ func (p WorkspaceDefaults) Load() (LastSessionSettings, error) {
 	return last, nil
 }
 
-// SaveLastSessionSettings publishes the draft defaults together so another
-// terminal cannot pair a new profile with the previous reasoning effort.
-func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettings) error {
-	workspace, err := workspaceConfigKey(workspace)
-	if err != nil {
-		return err
-	}
-	orchestrator, err := json.Marshal(last.Orchestrator)
-	if err != nil {
-		return err
-	}
-	fast := "0"
-	if last.FastMode {
-		fast = "1"
-	}
-	_, err = s.db.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?),(?,?),(?,?),(?,?)
- ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		lastSessionKey(lastModelProfileField, workspace), last.ModelProfile,
-		lastSessionKey(lastReasoningEffortField, workspace), StoredEffort(last.ReasoningEffort),
-		lastSessionKey(lastFastModeField, workspace), fast,
-		lastSessionKey("last_orchestrator", workspace), string(orchestrator))
-	return err
+// A workspace write targets one user action. Model and effort are independent,
+// including when an old session or another process changes a preference.
+var ErrPreferenceConflict = errors.New("workspace preference changed, reload before editing it")
+
+func (p WorkspaceDefaults) SetEffort(effort string) error {
+	return p.store.saveSetting(lastSessionKey(lastReasoningEffortField, p.key), StoredEffort(effort))
 }
 
-// SaveModelChoice explicitly selects one model, keeping disabled role presets.
-func (s *Store) SaveModelChoice(workspace, profile, effort string) error {
-	prefs, err := s.WorkspaceDefaults(workspace, false)
-	if err != nil {
-		return err
-	}
-	return prefs.Save(profile, effort)
-}
-
-// Save changes only the effort when profile is empty. Do not overwrite
-// another client's newer model or revive a role from a stale draft.
-func (p WorkspaceDefaults) Save(profile, effort string) error {
-	s, workspace := p.store, p.key
-	effort = StoredEffort(effort)
+func (p WorkspaceDefaults) SelectModel(profile string) error {
 	if profile == "" {
-		return s.saveSetting(lastSessionKey(lastReasoningEffortField, workspace), effort)
+		return errors.New("model profile is required")
 	}
-	tx, err := s.db.Begin()
+	tx, err := p.store.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE app_settings SET value=json_remove(value,'$.enabled') WHERE key=?`, lastSessionKey("last_orchestrator", workspace)); err != nil {
+	if _, err = tx.Exec(`UPDATE app_settings SET value=json_remove(value,'$.enabled') WHERE key=?`, lastSessionKey("last_orchestrator", p.key)); err != nil {
 		return err
 	}
-	key := lastSessionKey(lastModelProfileField, workspace)
-	if _, err = tx.Exec(`UPDATE app_settings SET value='0' WHERE key=? AND NOT EXISTS
-    (SELECT 1 FROM app_settings WHERE key=? AND value=?)`,
-		lastSessionKey(lastFastModeField, workspace), key, profile); err != nil {
+	if _, err = tx.Exec(`DELETE FROM app_settings WHERE key=? AND value<>?`, lastSessionKey(lastFastModeField, p.key), profile); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?),(?,?)
- ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		key, profile, lastSessionKey(lastReasoningEffortField, workspace), effort); err != nil {
+	if _, err = tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, lastSessionKey(lastModelProfileField, p.key), profile); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// Fast belongs to the model that was selected when the action started.
+// Do not pin an implicit project default just because Fast was toggled.
+func (p WorkspaceDefaults) SetFast(profile, projectDefault string, enabled bool) error {
+	if profile == "" {
+		return errors.New("model profile is required")
+	}
+	value := ""
+	if enabled {
+		value = profile
+	}
+	return p.conditionalWrite(lastFastModeField, value, lastModelProfileField, projectDefault, profile)
+}
+
+// Compare the role document the editor observed, independently of the model,
+// Fast and effort rows. This also fences a concurrent switch to single mode.
+func (p WorkspaceDefaults) SetRoles(before, next subagent.OrchestratorSettings) error {
+	prev, err := json.Marshal(before)
+	if err != nil {
+		return err
+	}
+	value, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	empty, _ := json.Marshal(subagent.OrchestratorSettings{})
+	return p.conditionalWrite("last_orchestrator", string(value), "last_orchestrator", string(empty), string(prev))
+}
+
+func (p WorkspaceDefaults) conditionalWrite(field, value, guard, fallback, want string) error {
+	res, err := p.store.db.Exec(`INSERT INTO app_settings(key,value)
+ SELECT ?,? WHERE coalesce((SELECT value FROM app_settings WHERE key=?),?)=?
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		lastSessionKey(field, p.key), value, lastSessionKey(guard, p.key), fallback, want)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrPreferenceConflict
+	}
+	return err
+}
+
 // ResolveDraft applies a remembered choice only to a new interactive session.
 // A profile is an exact identity, never a model name or a catalog position.
 // Empty ModelProfile delegates to the validated project default.
-func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption) (LastSessionSettings, string) {
+func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption, projectDefault string) (LastSessionSettings, string) {
 	switch last.ReasoningEffort {
 	case "":
 		last.ReasoningEffort = DefaultReasoningEffort
@@ -179,7 +189,12 @@ func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption) (LastSe
 		last.ModelProfile = ""
 		notice = "The remembered model is unavailable. Using the project default."
 	}
-	last.FastMode = ok && last.FastMode && p.SupportsFastMode
+	if last.ModelProfile == "" {
+		p, ok = find(projectDefault)
+	}
+	if !ok || !p.SupportsFastMode || p.Profile != last.FastProfile {
+		last.FastProfile = ""
+	}
 	if o := last.Orchestrator; o.Enabled {
 		for _, role := range []subagent.RoleModel{o.Planning, o.Execution, o.Subagent} {
 			if _, available := find(role.Profile); !available {
@@ -194,7 +209,7 @@ func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption) (LastSe
 
 // Draft returns only interactive model settings. No permission is inherited.
 func (last LastSessionSettings) Draft() (core.SessionSettings, error) {
-	result := core.SessionSettings{ModelProfile: last.ModelProfile, ReasoningEffort: last.ReasoningEffort, FastMode: last.FastMode}
+	result := core.SessionSettings{ModelProfile: last.ModelProfile, ReasoningEffort: last.ReasoningEffort, FastMode: last.FastProfile != ""}
 	err := subagent.SetOrchestratorOnSession(&result, last.Orchestrator)
 	return result, err
 }

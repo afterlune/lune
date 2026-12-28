@@ -321,6 +321,7 @@ func (f *fakeCLICore) SetSessionTitle(_ context.Context, sessionID, title string
 	return nil
 }
 
+func (f *fakeCLICore) DefaultModelProfile() string { return f.initialSettings.ModelProfile }
 func (f *fakeCLICore) ListModelProfiles() []core.ModelOption {
 	return []core.ModelOption{
 		{Profile: "primary", Provider: "mock", Model: "mock-model"},
