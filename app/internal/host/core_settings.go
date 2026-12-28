@@ -214,55 +214,55 @@ func (c *Core) ModelForSession(ctx context.Context, sessionID string) string {
 	return profileName
 }
 
-// SetSessionSettings replaces the per-session overrides used by future tasks.
-// A paused task continues with the settings saved in its checkpoint.
-func (c *Core) SetSessionSettings(ctx context.Context, sessionID string, settings SessionSettings) error {
-	if c == nil || ctx == nil || sessionID == "" {
-		return errors.New("core, context, and session id are required")
-	}
-	settings, err := c.normalizeSessionSettings(settings)
-	if err != nil {
-		return err
-	}
-	return c.withSessionLock(sessionID, func() error {
-		return c.setSessionSettingsOwned(ctx, sessionID, settings)
-	})
+// SetSessionSettings replaces all future-turn overrides. Interactive editors
+// use ModifySessionSettings so unrelated concurrent choices are preserved.
+func (c *Core) SetSessionSettings(ctx context.Context, id string, settings SessionSettings) error {
+	_, err := c.ModifySessionSettings(ctx, id, func(s *SessionSettings) error { *s = settings; return nil })
+	return err
 }
 
-// SetSessionPermissionMode changes only the selected session's permission
-// preference. Accepted turns retain the permission mode recorded at enqueue.
-func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, mode PermissionMode) error {
-	if c == nil || ctx == nil || sessionID == "" {
-		return errors.New("core, context, and session id are required")
+// ModifySessionSettings reads, validates and commits a change under one store
+// transaction. The callback must be pure and cannot re-enter Core or storage.
+// Accepted turns retain their admission settings and checkpoint bindings.
+func (c *Core) ModifySessionSettings(ctx context.Context, id string, change func(*SessionSettings) error) (SessionSettings, error) {
+	if c == nil || ctx == nil || id == "" || change == nil {
+		return SessionSettings{}, errors.New("core, context, session id and change are required")
 	}
-	if err := c.validatePermissionOverride(string(mode)); err != nil || mode == "" {
-		if err == nil {
-			err = errors.New("permission mode is required")
-		}
-		return err
-	}
-	return c.withSessionLock(sessionID, func() error {
-		saved, err := c.sessionHeader(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		settings := saved.Settings
-		settings.PermissionMode = string(mode)
-		settings, err = c.normalizeSessionSettings(settings)
-		if err != nil {
-			return err
-		}
-		// Serialize the saved preference and release of a temporary launch
-		return c.setSessionSettingsOwned(ctx, sessionID, settings)
+	var next SessionSettings
+	err := c.withSessionLock(id, func() error {
+		snap := c.currentConfig()
+		return c.sessions.ModifySettings(ctx, id, c.workspace, func(raw json.RawMessage) (json.RawMessage, error) {
+			var fields struct {
+				Settings SessionSettings `json:"settings"`
+			}
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return nil, err
+			}
+			if err := change(&fields.Settings); err != nil {
+				return nil, err
+			}
+			normalized, err := c.normalizeSessionSettingsWithSnapshot(snap, fields.Settings)
+			if err != nil {
+				return nil, err
+			}
+			fields.Settings = normalized
+			next = normalized
+			return json.Marshal(fields)
+		})
 	})
+	if err != nil {
+		return SessionSettings{}, err
+	}
+	return next, nil
 }
 
-func (c *Core) setSessionSettingsOwned(ctx context.Context, sessionID string, settings SessionSettings) error {
-	data, err := json.Marshal(settings)
-	if err != nil {
-		return err
+// SetSessionPermissionMode changes only the preference for future turns.
+func (c *Core) SetSessionPermissionMode(ctx context.Context, id string, mode PermissionMode) error {
+	if mode == "" {
+		return errors.New("permission mode is required")
 	}
-	return c.sessions.UpdateSettings(ctx, sessionID, c.workspace, data)
+	_, err := c.ModifySessionSettings(ctx, id, func(s *SessionSettings) error { s.PermissionMode = string(mode); return nil })
+	return err
 }
 
 func (c *Core) ProjectContextDefaults() ContextDefaults {

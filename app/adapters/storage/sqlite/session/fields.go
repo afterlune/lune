@@ -75,13 +75,8 @@ func ReadUsage(ctx context.Context, path string, visit func(json.RawMessage) err
 	return rows.Err()
 }
 
-func (s *Store) UpdateSettings(ctx context.Context, id, workspace string, settings json.RawMessage) error {
-	if !json.Valid(settings) {
-		return errors.New("settings must be valid JSON")
-	}
-	return s.modifyFields(ctx, id, workspace, settingsFields, func(json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(map[string]json.RawMessage{storage.FieldSettings: settings})
-	})
+func (s *Store) ModifySettings(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
+	return s.modifyFields(ctx, id, workspace, settingsFields, mutate)
 }
 
 func (s *Store) ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {

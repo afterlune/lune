@@ -609,3 +609,53 @@ func TestWindowForModelSwitch(t *testing.T) {
 		t.Fatal("missing fallback")
 	}
 }
+
+func TestAtomicSessionSettingEdits(t *testing.T) {
+	for _, backend := range []string{"sqlite", "memory"} {
+		t.Run(backend, func(t *testing.T) {
+			ws := t.TempDir()
+			writeSettingsConfig(t, ws, "http://127.0.0.1:1")
+			cfg := Config{Workspace: ws, StateDir: t.TempDir(), ProjectConfig: loadSettingsProject(t, ws)}
+			if backend == "memory" {
+				cfg.SessionStore = storageMemory.NewSessionStore()
+			}
+			client, err := newRuntimeTestCore(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close(context.Background())
+			ctx := t.Context()
+			saved, err := client.CreateSession(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := make(chan struct{})
+			replies := make(chan error, 3)
+			for _, update := range []func(*SessionSettings) error{
+				func(s *SessionSettings) error { s.ReasoningEffort = "high"; return nil },
+				func(s *SessionSettings) error { s.ModelProfile = "review"; return nil },
+			} {
+				go func() { <-start; _, err := client.ModifySessionSettings(ctx, saved.ID, update); replies <- err }()
+			}
+			go func() { <-start; replies <- client.SetSessionPermissionMode(ctx, saved.ID, PermissionReadOnly) }()
+			close(start)
+			for range 3 {
+				if err := <-replies; err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = client.ModifySessionSettings(ctx, saved.ID, func(s *SessionSettings) error {
+				s.ModelProfile = "missing"
+				s.PermissionMode = string(PermissionFullAccess)
+				return nil
+			})
+			if err == nil {
+				t.Fatal("invalid change accepted")
+			}
+			got, err := client.GetSession(ctx, saved.ID)
+			if err != nil || got.Settings.ReasoningEffort != "high" || got.Settings.PermissionMode != string(PermissionReadOnly) || got.Settings.ModelProfile != "review" {
+				t.Fatal("lost update", got.Settings, err)
+			}
+		})
+	}
+}

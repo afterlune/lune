@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"errors"
+	"github.com/afterlune/lune/app/extensions/subagent"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,8 +34,19 @@ func (m *tuiModel) handleFastCommand(parts []string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if err := m.mutateSessionSettings(func(settings *core.SessionSettings) {
+	if err := m.mutateSessionSettings(func(settings *core.SessionSettings) error {
+		if settings.ModelProfile != m.currentModelProfile {
+			return errors.New("model changed, reload the session before changing Fast")
+		}
+		roles, err := subagent.OrchestratorFromSession(*settings)
+		if err != nil {
+			return err
+		}
+		if roles.Enabled {
+			return errors.New("Fast is unavailable in Orchestrator")
+		}
 		settings.FastMode = enable
+		return nil
 	}); err != nil {
 		m.addSystemEntry("Failed to update Fast mode: " + err.Error())
 		return m, nil

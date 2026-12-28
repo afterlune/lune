@@ -96,7 +96,7 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{
 		"sessionId": created.ID,
 		"settings":  map[string]any{"modelProfile": "fixture"},
-	}), new(map[string]bool))
+	}), new(map[string]any))
 	decodeResult(t, rpc.call(t, "session.permission.get", map[string]any{"sessionId": created.ID}), &sessionMode)
 	if sessionMode.Mode != "read-only" {
 		t.Fatalf("session.setSettings without permissionMode reset the permission: %+v", sessionMode)
@@ -360,7 +360,7 @@ func TestInteractiveWorkspacePreference(t *testing.T) {
 		Load: func() (core.SessionSettings, string, error) {
 			return core.SessionSettings{ModelProfile: "other", ReasoningEffort: "low", PermissionMode: "full-access"}, "", nil
 		},
-		Save: func(profile, effort string) error { saved <- profile + "/" + effort; return nil },
+		SelectModel: func(profile string) error { saved <- profile; return nil }, SetEffort: func(effort string) error { return context.Canceled },
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -379,10 +379,41 @@ func TestInteractiveWorkspacePreference(t *testing.T) {
 	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "rememberModel": true, "settings": map[string]any{"modelProfile": "primary", "reasoningEffort": "high"}}), &res)
 	select {
 	case got := <-saved:
-		if got != "primary/high" {
+		if got != "primary" {
 			t.Fatal(got)
 		}
 	default:
 		t.Fatal("choice not saved")
 	}
+	otherClient := dialTestRPC(t, server.URL, "fixture", server.Certificate())
+	defer otherClient.close()
+	patch := func(rpcName string, fields map[string]any) sessionSummary {
+		t.Helper()
+		target := rpc
+		if rpcName == "other" {
+			target = otherClient
+		}
+		var result sessionSummary
+		decodeResult(t, target.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "settings": fields}), &result)
+		return result
+	}
+	patch("first", map[string]any{"contextWindow": 64000, "autoCompact": false})
+	after := patch("other", map[string]any{"reasoningEffort": ""})
+	if after.Settings.ModelProfile != "primary" || after.Settings.ReasoningEffort != "" || after.Settings.AutoCompact == nil || *after.Settings.AutoCompact || after.Settings.ContextWindow == nil || *after.Settings.ContextWindow != 64000 || stringValue(after.Settings.PermissionMode) != "read-only" {
+		t.Fatal("partial edit lost other settings", after.Settings)
+	}
+	if reply := rpc.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "settings": map[string]any{"permissionMode": "full-access", "modelProfile": "other"}}); reply.Error == nil {
+		t.Fatal("exceeded ceiling")
+	}
+	after = patch("first", map[string]any{"contextWindow": nil})
+	if after.Settings.ContextWindow != nil || after.Settings.ModelProfile != "primary" || after.Settings.AutoCompact == nil {
+		t.Fatal("invalid reset or partial unauthorized update")
+	}
+
+	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "rememberEffort": true, "settings": map[string]any{"reasoningEffort": "medium"}}), &res)
+	committed, err := client.GetSession(t.Context(), draft.ID)
+	if err != nil || committed.Settings.ReasoningEffort != "medium" || res["notice"] == nil {
+		t.Fatal("failure to save defaults hid a committed change", err)
+	}
+
 }

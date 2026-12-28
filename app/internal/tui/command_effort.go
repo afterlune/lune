@@ -55,26 +55,23 @@ func (m *tuiModel) openEffortPicker() {
 	m.updateLayout()
 }
 
-// mutateSessionSettings updates only the requested session settings, preserving
-// all other fields already stored on the session.
-func (m *tuiModel) mutateSessionSettings(mutate func(*core.SessionSettings)) error {
+// Update the local selection only after the host has committed the change.
+func (m *tuiModel) mutateSessionSettings(mutate func(*core.SessionSettings) error) error {
 	if m.client == nil || m.sessionID == "" {
 		return nil
 	}
-	ctx, sessionID := context.Background(), m.sessionID
-	saved, err := m.client.GetSession(ctx, sessionID)
+	saved, err := m.client.ModifySessionSettings(context.Background(), m.sessionID, mutate)
 	if err != nil {
 		return err
 	}
-	settings := saved.Settings
-	mutate(&settings)
-	return m.client.SetSessionSettings(ctx, sessionID, settings)
+	return m.adoptSettings(saved)
 }
 
 // applyReasoningEffort persists and applies a reasoning-effort level.
 func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
-	if err := m.mutateSessionSettings(func(settings *core.SessionSettings) {
+	if err := m.mutateSessionSettings(func(settings *core.SessionSettings) error {
 		settings.ReasoningEffort = value
+		return nil
 	}); err != nil {
 		m.addSystemEntry("Failed to update reasoning effort: " + err.Error())
 		m.updateLayout()

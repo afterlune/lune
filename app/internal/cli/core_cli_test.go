@@ -1994,3 +1994,14 @@ func TestTaskDiffCLI(t *testing.T) {
 		t.Fatal(out.String(), stderr.String())
 	}
 }
+
+func (f *fakeCLICore) ModifySessionSettings(ctx context.Context, id string, change func(*core.SessionSettings) error) (core.SessionSettings, error) {
+	saved, err := f.GetSession(ctx, id)
+	if err != nil {
+		return core.SessionSettings{}, err
+	}
+	if err := change(&saved.Settings); err != nil {
+		return core.SessionSettings{}, err
+	}
+	return saved.Settings, f.SetSessionSettings(ctx, id, saved.Settings)
+}

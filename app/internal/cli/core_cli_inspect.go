@@ -40,15 +40,12 @@ func (p *cliPermissions) SetPermissionMode(mode core.PermissionMode) error {
 	if p.plan {
 		if p.id != "" {
 			ctx := context.Background()
-			saved, err := p.GetSession(ctx, p.id)
-			if err != nil {
+			_, err := p.ModifySessionSettings(ctx, p.id, func(s *core.SessionSettings) error {
+				var err error
+				s.Extensions, err = workflowplan.SetPreferredPermissionMode(s.Extensions, mode)
 				return err
-			}
-			saved.Settings.Extensions, err = workflowplan.SetPreferredPermissionMode(saved.Settings.Extensions, mode)
+			})
 			if err != nil {
-				return err
-			}
-			if err = p.SetSessionSettings(ctx, p.id, saved.Settings); err != nil {
 				return err
 			}
 		}
@@ -422,16 +419,17 @@ func normalizeCLIEffort(raw string) (string, bool) {
 func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr io.Writer) *core.SessionSettings {
 	fields := strings.Fields(line)
 	ctx := context.Background()
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: get session: %v\n", err)
-		return nil
-	}
-	current := saved.Settings.ReasoningEffort
-	if current == "" {
-		current = "auto"
-	}
 	if len(fields) == 1 {
+		saved, err := client.GetSession(ctx, sessionID)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: get session: %v\n", err)
+			return nil
+		}
+		current := saved.Settings.ReasoningEffort
+		if current == "" {
+			current = "auto"
+		}
+
 		fmt.Fprintf(stdout, "Current reasoning effort: %s\nAvailable levels: %s\n", current, strings.Join(validCLIEffortLevels, ", "))
 		return nil
 	}
@@ -440,9 +438,8 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 		fmt.Fprintf(stderr, "Invalid reasoning effort %q. Available levels: %s\n", fields[1], strings.Join(validCLIEffortLevels, ", "))
 		return nil
 	}
-	settings := saved.Settings
-	settings.ReasoningEffort = target
-	if err := client.SetSessionSettings(ctx, sessionID, settings); err != nil {
+	settings, err := client.ModifySessionSettings(ctx, sessionID, func(s *core.SessionSettings) error { s.ReasoningEffort = target; return nil })
+	if err != nil {
 		fmt.Fprintf(stderr, "error: set reasoning effort: %v\n", err)
 		return nil
 	}

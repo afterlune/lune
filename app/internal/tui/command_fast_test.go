@@ -79,6 +79,15 @@ func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 	if err != nil || !saved.Settings.FastMode {
 		t.Fatalf("Fast was not applied to the draft session: %v", err)
 	}
+	// A different client changed this very session while the old picker was open.
+	if _, err := settings.ApplyModelProfile(ctx, client, m.sessionID, "deepseek"); err != nil {
+		t.Fatal(err)
+	}
+	m.handleSlashCommand("/fast on")
+	stale, err := client.GetSession(ctx, m.sessionID)
+	if err != nil || stale.Settings.FastMode || stale.Settings.ModelProfile != "deepseek" {
+		t.Fatal("stale Fast crossed a model change", err)
+	}
 	m.handleSlashCommand("/model deepseek")
 	saved, err = client.GetSession(ctx, m.sessionID)
 	if err != nil || saved.Settings.FastMode || hasCompletion() {

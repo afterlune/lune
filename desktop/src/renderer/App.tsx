@@ -2082,50 +2082,35 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const changeModel = async (profile: string) => changeSettings({ modelProfile: profile })
-  const changeSettings = async (settings: Partial<SessionSummary['settings']>) => {
-    const currentId = activeSessionIdRef.current || activeSessionId
-    const latestSession =
-      activeSessionRef.current?.id === currentId
-        ? activeSessionRef.current
-        : (activeSession?.id === currentId
-            ? activeSession
-            : (sessionsRef.current.find((item) => item.id === currentId) ?? null))
-    if (!client || !currentId || !latestSession) return
-    const targetSessionId = currentId
-    const previousSettings = latestSession.settings
-    const nextSettings = { ...previousSettings, ...settings }
-    const selecting = settings.modelProfile !== undefined
-    const optimisticSession: SessionSummary = { ...latestSession, settings: nextSettings, roles: selecting ? undefined : latestSession.roles }
-    activeSessionRef.current = optimisticSession
-    setActiveSession((prev) => (prev && prev.id === targetSessionId ? optimisticSession : prev))
-    setSessions((items) => {
-      const next = items.map((item) => (item.id === targetSessionId ? { ...item, settings: nextSettings } : item))
-      sessionsRef.current = next
-      return next
-    })
-    try {
-      const remote = remotePreferenceKey()
-      const effortOnly = !selecting && settings.reasoningEffort !== undefined
-      const result = await client.request<{ notice?: string }>('session.setSettings', {
-        sessionId: targetSessionId, settings: nextSettings, selectModel: selecting,
-        rememberModel: !remote && selecting, rememberEffort: !remote && effortOnly,
+  const settingWrites = useRef(Promise.resolve())
+  const changeSettings = (settings: Pick<Partial<SessionSummary['settings']>, 'modelProfile' | 'reasoningEffort'>) => {
+    const id = activeSessionIdRef.current || activeSessionId
+    if (!client || !id) return
+    const remote = remotePreferenceKey()
+    const write = async () => {
+      if (clientRef.current !== client) return
+      const selecting = settings.modelProfile !== undefined
+      const effort = settings.reasoningEffort !== undefined
+      const result = await client.request<Pick<SessionSummary, 'settings' | 'roles'> & { notice?: string }>('session.setSettings', {
+        sessionId: id, settings, rememberModel: !remote && selecting, rememberEffort: !remote && effort,
       })
-      if (result?.notice && clientRef.current === client) setActionError(result.notice)
-      if (remote && (selecting || effortOnly)) {
-        saveLastSessionSettings(remote, selecting ? { modelProfile: nextSettings.modelProfile } : { reasoningEffort: nextSettings.reasoningEffort })
-      }
-    } catch (error) {
-      if (activeSessionRef.current?.id === targetSessionId && activeSessionRef.current.settings === nextSettings) {
-        activeSessionRef.current = { ...activeSessionRef.current, settings: previousSettings, roles: latestSession.roles }
-      }
-      setActiveSession((prev) => (prev && prev.id === targetSessionId && prev.settings === nextSettings ? { ...prev, settings: previousSettings, roles: latestSession.roles } : prev))
-      setSessions((items) => {
-        const next = items.map((item) => (item.id === targetSessionId && item.settings === nextSettings ? { ...item, settings: previousSettings } : item))
-        sessionsRef.current = next
-        return next
+      if (remote) saveLastSessionSettings(remote, {
+        modelProfile: selecting ? result.settings.modelProfile : undefined,
+        reasoningEffort: effort ? result.settings.reasoningEffort ?? '' : undefined,
       })
-      setActionError(errorMessage(error))
+      if (clientRef.current !== client) return
+      const apply = (s: SessionSummary) => s.id === id ? { ...s, settings: result.settings, roles: result.roles } : s
+      if (activeSessionRef.current?.id === id) {
+        activeSessionRef.current = apply(activeSessionRef.current)
+        setActiveSession(prev => prev && apply(prev))
+        if (result.notice) setActionError(result.notice)
+      }
+      setSessions(items => items.map(apply))
     }
+    settingWrites.current = settingWrites.current.then(write).catch(error => {
+      if (clientRef.current === client && activeSessionIdRef.current === id) setActionError(errorMessage(error))
+    })
+    return settingWrites.current
   }
   useEffect(() => {
     if (!webConfigReconnectPending) return

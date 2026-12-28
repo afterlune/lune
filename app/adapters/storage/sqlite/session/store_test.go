@@ -152,7 +152,7 @@ func TestFieldUpdatesPreserveSessionMetadata(t *testing.T) {
 	if err := store.Create(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateSettings(ctx, "one", "workspace", json.RawMessage(`{"model_profile":"review"}`)); err != nil {
+	if err := store.ModifySettings(ctx, "one", "workspace", replaceTestSettings(json.RawMessage(`{"model_profile":"review"}`))); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateHistory(ctx, "one", "workspace", json.RawMessage(`["second"]`)); err != nil {
@@ -450,7 +450,7 @@ func TestUsageMutationPreservesCurrentConversation(t *testing.T) {
 			if err := store.modifyFields(t.Context(), stale.ID, stale.Workspace, usageFields, func(json.RawMessage) (json.RawMessage, error) { return stale.Data, nil }); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.UpdateSettings(t.Context(), stale.ID, stale.Workspace, json.RawMessage(`{"model_profile":"review"}`)); err != nil {
+			if err := store.ModifySettings(t.Context(), stale.ID, stale.Workspace, replaceTestSettings(json.RawMessage(`{"model_profile":"review"}`))); err != nil {
 				t.Fatal(err)
 			}
 			latest, err := store.Get(t.Context(), stale.ID, stale.Workspace)

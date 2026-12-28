@@ -43,7 +43,7 @@ func TestFieldMutationsAcrossStoresPreserveIndependentOwners(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if err := store.UpdateSettings(t.Context(), "s", "w", json.RawMessage(`{"model":"test"}`)); err != nil {
+				if err := store.ModifySettings(t.Context(), "s", "w", replaceTestSettings(json.RawMessage(`{"model":"test"}`))); err != nil {
 					t.Error(err)
 					return
 				}
@@ -70,7 +70,7 @@ func TestFieldMutationsAcrossStoresPreserveIndependentOwners(t *testing.T) {
 	if _, err := a.db.ExecContext(t.Context(), `DELETE FROM sessions WHERE id='s'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.UpdateSettings(t.Context(), "s", "w", json.RawMessage(`{}`)); err == nil {
+	if err := b.ModifySettings(t.Context(), "s", "w", replaceTestSettings(json.RawMessage(`{}`))); err == nil {
 		t.Fatal("deleted session resurrected")
 	}
 }
@@ -85,7 +85,7 @@ func TestFieldUpdatesPreserveJSONTypesAndRollbackInvalidMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{`"plain string"`, `true`, `3.5`, `null`, `[1,"two"]`, `{"nested":false}`} {
-		if err := store.UpdateSettings(t.Context(), "s", "w", json.RawMessage(raw)); err != nil {
+		if err := store.ModifySettings(t.Context(), "s", "w", replaceTestSettings(json.RawMessage(raw))); err != nil {
 			t.Fatal(err)
 		}
 		saved, err := store.Get(t.Context(), "s", "w")
@@ -188,5 +188,11 @@ func TestUsageNotificationFailureRollsBack(t *testing.T) {
 	}
 	if records, err := s.RecoverySnapshot(ctx, "s"); err != nil || records.Reservations["e"] != (storage.ReservationCounts{Reserved: 1, Settled: 1, Tokens: 20}) {
 		t.Fatal(err, records.Reservations)
+	}
+}
+
+func replaceTestSettings(value json.RawMessage) func(json.RawMessage) (json.RawMessage, error) {
+	return func(json.RawMessage) (json.RawMessage, error) {
+		return json.Marshal(map[string]json.RawMessage{storage.FieldSettings: value})
 	}
 }

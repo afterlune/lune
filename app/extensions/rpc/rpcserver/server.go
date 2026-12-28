@@ -130,8 +130,9 @@ func (d defaultGoalController) ClearGoal(ctx context.Context, sessionID string) 
 // SessionPreferences is installed by a local interactive host only. No
 // permission, credential or remote workspace preference crosses this boundary.
 type SessionPreferences struct {
-	Load func() (core.SessionSettings, string, error)
-	Save func(profile, effort string) error
+	Load        func() (core.SessionSettings, string, error)
+	SelectModel func(profile string) error
+	SetEffort   func(effort string) error
 }
 
 type ServerOptions struct {
@@ -179,7 +180,7 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	if client == nil {
 		return nil, errors.New("core is required")
 	}
-	if p := options.Preferences; p != nil && (p.Load == nil || p.Save == nil) {
+	if p := options.Preferences; p != nil && (p.Load == nil || p.SelectModel == nil || p.SetEffort == nil) {
 		return nil, errors.New("incomplete session preferences")
 	}
 	workspaceInfo, err := os.Stat(client.Workspace())

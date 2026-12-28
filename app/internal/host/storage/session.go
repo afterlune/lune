@@ -270,7 +270,8 @@ type SessionData interface {
 	ListPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]Snapshot, error)
 	ListIndex(ctx context.Context, workspace string, includeArchived bool) ([]IndexEntry, error)
 
-	UpdateSettings(ctx context.Context, id, workspace string, settings json.RawMessage) error
+	// ModifySettings serializes a pure update of the settings field with every other session writer.
+	ModifySettings(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 
 	ResetTaskUsage(ctx context.Context, id, workspace string) error
 

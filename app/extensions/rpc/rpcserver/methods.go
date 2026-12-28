@@ -52,13 +52,51 @@ type sessionSettings struct {
 	AutoCompactThreshold *float64 `json:"autoCompactThreshold,omitempty"`
 }
 
-func (s sessionSettings) coreSettings() core.SessionSettings {
-	return core.SessionSettings{
-		ModelProfile: s.ModelProfile, ReasoningEffort: s.ReasoningEffort,
-		PermissionMode: stringValue(s.PermissionMode),
-		ContextWindow:  s.ContextWindow, ReserveOutputTokens: s.ReserveOutputTokens,
-		AutoCompact: s.AutoCompact, AutoCompactThreshold: s.AutoCompactThreshold,
+// An omitted field leaves its owner untouched. Null clears an optional
+// context override; an empty reasoning effort explicitly selects Auto.
+type settingsChange struct {
+	ModelProfile         *string         `json:"modelProfile"`
+	ReasoningEffort      *string         `json:"reasoningEffort"`
+	PermissionMode       *string         `json:"permissionMode"`
+	ContextWindow        json.RawMessage `json:"contextWindow"`
+	ReserveOutputTokens  json.RawMessage `json:"reserveOutputTokens"`
+	AutoCompact          json.RawMessage `json:"autoCompact"`
+	AutoCompactThreshold json.RawMessage `json:"autoCompactThreshold"`
+}
+
+func (p settingsChange) apply(s *core.SessionSettings) error {
+	if p.ModelProfile != nil {
+		if err := subagent.SelectModel(s, *p.ModelProfile); err != nil {
+			return err
+		}
 	}
+	if p.ReasoningEffort != nil {
+		s.ReasoningEffort = *p.ReasoningEffort
+	}
+	if p.PermissionMode != nil {
+		s.PermissionMode = *p.PermissionMode
+	}
+	if len(p.ContextWindow) > 0 {
+		if err := json.Unmarshal(p.ContextWindow, &s.ContextWindow); err != nil {
+			return err
+		}
+	}
+	if len(p.ReserveOutputTokens) > 0 {
+		if err := json.Unmarshal(p.ReserveOutputTokens, &s.ReserveOutputTokens); err != nil {
+			return err
+		}
+	}
+	if len(p.AutoCompact) > 0 {
+		if err := json.Unmarshal(p.AutoCompact, &s.AutoCompact); err != nil {
+			return err
+		}
+	}
+	if len(p.AutoCompactThreshold) > 0 {
+		if err := json.Unmarshal(p.AutoCompactThreshold, &s.AutoCompactThreshold); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func summarizeSession(session core.Session) sessionSummary {
@@ -294,59 +332,47 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return map[string]bool{"updated": true}, nil
 	case "session.setSettings":
 		var params struct {
-			SelectModel    bool            `json:"selectModel"`
-			RememberEffort bool            `json:"rememberEffort"`
-			RememberModel  bool            `json:"rememberModel"`
 			SessionID      string          `json:"sessionId"`
-			Settings       sessionSettings `json:"settings"`
+			Settings       *settingsChange `json:"settings"`
+			RememberModel  bool            `json:"rememberModel"`
+			RememberEffort bool            `json:"rememberEffort"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		settings := params.Settings.coreSettings()
-		current, getErr := c.server.core.GetSession(c.ctx, params.SessionID)
-		if getErr != nil {
-			return nil, applicationError(getErr)
+		patch := params.Settings
+		if patch == nil || params.RememberModel && patch.ModelProfile == nil || params.RememberEffort && patch.ReasoningEffort == nil {
+			return nil, &rpcError{Code: -32602, Message: "missing settings change"}
 		}
-		settings.Extensions = current.Settings.Extensions
-		settings.FastMode = current.Settings.FastMode && settings.ModelProfile == current.Settings.ModelProfile
-		if settings.ModelProfile != "" && (params.SelectModel || params.RememberModel || settings.ModelProfile != current.Settings.ModelProfile) {
-			orch, err := subagent.OrchestratorFromSession(settings)
+		if patch.PermissionMode != nil {
+			mode, err := c.server.checkedPermissionMode(*patch.PermissionMode, c.server.maxPermissionMode)
 			if err != nil {
-				return nil, applicationError(err)
+				return nil, err
 			}
-			if orch.Enabled {
-				orch.Enabled = false
-				if err := subagent.SetOrchestratorOnSession(&settings, orch); err != nil {
-					return nil, applicationError(err)
-				}
-			}
+			value := string(mode)
+			patch.PermissionMode = &value
 		}
-		if params.Settings.PermissionMode == nil {
-			settings.PermissionMode = current.Settings.PermissionMode
-		}
-		if params.Settings.PermissionMode != nil && settings.PermissionMode != "" {
-			mode, modeErr := c.server.checkedPermissionMode(settings.PermissionMode, c.server.maxPermissionMode)
-			if modeErr != nil {
-				return nil, modeErr
-			}
-			settings.PermissionMode = string(mode)
-		}
-		if err := c.server.core.SetSessionSettings(c.ctx, params.SessionID, settings); err != nil {
+		saved, err := c.server.core.ModifySessionSettings(c.ctx, params.SessionID, patch.apply)
+		if err != nil {
 			return nil, applicationError(err)
 		}
-		if p := c.server.preferences; (params.RememberModel || params.RememberEffort) && p != nil {
-			profile := ""
+		summary := summarizeSession(core.Session{Settings: saved})
+		result := map[string]any{"updated": true, "settings": summary.Settings, "roles": summary.Roles}
+		if p := c.server.preferences; p != nil {
+			// A workspace preference is a separate commit. Failure cannot undo
+			// the session update or justify restoring a stale local snapshot.
+			var prefErr error
 			if params.RememberModel {
-				profile = settings.ModelProfile
+				prefErr = p.SelectModel(saved.ModelProfile)
 			}
-			if err := p.Save(profile, settings.ReasoningEffort); err != nil {
-				// Session and workspace preferences have separate stores. Never undo
-				// a committed session change when saving the future default fails.
-				return map[string]any{"updated": true, "notice": "Session updated, but the workspace preference could not be saved."}, nil
+			if params.RememberEffort {
+				prefErr = errors.Join(prefErr, p.SetEffort(saved.ReasoningEffort))
+			}
+			if prefErr != nil {
+				result["notice"] = "Session updated, but the workspace preference could not be saved."
 			}
 		}
-		return map[string]bool{"updated": true}, nil
+		return result, nil
 	case "session.setArchived":
 		var params struct {
 			SessionID string `json:"sessionId"`

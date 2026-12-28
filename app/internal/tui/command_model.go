@@ -255,22 +255,25 @@ func (m *tuiModel) savePermissionPair(normal, plan core.PermissionMode, setNorma
 		if setPlan {
 			m.pendingPlanPermission = plan
 		}
-	} else if err := m.mutateSessionSettings(func(s *core.SessionSettings) {
+	} else if err := m.mutateSessionSettings(func(s *core.SessionSettings) error {
 		if setNormal {
 			s.PermissionMode = string(normal)
 		}
 		if setPlan {
 			var err error
 			s.Extensions, err = workflowplan.SetPreferredPermissionMode(s.Extensions, plan)
-			if err != nil {
-				m.addSystemEntry("Failed to save permissions: " + err.Error())
-				return
-			}
+			return err
 		}
+		return nil
 	}); err != nil {
 		m.addSystemEntry("Failed to save permissions: " + err.Error())
 		return
 	}
-	m.permissionMode, m.planPermission = normal, plan
-	m.addSystemEntry(fmt.Sprintf("Normal · %s   Plan · %s", normal, plan))
+	if setNormal {
+		m.permissionMode = normal
+	}
+	if setPlan {
+		m.planPermission = plan
+	}
+	m.addSystemEntry(fmt.Sprintf("Normal · %s   Plan · %s", m.permissionMode, m.planPermission))
 }

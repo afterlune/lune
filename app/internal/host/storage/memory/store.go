@@ -424,15 +424,14 @@ func (s *SessionStore) TaskHeaders(ctx context.Context, workspace string) ([]sto
 	return out, nil
 }
 
-func (s *SessionStore) UpdateSettings(_ context.Context, id, workspace string, settings json.RawMessage) error {
+func (s *SessionStore) ModifySettings(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error {
-		if !json.Valid(settings) {
-			return errors.New("settings must be valid JSON")
-		}
-		m[storage.FieldSettings] = cloneRaw(settings)
-		return nil
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.mutateSessionMapLocked(id, workspace, true, func(fields map[string]json.RawMessage) error {
+		return mutateFieldsInMap(fields, []string{storage.FieldSettings}, mutate)
 	})
 }
 

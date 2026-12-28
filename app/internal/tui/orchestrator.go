@@ -2,8 +2,10 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -138,8 +140,19 @@ func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 		m.addSystemEntry("No model profiles")
 		return m, nil
 	}
-	if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil {
+	if m.sessionID != "" {
+		saved, err := m.client.SessionMetadata(context.Background(), m.sessionID)
+		if err != nil {
+			m.addSystemEntry("Cannot load session settings: " + err.Error())
+			return m, nil
+		}
 		p.session = saved.Settings
+		p.initial, err = subagent.OrchestratorFromSession(saved.Settings)
+		if err != nil {
+			m.addSystemEntry("Cannot load roles: " + err.Error())
+			return m, nil
+		}
+		p.draft = p.initial
 	}
 	if p.draft.Planning.Profile == "" {
 		for _, profile := range p.profiles {
@@ -472,7 +485,7 @@ func (p *orchestratorPicker) compactLabel(role subagent.RoleModel) (string, bool
 func (m *tuiModel) applyOrchestrator(enable bool) {
 	next := m.orchestratorPicker.draft
 	if !enable {
-		next = m.orchestrator
+		next = m.orchestratorPicker.initial
 	}
 	next.Enabled = enable
 	if m.taskBusy() || m.hasPausedTask() {
@@ -487,7 +500,16 @@ func (m *tuiModel) applyOrchestrator(enable bool) {
 			}
 		}
 	}
-	if err := m.mutateSessionSettings(func(s *core.SessionSettings) { _ = subagent.SetOrchestratorOnSession(s, next) }); err != nil {
+	if err := m.mutateSessionSettings(func(s *core.SessionSettings) error {
+		current, err := subagent.OrchestratorFromSession(*s)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, m.orchestratorPicker.initial) {
+			return errors.New("role presets changed, reopen the editor")
+		}
+		return subagent.SetOrchestratorOnSession(s, next)
+	}); err != nil {
 		m.addSystemEntry("Could not update Orchestrator: " + err.Error())
 		return
 	}

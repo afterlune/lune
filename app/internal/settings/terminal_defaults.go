@@ -11,8 +11,7 @@ import (
 const DefaultReasoningEffort = "max"
 
 type sessionSettingsClient interface {
-	GetSession(context.Context, string) (core.Session, error)
-	SetSessionSettings(context.Context, string, core.SessionSettings) error
+	ModifySessionSettings(context.Context, string, func(*core.SessionSettings) error) (core.SessionSettings, error)
 }
 
 // FindProfile resolves an exact profile ID first. Model names alone cannot
@@ -46,24 +45,7 @@ func FindModelChoice(profiles []core.ModelOption, name string) (core.ModelOption
 
 // ApplyModelProfile selects a single model without discarding role presets.
 func ApplyModelProfile(ctx context.Context, client sessionSettingsClient, sessionID, profile string) (core.SessionSettings, error) {
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		return core.SessionSettings{}, err
-	}
-	next := saved.Settings
-	if next.ModelProfile != profile {
-		next.FastMode = false
-	}
-	orch, err := subagent.OrchestratorFromSession(next)
-	if err != nil {
-		return core.SessionSettings{}, err
-	}
-	if orch.Enabled {
-		orch.Enabled = false
-		if err := subagent.SetOrchestratorOnSession(&next, orch); err != nil {
-			return core.SessionSettings{}, err
-		}
-	}
-	next.ModelProfile = profile
-	return next, client.SetSessionSettings(ctx, sessionID, next)
+	return client.ModifySessionSettings(ctx, sessionID, func(s *core.SessionSettings) error {
+		return subagent.SelectModel(s, profile)
+	})
 }

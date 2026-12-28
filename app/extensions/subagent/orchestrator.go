@@ -307,3 +307,25 @@ func MergeRoleChanges(current, before, after OrchestratorSettings) OrchestratorS
 	}
 	return current
 }
+
+// SelectModel deactivates roles without discarding the user's presets.
+func SelectModel(s *core.SessionSettings, profile string) error {
+	if profile == "" {
+		return errors.New("model profile is required")
+	}
+	orch, err := OrchestratorFromSession(*s)
+	if err != nil {
+		return err
+	}
+	if orch.Enabled {
+		orch.Enabled = false
+		if err := SetOrchestratorOnSession(s, orch); err != nil {
+			return err
+		}
+	}
+	if s.ModelProfile != profile {
+		s.FastMode = false
+	}
+	s.ModelProfile = profile
+	return nil
+}

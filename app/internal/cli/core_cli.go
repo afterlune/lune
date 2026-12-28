@@ -60,7 +60,7 @@ type cliCore interface {
 	ListModelProfiles() []core.ModelOption
 	DefaultModelProfile() string
 	ModelForSession(context.Context, string) string
-	SetSessionSettings(context.Context, string, core.SessionSettings) error
+	ModifySessionSettings(context.Context, string, func(*core.SessionSettings) error) (core.SessionSettings, error)
 	MCPServers() []mcp.ServerStatus
 	EnableMCPServer(string) error
 	DisableMCPServer(string) error

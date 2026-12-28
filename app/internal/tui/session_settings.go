@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"github.com/afterlune/lune/app/extensions/subagent"
+	core "github.com/afterlune/lune/app/internal/host"
 
 	"github.com/afterlune/lune/app/internal/settings"
 )
@@ -10,13 +12,18 @@ import (
 // A bound session must accept the change before we remember it.
 func (m *tuiModel) selectModelProfile(profile string) error {
 	if m.sessionID != "" {
-		if _, err := settings.ApplyModelProfile(context.Background(), m.client, m.sessionID, profile); err != nil {
+		saved, err := settings.ApplyModelProfile(context.Background(), m.client, m.sessionID, profile)
+		if err != nil {
 			return err
 		}
+		if err := m.adoptSettings(saved); err != nil {
+			return err
+		}
+	} else {
+		m.orchestrator.Enabled = false
+		m.setProfile(profile)
+		m.refreshMainContextWindow()
 	}
-	m.orchestrator.Enabled = false
-	m.setProfile(profile)
-	m.refreshMainContextWindow()
 	m.remember(func(p settings.WorkspaceDefaults) error { return p.SelectModel(profile) })
 	return nil
 }
@@ -33,4 +40,15 @@ func (m *tuiModel) setProfile(profile string) {
 			break
 		}
 	}
+}
+
+func (m *tuiModel) adoptSettings(saved core.SessionSettings) error {
+	roles, err := subagent.OrchestratorFromSession(saved)
+	if err != nil {
+		return err
+	}
+	m.setProfile(saved.ModelProfile)
+	m.fastMode, m.reasoningEffort, m.orchestrator = saved.FastMode, saved.ReasoningEffort, roles
+	m.refreshMainContextWindow()
+	return nil
 }

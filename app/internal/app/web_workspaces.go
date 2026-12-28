@@ -334,12 +334,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 			draft, err := choice.Draft()
 			return draft, notice, err
 		},
-		Save: func(profile, effort string) error {
-			if profile != "" {
-				return prefs.SelectModel(profile)
-			}
-			return prefs.SetEffort(effort)
-		},
+		SelectModel: prefs.SelectModel, SetEffort: prefs.SetEffort,
 	}
 	if mcpRT != nil {
 		mcpCtrl.MCP = mcpRT
