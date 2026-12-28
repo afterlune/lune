@@ -43,10 +43,19 @@ type DerivedTurn struct {
 // SubmitDerivedTurn commits the target snapshot, first turn, queued event
 // and source-scoped receipt together. Only new admissions start a worker.
 func (c *Core) SubmitDerivedTurn(ctx context.Context, source Session, request TurnRequest, opts DerivedTurn) (TurnSubmission, error) {
-	if c == nil || ctx == nil || source.ID == "" || request.SubmissionID == "" || len(request.SubmissionDigest) == 0 {
+	if c == nil || ctx == nil || request.SubmissionID == "" || len(request.SubmissionDigest) == 0 {
 		return TurnSubmission{}, errors.New("source and submission identity required")
 	}
 	admission := submitOptions{mode: StartIfIdle, source: &storage.TurnSource{SessionID: source.ID, Workspace: c.workspace, UpdatedAt: source.UpdatedAt, RequireIdle: opts.Analysis == nil}}
+	if source.ID == "" {
+		if !opts.NewSession || opts.Analysis == nil || opts.Analysis.Kind != "review" || opts.Analysis.SourceSessionID != "" || opts.Analysis.SourceExecutionID != "" {
+			return TurnSubmission{}, errors.New("a source session is required")
+		}
+		admission.draft = &source.Settings
+		admission.source.Draft = true
+		source.ID = storage.DraftScope(c.workspace)
+		admission.source.SessionID = source.ID
+	}
 	if opts.NewSession {
 		admission.target = &opts
 	} else if opts.Analysis != nil {
@@ -85,6 +94,7 @@ type submitOptions struct {
 	wait                  bool
 	source                *storage.TurnSource
 	target                *DerivedTurn
+	draft                 *SessionSettings
 	replacementHistory    json.RawMessage
 	expectedHistoryDigest string
 	replacedUserTurns     int
@@ -158,6 +168,10 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 			request.PermissionMode = c.PermissionMode()
 		}
 	}
+	request.PermissionLimit, err = c.limitAnalysis(saved, request.PermissionLimit)
+	if err != nil {
+		return storedTurnRequest{}, err
+	}
 	mode, err := c.restrictPermissions(request.PermissionLimit, string(request.PermissionMode))
 	if err != nil {
 		return storedTurnRequest{}, err
@@ -213,38 +227,9 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if len(opts.replacementHistory) > 0 && (mode != StartIfIdle || opts.expectedHistoryDigest == "" || opts.replacedUserTurns <= 0) {
 		return TurnSubmission{}, nil, errors.New("history replacement requires an idle start and a current history preview")
 	}
-	saved, err := c.sessionHeader(ctx, sessionID)
+	saved, err := c.admissionSession(ctx, sessionID, request, opts)
 	if err != nil {
 		return TurnSubmission{}, nil, err
-	}
-	if source := opts.source; source != nil {
-		if !saved.UpdatedAt.Equal(source.UpdatedAt) {
-			return TurnSubmission{}, nil, storage.ErrSourceChanged
-		}
-		if saved.Delegation != nil {
-			return TurnSubmission{}, nil, errManagedChild
-		}
-		if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
-			return TurnSubmission{}, nil, err
-		}
-		if spec := opts.target; spec != nil {
-			settings := saved.Settings
-			if a := spec.Analysis; a != nil {
-				if (a.Kind != "review" && a.Kind != "diagnosis") || a.SourceSessionID != saved.ID || len(a.EvidenceDigest) != 64 || request.PermissionMode == "" {
-					return TurnSubmission{}, nil, errors.New("invalid analysis metadata")
-				}
-				settings.PermissionMode = string(request.PermissionMode)
-			}
-			saved, err = c.prepareSession(nil, settings, nil)
-			if err != nil {
-				return TurnSubmission{}, nil, err
-			}
-			saved.Title = spec.Title
-			if spec.Analysis != nil {
-				a := *spec.Analysis
-				saved.Analysis = &a
-			}
-		}
 	}
 	stored, err := c.prepareSessionTurn(saved, request)
 	if err != nil {
@@ -273,8 +258,10 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return TurnSubmission{}, nil, err
 	}
 	defer c.sessionOps.Done()
-	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
-		return TurnSubmission{}, nil, err
+	if opts.draft == nil {
+		if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
+			return TurnSubmission{}, nil, err
+		}
 	}
 	if mode == SteerInput {
 		stored.SteerParentExecutionID, err = c.steeringTarget(ctx, sessionID, stored)
@@ -418,4 +405,74 @@ func (c *Core) registerWaiter(sessionID, id string, w chan error) {
 		return
 	}
 	c.tasks.ensure(sessionID).registerWaiter(id, w)
+}
+
+func (c *Core) admissionSession(ctx context.Context, id string, req TurnRequest, opts submitOptions) (Session, error) {
+	var source Session
+	var err error
+	if opts.draft != nil {
+		source.Settings, err = c.normalizeSessionSettings(*opts.draft)
+	} else {
+		source, err = c.sessionHeader(ctx, id)
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	if opts.source == nil {
+		return source, nil
+	}
+	if !opts.source.Draft {
+		if !source.UpdatedAt.Equal(opts.source.UpdatedAt) {
+			return Session{}, storage.ErrSourceChanged
+		}
+		if source.Delegation != nil {
+			return Session{}, errManagedChild
+		}
+		if err := c.verifySessionWorkspaceIdentity(source); err != nil {
+			return Session{}, err
+		}
+	}
+	spec := opts.target
+	if spec == nil {
+		return source, nil
+	}
+	settings := source.Settings
+	if a := spec.Analysis; a != nil {
+		if (a.Kind != "review" && a.Kind != "diagnosis") || a.SourceSessionID != source.ID || len(a.EvidenceDigest) != 64 {
+			return Session{}, errors.New("invalid analysis metadata")
+		}
+		settings.PermissionMode = string(req.PermissionMode)
+		if err := c.checkAnalysisPermission(settings.PermissionMode); err != nil {
+			return Session{}, err
+		}
+	}
+	target, err := c.prepareSession(nil, settings, nil)
+	if err != nil {
+		return Session{}, err
+	}
+	target.Title = spec.Title
+	if spec.Analysis != nil {
+		a := *spec.Analysis
+		target.Analysis = &a
+	}
+	return target, nil
+}
+
+func (c *Core) checkAnalysisPermission(name string) error {
+	mode, ok := c.PermissionProvider().Resolve(name)
+	if !ok || mode.WriteWorkspace || mode.Unrestricted {
+		return errors.New("analysis sessions require read-only permissions")
+	}
+	return nil
+}
+
+func (c *Core) limitAnalysis(saved Session, limit PermissionMode) (PermissionMode, error) {
+	if saved.Analysis == nil {
+		return limit, nil
+	}
+	mode := saved.Settings.PermissionMode
+	if err := c.checkAnalysisPermission(mode); err != nil {
+		return "", err
+	}
+	return c.restrictPermissions(limit, mode)
 }

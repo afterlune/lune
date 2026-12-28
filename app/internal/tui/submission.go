@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/filelock"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // This is a client draft, never a second execution queue. Keep only user
@@ -29,7 +30,10 @@ type pendingSubmission struct {
 }
 
 func (m *tuiModel) stageSubmission(p *pendingSubmission) error {
-	p.ID, p.Source = rand.Text(), m.sessionID
+	p.ID = rand.Text()
+	if p.Source == "" {
+		p.Source = m.sessionID
+	}
 	if m.pendingDir == "" {
 		return nil
 	}
@@ -153,6 +157,9 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 				target = sub.SessionID
 			}
 			p.Text, p.PlanExecution = "", ""
+		}
+		if !found && target == storage.DraftScope(c.Workspace()) {
+			return p, "", problem
 		}
 		if _, err := c.SessionMetadata(ctx, target); err != nil {
 			p.release()

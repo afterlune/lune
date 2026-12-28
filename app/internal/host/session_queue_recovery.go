@@ -144,6 +144,10 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if len(executionOverride) == 1 {
 		request.Execution = mergeExecutionOptions(snap.executionDefaults, executionOverride[0])
 	}
+	permissionLimit, err = c.limitAnalysis(saved, permissionLimit)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
 	permissionLimit, err = c.restrictPermissions(permissionLimit, request.PermissionLimit, pending.PermissionOverride, request.PermissionOverride)
 	if err != nil {
 		return TurnSubmission{}, nil, err

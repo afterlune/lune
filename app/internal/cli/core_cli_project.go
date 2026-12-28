@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	core "github.com/afterlune/lune/app/internal/host"
+	review "github.com/afterlune/lune/app/extensions/workspacereview"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 	"github.com/afterlune/lune/app/internal/workspacereview"
 )
@@ -22,7 +22,7 @@ func handleCoreCLIDiff(workspace, line string, stdout, stderr io.Writer) {
 		name string
 		args []string
 	}{{"Unstaged changes", append([]string{"diff", "--no-ext-diff", "--no-textconv"}, pathArgs...)}, {"Staged changes", append([]string{"diff", "--cached", "--no-ext-diff", "--no-textconv"}, pathArgs...)}} {
-		out, err := workspacereview.RunGit(context.Background(), workspace, diff.args...)
+		out, err := review.RunGit(context.Background(), workspace, diff.args...)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: git %s: %s\n", diff.args[0], terminaltext.Sanitize(err.Error()))
 			return
@@ -36,26 +36,6 @@ func handleCoreCLIDiff(workspace, line string, stdout, stderr io.Writer) {
 		return
 	}
 	fmt.Fprintln(stdout, strings.Join(sections, "\n\n"))
-}
-
-func handleCoreCLIReview(runtime cliRuntime, workspace, line string, watchKeys keyEventWatcher, stdout, stderr io.Writer) error {
-	path := strings.TrimSpace(strings.TrimPrefix(line, "/review"))
-	materials, changed, err := workspacereview.CollectMaterials(workspace, path)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: prepare workspace review: %s\n", terminaltext.Sanitize(err.Error()))
-		return nil
-	}
-	if !changed {
-		fmt.Fprintln(stdout, "No text changes to review. Git-ignored and binary files are excluded.")
-		return nil
-	}
-	input, err := core.ParseTaskInput(workspacereview.Prompt(materials, path))
-	if err != nil {
-		fmt.Fprintf(stderr, "error: parse review request: %v\n", err)
-		return nil
-	}
-	result, callErr, interrupted := respondCoreWithKeys(context.Background(), runtime, workspace, core.TurnRequest{Input: input, PermissionMode: core.PermissionReadOnly}, watchKeys, stderr)
-	return printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted)
 }
 
 func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {

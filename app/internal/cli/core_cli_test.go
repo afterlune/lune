@@ -20,6 +20,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/mcp"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/rewind"
 	"github.com/afterlune/lune/app/internal/settings"
@@ -1446,7 +1447,7 @@ func TestCLIContext(t *testing.T) {
 
 }
 
-func TestCLIReviewSubmitsReadOnlyReviewIntoCurrentSession(t *testing.T) {
+func TestCLIReviewCreatesIndependentSession(t *testing.T) {
 	workspace := t.TempDir()
 	runCLITestGit(t, workspace, "init")
 	runCLITestGit(t, workspace, "config", "user.email", "cli-review@example.invalid")
@@ -1461,23 +1462,25 @@ func TestCLIReviewSubmitsReadOnlyReviewIntoCurrentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := &fakeCLICore{}
-	runtime, err := client.OpenSessionRuntime(context.Background(), "review-session")
+	p := &goalCLIProvider{}
+	client, err := core.New(core.Config{Workspace: workspace, ModelConfig: &publicmodel.Config{Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}}, Profiles: map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main"}, ModelProviders: map[string]publicmodel.Provider{"host": p}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer client.Shutdown(context.Background())
 	var stdout, stderr bytes.Buffer
-	if err := handleCoreCLIReview(runtime, workspace, "/review", nil, &stdout, &stderr); err != nil {
+	if err := runCoreChatLoop(coreCLIApplication{Core: client}, bufio.NewReader(strings.NewReader("/review\n/back\n/exit\n")), &stdout, &stderr, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.inputs) != 1 || client.inputs[0].PermissionMode != core.PermissionReadOnly {
-		t.Fatalf("review requests = %#v, want one read-only turn", client.inputs)
+	sessions, err := client.ListSessions(t.Context(), 10, false)
+	if err != nil || len(sessions) != 1 || sessions[0].Analysis == nil || sessions[0].Settings.PermissionMode != string(core.PermissionReadOnly) || sessions[0].Analysis.SourceSessionID != "" {
+		t.Fatalf("unexpected review sessions %d: %v, stderr %s", len(sessions), err, stderr.String())
 	}
-	if !strings.Contains(string(client.inputs[0].Input.Raw), "reviewed.txt") || !strings.Contains(string(client.inputs[0].Input.Raw), "after") {
-		t.Fatalf("review prompt does not contain changed file materials: %s", client.inputs[0].Input.Raw)
+	if !strings.Contains(string(sessions[0].History), "reviewed.txt") || !strings.Contains(string(sessions[0].History), "after") {
+		t.Fatal("missing changed file materials")
 	}
-	if !strings.Contains(stdout.String(), "reply") || stderr.Len() != 0 {
-		t.Fatalf("stdout=%q stderr=%q, want review response", stdout.String(), stderr.String())
+	if !strings.Contains(stdout.String(), "First round progress") || !strings.Contains(stdout.String(), "Returned without") || p.calls.Load() != 1 {
+		t.Fatal(stdout.String(), stderr.String())
 	}
 }
 

@@ -30,7 +30,7 @@ func resolveAnalysisMetadata(saved core.Session, kind string, requested core.Ana
 			return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: field.name + " does not match saved analysis metadata"}
 		}
 	}
-	if metadata.SourceSessionID == "" || metadata.ExecutionID == "" || len(metadata.EvidenceDigest) != 64 {
+	if metadata.Kind != "review" && metadata.SourceSessionID == "" || metadata.ExecutionID == "" || len(metadata.EvidenceDigest) != 64 {
 		return core.AnalysisMetadata{}, false, &rpcError{Code: -32603, Message: "saved analysis metadata is incomplete"}
 	}
 	return metadata, true, nil

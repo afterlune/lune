@@ -231,6 +231,10 @@ func (c *Core) ModifySessionSettings(ctx context.Context, id string, change func
 	var next SessionSettings
 	err := c.withSessionLock(id, func() error {
 		snap := c.currentConfig()
+		header, err := c.sessionHeader(ctx, id)
+		if err != nil {
+			return err
+		}
 		return c.sessions.ModifySettings(ctx, id, c.workspace, func(raw json.RawMessage) (json.RawMessage, error) {
 			var fields struct {
 				Settings SessionSettings `json:"settings"`
@@ -244,6 +248,11 @@ func (c *Core) ModifySessionSettings(ctx context.Context, id string, change func
 			normalized, err := c.normalizeSessionSettingsWithSnapshot(snap, fields.Settings)
 			if err != nil {
 				return nil, err
+			}
+			if header.Analysis != nil {
+				if err := c.checkAnalysisPermission(normalized.PermissionMode); err != nil {
+					return nil, err
+				}
 			}
 			fields.Settings = normalized
 			next = normalized

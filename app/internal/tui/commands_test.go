@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,10 +14,10 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/app/extensions/workspacereview"
 	"github.com/afterlune/lune/app/internal/filemention"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
-	"github.com/afterlune/lune/app/internal/workspacereview"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -197,28 +198,47 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 }
 
 func TestReviewCommand(t *testing.T) {
-	m := newTUIModel(nil, nil, "test-sess")
-	m.workspace = initReviewGitRepo(t)
-
-	// An empty worktree reports that there is nothing to review without requiring a runtime.
-	mod, cmd := m.handleSlashCommand("/review")
-	m = mod.(*tuiModel)
-	m = settleCommands(t, m, cmd, isReviewMaterials)
-	lastSys := m.entries[len(m.entries)-1].Text
-	if !strings.Contains(lastSys, "No text changes to review") {
-		t.Errorf("expected no-changes message, got: %s", lastSys)
-	}
-
-	// Changed workspaces need an active runtime before the model can review them.
-	if err := os.WriteFile(filepath.Join(m.workspace, "tracked.txt"), []byte("working tree change\n"), 0644); err != nil {
+	ws := initReviewGitRepo(t)
+	client, err := core.New(core.Config{Workspace: ws, ModelConfig: &publicmodel.Config{
+		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}}, Profiles: map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "executor"}}, DefaultProfile: "main"},
+		ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}, SessionSettingsResolver: testTurnResolver(t)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	mod, cmd = m.handleSlashCommand("/review")
-	m = mod.(*tuiModel)
-	m = settleCommands(t, m, cmd, isReviewMaterials)
-	lastSys = m.entries[len(m.entries)-1].Text
-	if !strings.Contains(lastSys, "active session runtime") {
-		t.Errorf("expected runtime requirement message, got: %s", lastSys)
+	defer client.Shutdown(context.Background())
+	m := newTUIModel(client, nil, "")
+	m.pendingDir = t.TempDir()
+	_, cmd := m.handleSlashCommand("/review")
+	m.Update(cmd())
+	if sessionCount(t, client) != 0 || !strings.Contains(m.entries[len(m.entries)-1].Text, "No text changes") {
+		t.Fatal("empty review created work")
+	}
+	if err := os.WriteFile(filepath.Join(ws, "tracked.txt"), []byte("working tree change\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m.input.composer.SetValue("source draft")
+	_, cmd = m.handleSlashCommand("/review")
+	msg := cmd().(analysisStartedMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	m.Update(msg)
+	if m.sessionID == "" || sessionCount(t, client) != 1 || m.permissionMode != core.PermissionReadOnly {
+		t.Fatal("expected independent read-only review", m.sessionID, m.permissionMode)
+	}
+	if _, err := m.runtime.WaitTurn(t.Context(), msg.target.Analysis.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := client.SessionMetadata(t.Context(), m.sessionID)
+	if err != nil || saved.Analysis == nil || saved.Analysis.SourceSessionID != "" {
+		t.Fatal("draft review has invalid source", err)
+	}
+	if err := client.SetSessionPermissionMode(t.Context(), m.sessionID, core.PermissionWorkspace); err == nil {
+		t.Fatal("review allowed writes")
+	}
+	m.handleSlashCommand("/back")
+	if m.sessionID != "" || m.input.composer.Value() != "source draft" {
+		t.Fatal("draft not restored")
 	}
 }
 

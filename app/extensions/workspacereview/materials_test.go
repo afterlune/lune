@@ -93,7 +93,7 @@ func TestRunGitReportsTimeout(t *testing.T) {
 	defer cancel()
 	<-ctx.Done()
 
-	if _, err := runGit(ctx, t.TempDir(), "status"); err == nil {
+	if _, err := RunGit(ctx, t.TempDir(), "status"); err == nil {
 		t.Fatal("expected a timeout error")
 	} else if !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("expected a timeout diagnostic, got %v", err)
@@ -102,7 +102,7 @@ func TestRunGitReportsTimeout(t *testing.T) {
 
 // TestRunGitSurfacesCommandFailures keeps the git stderr attached to the error.
 func TestRunGitSurfacesCommandFailures(t *testing.T) {
-	if _, err := runGit(context.Background(), t.TempDir(), "rev-parse", "--git-dir"); err == nil {
+	if _, err := RunGit(context.Background(), t.TempDir(), "rev-parse", "--git-dir"); err == nil {
 		t.Fatal("expected a failure outside a repository")
 	} else if !strings.Contains(err.Error(), "git rev-parse --git-dir") {
 		t.Fatalf("expected the failed command in the error, got %v", err)

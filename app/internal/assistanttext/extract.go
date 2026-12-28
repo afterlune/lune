@@ -68,3 +68,21 @@ func ContentText(content json.RawMessage, includeInputText bool) string {
 	}
 	return out.String()
 }
+
+type TranscriptItem struct {
+	Type    string          `json:"type"`
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
+func Transcript(raw json.RawMessage) []TranscriptItem {
+	var items []TranscriptItem
+	if json.Unmarshal(raw, &items) == nil {
+		return items
+	}
+	var wrapped struct {
+		Items []TranscriptItem `json:"items"`
+	}
+	_ = json.Unmarshal(raw, &wrapped)
+	return wrapped.Items
+}

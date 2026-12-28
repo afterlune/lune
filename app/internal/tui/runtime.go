@@ -292,10 +292,7 @@ func tickClock() tea.Cmd {
 
 // submitTurn initiates a model turn for user input.
 func (m *tuiModel) submitTurn(rawInput string) (tea.Model, tea.Cmd) {
-	return m.submitTurnWithOptions(rawInput, m.activePermission(), m.planMode, "")
-}
-
-func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.PermissionMode, planMode bool, command string) (tea.Model, tea.Cmd) {
+	permissionMode, planMode := m.activePermission(), m.planMode
 	if m.run.streamOffline {
 		return m, nil
 	}
@@ -341,11 +338,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		}
 	}
 
-	attachments := []filemention.Attachment(nil)
-	augmentedText := text
-	if command == "" {
-		attachments, augmentedText = filemention.Expand(text, m.workspace)
-	}
+	attachments, augmentedText := filemention.Expand(text, m.workspace)
 	var attachedLabels []string
 	for _, att := range attachments {
 		attachedLabels = append(attachedLabels, att.Label)
@@ -362,13 +355,9 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		Extensions:     workflowplan.TurnExtensions(planMode),
 		PermissionMode: permissionMode,
 	}
-	draft := text
-	if command != "" {
-		draft = command
-	}
-	pending, err := m.prepareInput(draft, &req, planMode)
+	pending, err := m.prepareInput(text, &req, planMode)
 	if err != nil {
-		m.input.composer.SetValue(draft)
+		m.input.composer.SetValue(text)
 		m.addSystemEntry("Could not save pending draft: " + err.Error())
 		return m, nil
 	}

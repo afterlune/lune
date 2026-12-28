@@ -3,9 +3,11 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"io"
 	"sort"
 	"strings"
@@ -285,6 +287,26 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		return nil
 	}
 
+	var backPlan bool
+	var backDraft *cliPermissions
+	bindAnalysis := func(target core.Session) error {
+		var next cliRuntime
+		if target.ID != "" {
+			opened, err := client.OpenSessionRuntime(ctx, target.ID)
+			if err != nil {
+				return err
+			}
+			next = opened
+		}
+		if runtime != nil {
+			_ = runtime.Close(context.Background())
+		}
+		runtime = next
+		sessionID, sessionTitle = target.ID, target.Title
+		permissions.bind(target)
+		permissions.plan, planMode = false, false
+		return nil
+	}
 	submitPrompt := func(text string) error {
 		if err := ensureSession(); err != nil {
 			fmt.Fprintf(stderr, "error: create session: %v\n", err)
@@ -504,14 +526,78 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				targetWorkspace = client.Workspace()
 			}
 			handleCoreCLIDiff(targetWorkspace, line, stdout, stderr)
-		case line == "/review" || strings.HasPrefix(line, "/review "):
-			targetWorkspace := workspace
-			if targetWorkspace == "" {
-				targetWorkspace = client.Workspace()
+		case line == "/review" || strings.HasPrefix(line, "/review ") || line == "/diagnose" || strings.HasPrefix(line, "/diagnose "):
+			app, ok := client.(coreCLIApplication)
+			if !ok {
+				fmt.Fprintln(stderr, "Analysis requires the local runtime.")
+				continue
 			}
-			if err := handleCoreCLIReview(runtime, targetWorkspace, line, watchKeys, stdout, stderr); err != nil {
+			req := analysis.Request{Kind: "review", SourceSessionID: sessionID, SubmissionID: rand.Text()}
+			if strings.HasPrefix(line, "/diagnose") {
+				req.Kind = "diagnosis"
+				req.SourceExecutionID = strings.TrimSpace(strings.TrimPrefix(line, "/diagnose"))
+			} else {
+				req.Path = strings.TrimSpace(strings.TrimPrefix(line, "/review"))
+				if sessionID == "" {
+					draft, err := pending.Draft()
+					if err != nil {
+						fmt.Fprintln(stderr, err)
+						continue
+					}
+					req.Draft = draft
+				}
+			}
+			svc := analysis.Service{Core: app.Core, Commands: app.commands, Limit: permissions.mode, NoInteractive: watchKeys == nil}
+			target, err := svc.Start(ctx, req)
+			if err != nil {
+				fmt.Fprintln(stderr, "error: start analysis:", err)
+				continue
+			}
+			if target.ID == "" {
+				fmt.Fprintln(stdout, "No text changes to review. Git-ignored and binary files are excluded.")
+				continue
+			}
+			backPlan = planMode
+			backDraft = nil
+			if sessionID == "" {
+				prior := *permissions
+				backDraft = &prior
+			}
+			if err := bindAnalysis(target); err != nil {
+				fmt.Fprintln(stderr, "error: open analysis:", target.ID, err)
+				continue
+			}
+			fmt.Fprintln(stdout, "Independent read-only analysis · /back to return")
+			res, callErr, interrupt := runCLIExecution(ctx, runtime, workspace, watchKeys, stderr, func(bool) (core.TurnSubmission, error) {
+				return core.TurnSubmission{ExecutionID: target.Analysis.ExecutionID}, nil
+			})
+			if err := printCoreTaskResult(stdout, stderr, res.Response, callErr, interrupt); err != nil {
 				return err
 			}
+		case line == "/back":
+			saved, err := client.GetSession(ctx, sessionID)
+			if err != nil || saved.Analysis == nil {
+				fmt.Fprintln(stderr, "Open a review or diagnosis first.")
+				continue
+			}
+			var target core.Session
+			if saved.Analysis.SourceSessionID != "" {
+				target, err = client.GetSession(ctx, saved.Analysis.SourceSessionID)
+				if err != nil {
+					fmt.Fprintln(stderr, "Source unavailable:", err)
+					continue
+				}
+			}
+			if err := bindAnalysis(target); err != nil {
+				fmt.Fprintln(stderr, "Source unavailable:", err)
+				continue
+			}
+			if sessionID == "" && backDraft != nil {
+				*permissions = *backDraft
+			}
+			permissions.plan, planMode = backPlan, backPlan
+			backDraft = nil
+			fmt.Fprintln(stdout, "Returned without submitting work.")
 		case line == "/mcp" || strings.HasPrefix(line, "/mcp "):
 			handleCoreCLIMCP(client, line, stdout, stderr)
 		case line == "/fork":

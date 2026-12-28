@@ -91,6 +91,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return taskRunSetup{}, err
 	}
+	ceiling, err := c.limitAnalysis(saved, PermissionMode(request.PermissionLimit))
+	if err != nil {
+		return taskRunSetup{}, err
+	}
+	request.PermissionLimit = string(ceiling)
 	settings := request.Settings
 	var prior checkpointSummary
 	if request.Resume {

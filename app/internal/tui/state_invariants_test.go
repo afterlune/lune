@@ -220,7 +220,7 @@ func TestDelayedSessionResultsAreIgnoredAfterReturningToSameSession(t *testing.T
 	m.Update(compactDoneMsg{sessionID: "session-a", bindingGeneration: oldGeneration, err: errors.New("stale compact")})
 	m.Update(approvalResolvedMsg{bindingGeneration: oldGeneration, approvalID: "stale", err: errors.New("stale approval")})
 	m.Update(goalActionMsg{sessionID: "session-a", bindingGeneration: oldGeneration, action: "pause", err: errors.New("stale goal")})
-	m.Update(reviewMaterialsMsg{bindingGeneration: oldGeneration, err: errors.New("stale review")})
+	m.Update(analysisStartedMsg{bindingGeneration: oldGeneration, err: errors.New("stale review")})
 	if !m.run.processing || !m.run.discardInFlight || m.run.runningExecution != "same-execution" || len(m.entries) != 0 {
 		t.Fatalf("a stale session result changed the current task: running=%v discard=%v execution=%q entries=%+v",
 			m.run.processing, m.run.discardInFlight, m.run.runningExecution, m.entries)

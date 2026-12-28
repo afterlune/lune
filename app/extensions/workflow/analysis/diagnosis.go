@@ -1,31 +1,16 @@
-package rpcserver
+package analysis
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/afterlune/lune/app/internal/assistanttext"
 	core "github.com/afterlune/lune/app/internal/host"
 )
-
-type taskDiagnosisStartParams struct {
-	SubmissionID      string `json:"submissionId"`
-	SourceSessionID   string `json:"sourceSessionId"`
-	SourceExecutionID string `json:"sourceExecutionId,omitempty"`
-}
-
-type taskDiagnosisStartResult struct {
-	Session           sessionSummary `json:"session"`
-	ExecutionID       string         `json:"executionId"`
-	SourceSessionID   string         `json:"sourceSessionId"`
-	SourceExecutionID string         `json:"sourceExecutionId,omitempty"`
-	EvidenceDigest    string         `json:"evidenceDigest"`
-}
 
 type diagnosisTranscriptItem struct {
 	Role string `json:"role"`
@@ -62,7 +47,7 @@ type diagnosisEvent struct {
 	Error         string `json:"error,omitempty"`
 }
 
-type diagnosisEvidence struct {
+type DiagnosisEvidence struct {
 	SourceSessionID   string                    `json:"sourceSessionId"`
 	SourceExecutionID string                    `json:"sourceExecutionId,omitempty"`
 	Runtime           any                       `json:"runtime"`
@@ -73,101 +58,15 @@ type diagnosisEvidence struct {
 	Omitted           string                    `json:"omitted,omitempty"`
 }
 
-func (c *connection) startTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
-	var params taskDiagnosisStartParams
-	if err := c.readParams(raw, &params); err != nil {
-		return nil, err
-	}
-	params.SourceSessionID = strings.TrimSpace(params.SourceSessionID)
-	params.SourceExecutionID = strings.TrimSpace(params.SourceExecutionID)
-	if params.SourceSessionID == "" {
-		return nil, &rpcError{Code: -32602, Message: "sourceSessionId is required"}
-	}
-	action := analysisAction{"diagnosis", params.SourceSessionID, params.SourceExecutionID, "", params.SubmissionID}
-	if prior, found, err := c.previousAnalysis(action); err != nil {
-		return nil, err
-	} else if found {
-		return diagnosisStarted(prior), nil
-	}
-	source, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID)
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	digest := sha256.Sum256(encoded)
-	prompt := taskDiagnosisPrompt(encoded, source.ID, params.SourceExecutionID)
-	metadata := core.AnalysisMetadata{
-		Kind: "diagnosis", SourceSessionID: source.ID, SourceExecutionID: params.SourceExecutionID,
-		EvidenceDigest: fmt.Sprintf("%x", digest),
-	}
-	target, err := c.startReadOnlyAnalysis(source, "Diagnosis · ", prompt, metadata, action)
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	return diagnosisStarted(target), nil
-}
-
-func diagnosisStarted(s sessionSummary) taskDiagnosisStartResult {
-	a := s.Analysis
-	return taskDiagnosisStartResult{Session: s, ExecutionID: a.ExecutionID, SourceSessionID: a.SourceSessionID, SourceExecutionID: a.SourceExecutionID, EvidenceDigest: a.EvidenceDigest}
-}
-
-func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
-	var params struct {
-		SessionID         string `json:"sessionId"`
-		SourceSessionID   string `json:"sourceSessionId"`
-		ExecutionID       string `json:"executionId,omitempty"`
-		SourceExecutionID string `json:"sourceExecutionId,omitempty"`
-		EvidenceDigest    string `json:"evidenceDigest"`
-	}
-	if err := c.readParams(raw, &params); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(params.SessionID) == "" {
-		return nil, &rpcError{Code: -32602, Message: "sessionId is required"}
-	}
-	view, err := c.server.core.AnalysisView(c.ctx, params.SessionID)
-	diagnosis := view.Session
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	metadata, evidenceVerified, rpcErr := resolveAnalysisMetadata(diagnosis, "diagnosis", core.AnalysisMetadata{
-		SourceSessionID: strings.TrimSpace(params.SourceSessionID), SourceExecutionID: strings.TrimSpace(params.SourceExecutionID),
-		ExecutionID: strings.TrimSpace(params.ExecutionID), EvidenceDigest: strings.TrimSpace(params.EvidenceDigest),
-	})
-	if rpcErr != nil {
-		return nil, rpcErr
-	}
-	source, currentEvidence, sourceErr := c.collectTaskDiagnosis(metadata.SourceSessionID, metadata.SourceExecutionID)
-	sourceAvailable := sourceErr == nil
-	currentDigest := ""
-	if sourceAvailable {
-		digest := sha256.Sum256(currentEvidence)
-		currentDigest = fmt.Sprintf("%x", digest)
-	} else if !errors.Is(sourceErr, core.ErrSessionNotFound) {
-		return nil, applicationError(sourceErr)
-	}
-	state, turnResult := view.State, view.AnalysisResult
-	return map[string]any{
-		"session": summarizeSession(diagnosis), "runtime": state, "history": diagnosis.History,
-		"turnResult": turnResult, "report": analysisReport(turnResult),
-		"sourceSessionId": metadata.SourceSessionID, "sourceTitle": source.Title,
-		"sourceAvailable": sourceAvailable, "executionId": metadata.ExecutionID,
-		"sourceExecutionId": metadata.SourceExecutionID, "evidenceDigest": verifiedDigest(evidenceVerified, metadata.EvidenceDigest),
-		"evidenceVerified":      evidenceVerified,
-		"currentEvidenceDigest": currentDigest,
-		"stale":                 !evidenceVerified || !sourceAvailable || currentDigest != metadata.EvidenceDigest,
-	}, nil
-}
-
-func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.Session, []byte, error) {
-	runtime, err := c.server.core.OpenSessionRuntimeReadOnly(c.ctx, sessionID)
+func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID string) (core.Session, []byte, error) {
+	runtime, err := s.Core.OpenSessionRuntimeReadOnly(ctx, sessionID)
 	if err != nil {
 		return core.Session{}, nil, err
 	}
 	defer runtime.Close(context.Background())
 	// Use the same store revision for the transcript, task and pending
 	// decisions. Never attach a later event to that snapshot.
-	view, err := runtime.View(c.ctx)
+	view, err := runtime.View(ctx)
 	if err != nil {
 		return core.Session{}, nil, err
 	}
@@ -176,13 +75,13 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.S
 		return core.Session{}, nil, err
 	}
 	const eventWindow = 200
-	events, err := runtime.RecentRuntimeEvents(c.ctx, eventWindow)
+	events, err := runtime.RecentRuntimeEvents(ctx, eventWindow)
 	if err != nil {
 		return core.Session{}, nil, err
 	}
 	var commands []core.CommandInfo
-	if c.server.commands != nil {
-		commands, err = c.server.commands.ListCommands(c.ctx, sessionID)
+	if s.Commands != nil {
+		commands, err = s.Commands.ListCommands(ctx, sessionID)
 		if err != nil {
 			return core.Session{}, nil, err
 		}
@@ -231,7 +130,7 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.S
 	}
 	logs := make([]diagnosisCommandLog, 0, len(selectedCommands))
 	for _, command := range selectedCommands {
-		output, readErr := c.server.commands.ReadCommand(c.ctx, sessionID, command.ID, core.CommandReadOptions{})
+		output, readErr := s.Commands.ReadCommand(ctx, sessionID, command.ID, core.CommandReadOptions{})
 		row := diagnosisCommandLog{Command: command.Command, Status: string(command.Status), ExitCode: command.ExitCode}
 		if readErr != nil {
 			row.Error = truncateRunes(readErr.Error(), 800)
@@ -243,11 +142,11 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.S
 	}
 
 	conversation := make([]diagnosisTranscriptItem, 0, 12)
-	for _, item := range transcript(history) {
+	for _, item := range assistanttext.Transcript(history) {
 		if item.Type != "message" || (item.Role != "user" && item.Role != "assistant") {
 			continue
 		}
-		text := chatText(item.Content)
+		text := assistanttext.ContentText(item.Content, true)
 		if text == "" {
 			continue
 		}
@@ -256,7 +155,7 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.S
 	if len(conversation) > 12 {
 		conversation = conversation[len(conversation)-12:]
 	}
-	evidence := diagnosisEvidence{
+	evidence := DiagnosisEvidence{
 		SourceSessionID: sessionID, SourceExecutionID: executionID, Runtime: view.State, Pending: view.Pending,
 		RecentEvents: filteredEvents, CommandLogs: logs, Conversation: conversation,
 	}

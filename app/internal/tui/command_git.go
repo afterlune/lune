@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
+
+	"github.com/afterlune/lune/app/extensions/workspacereview"
 	"github.com/afterlune/lune/app/internal/terminaltext"
-	"github.com/afterlune/lune/app/internal/workspacereview"
 )
 
 // errWorkspaceGitTimeout is the shared timeout sentinel used by Git viewers.
@@ -19,16 +19,6 @@ type diffLoadedMsg struct {
 	targetPath string
 	files      []DiffFile
 	err        error
-}
-
-// reviewMaterialsMsg carries the workspace review materials collected off the
-// update goroutine.
-type reviewMaterialsMsg struct {
-	targetPath        string
-	materials         string
-	changed           bool
-	bindingGeneration uint64
-	err               error
 }
 
 // diffModalVisibleLines calculates the visible line capacity of the diff modal.
@@ -119,53 +109,4 @@ func runWorkspaceGit(ctx context.Context, workspace string, args ...string) (str
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return string(out), nil
-}
-
-// handleReviewCommand starts collecting the workspace review materials.
-func (m *tuiModel) handleReviewCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.taskBusy() {
-		m.addSystemEntry("Workspace review is unavailable while a task is running or queued.")
-		return m, nil
-	}
-	workspace := m.workspace
-	if strings.TrimSpace(workspace) == "" && m.client != nil {
-		workspace = m.client.Workspace()
-	}
-	if workspace == "" {
-		m.addSystemEntry("Code review is unavailable because the workspace path is empty.")
-		return m, nil
-	}
-	targetPath := ""
-	if len(parts) > 1 {
-		targetPath = strings.Join(parts[1:], " ")
-	}
-	bindingGeneration := m.bindingGeneration
-	return m, func() tea.Msg {
-		materials, changed, err := workspacereview.CollectMaterials(workspace, targetPath)
-		return reviewMaterialsMsg{targetPath: targetPath, materials: materials, changed: changed, bindingGeneration: bindingGeneration, err: err}
-	}
-}
-
-// handleReviewMaterials submits the review turn once the materials are ready.
-func (m *tuiModel) handleReviewMaterials(msg reviewMaterialsMsg) (tea.Model, tea.Cmd) {
-	if !m.matchesBinding(msg.bindingGeneration) {
-		return m, nil
-	}
-	if msg.err != nil {
-		m.addSystemEntry("Could not prepare workspace review: " + terminaltext.Sanitize(msg.err.Error()))
-		m.updateLayout()
-		return m, nil
-	}
-	if !msg.changed {
-		m.addSystemEntry("No text changes to review. Git-ignored and binary files are excluded.")
-		m.updateLayout()
-		return m, nil
-	}
-	if m.runtime == nil {
-		m.addSystemEntry("Code review requires an active session runtime.")
-		m.updateLayout()
-		return m, nil
-	}
-	prompt := workspacereview.Prompt(msg.materials, msg.targetPath)
-	return m.submitTurnWithOptions(prompt, core.PermissionReadOnly, false, strings.TrimSpace("/review "+msg.targetPath))
 }

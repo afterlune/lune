@@ -13,28 +13,11 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
+	"github.com/afterlune/lune/app/internal/assistanttext"
 	core "github.com/afterlune/lune/app/internal/host"
 )
 
-type transcriptItem struct {
-	Type    string          `json:"type"`
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-}
-
 func historyDigest(raw json.RawMessage) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
-
-func transcript(raw json.RawMessage) []transcriptItem {
-	var items []transcriptItem
-	if json.Unmarshal(raw, &items) == nil {
-		return items
-	}
-	var wrapped struct {
-		Items []transcriptItem `json:"items"`
-	}
-	_ = json.Unmarshal(raw, &wrapped)
-	return wrapped.Items
-}
 
 func chatText(content json.RawMessage) string {
 	var text string
@@ -61,7 +44,7 @@ func containsChatText(session core.Session, term string) bool {
 	if strings.Contains(strings.ToLower(session.Title), term) || strings.Contains(strings.ToLower(session.ID), term) {
 		return true
 	}
-	for _, item := range transcript(session.History) {
+	for _, item := range assistanttext.Transcript(session.History) {
 		if item.Type == "message" && (item.Role == "assistant" || item.Role == "user") &&
 			strings.Contains(strings.ToLower(chatText(item.Content)), term) {
 			return true
@@ -149,7 +132,7 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 			return nil, applicationError(err)
 		}
 		var turns []string
-		for _, item := range transcript(saved.History) {
+		for _, item := range assistanttext.Transcript(saved.History) {
 			if item.Type != "message" || item.Role != "user" {
 				continue
 			}

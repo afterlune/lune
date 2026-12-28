@@ -29,6 +29,7 @@ const (
 
 type tuiModel struct {
 	pendingDir       string
+	analysisReturn   *analysisReturn
 	sandboxDisabled  bool
 	switchRequest    *resume.Switch
 	spinner          spinnerState

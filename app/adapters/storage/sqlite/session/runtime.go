@@ -115,13 +115,15 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 		}
 	}
 	if source != nil {
-		var current bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND workspace=? AND updated_at=?)
+		if !source.Draft {
+			var current bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND workspace=? AND updated_at=?)
  AND (NOT ? OR NOT EXISTS(SELECT 1 FROM queued_turn_inputs WHERE session_id=?))`, owner, source.Workspace, source.UpdatedAt.UnixNano(), source.RequireIdle, owner).Scan(&current); err != nil {
-			return QueuedTurn{}, 0, nil, false, err
-		}
-		if !current {
-			return QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
+				return QueuedTurn{}, 0, nil, false, err
+			}
+			if !current {
+				return QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
+			}
 		}
 		if source.Target != nil {
 			if err := insertSession(ctx, tx, *source.Target); err != nil {

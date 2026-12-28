@@ -421,13 +421,12 @@ func TestReviewDraftRestoresOnlyCommand(t *testing.T) {
 	defer r.Close(context.Background())
 	m := newTUIModel(client, r, s.ID)
 	m.pendingDir = t.TempDir()
-	_, submit := m.handleReviewMaterials(reviewMaterialsMsg{bindingGeneration: m.bindingGeneration, changed: true, targetPath: "main.go", materials: "private patch body"})
+	_, submit := m.startAnalysis("review", "main.go")
 	if submit == nil {
 		t.Fatal("no submission")
 	}
 	m.boundCancel()
-	commands := submit().(tea.BatchMsg)
-	msg := commands[len(commands)-1]().(turnSubmittedMsg)
+	msg := submit().(analysisStartedMsg)
 	if msg.err == nil || msg.pending == nil {
 		t.Fatal("expected unsubmitted review")
 	}
@@ -435,7 +434,14 @@ func TestReviewDraftRestoresOnlyCommand(t *testing.T) {
 	if err != nil || strings.Contains(string(data), "private patch body") {
 		t.Fatal("stored review materials", err)
 	}
-	m.Update(msg)
+	p, _, err := recoverSubmission(t.Context(), client, m.pendingDir, s.ID)
+	if err != nil || p == nil {
+		t.Fatal(err)
+	}
+	defer p.release()
+	if err := m.restoreSubmission(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
 	if got := m.input.composer.Value(); got != "/review main.go" {
 		t.Fatal("review command not restored")
 	}

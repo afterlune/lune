@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -68,6 +69,10 @@ func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {
 	if !review.Changed || review.Session.ID == "" || review.Session.ID == source.ID || review.ExecutionID == "" || len(review.MaterialsDigest) != 64 {
 		t.Fatalf("review start result = %+v", review)
 	}
+	if err := runtimeCore.SetSessionPermissionMode(t.Context(), review.Session.ID, core.PermissionFullAccess); err == nil {
+		t.Fatal("analysis permissions were raised")
+	}
+
 	var reviewTurn core.TurnResult
 	decodeResult(t, client.call(t, "turn.wait", map[string]any{"sessionId": review.Session.ID, "executionId": review.ExecutionID}), &reviewTurn)
 	if reviewTurn.Status != core.TaskCompleted {
@@ -480,12 +485,7 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := rand.Text()
-	service, err := New(rt, auth)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := connection{ctx: ctx, server: service}
+	service := analysis.Service{Core: rt}
 	appendEvent := func(id, raw string) int64 {
 		t.Helper()
 		cursor, err := store.AppendRuntimeEvent(ctx, id, json.RawMessage(raw))
@@ -494,10 +494,10 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 		}
 		return cursor
 	}
-	collect := func(t *testing.T, id string) (diagnosisEvidence, []byte) {
+	collect := func(t *testing.T, id string) (analysis.DiagnosisEvidence, []byte) {
 		t.Helper()
-		source, encoded, err := c.collectTaskDiagnosis(saved.ID, id)
-		var ev diagnosisEvidence
+		source, encoded, err := service.CollectDiagnosis(ctx, saved.ID, id)
+		var ev analysis.DiagnosisEvidence
 		if err != nil || source.ID != saved.ID || json.Unmarshal(encoded, &ev) != nil {
 			t.Fatal("invalid diagnosis snapshot", err)
 		}
@@ -542,6 +542,11 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 	t.Run("from now skips old payloads", func(t *testing.T) {
 		// Valid JSON that cannot be decoded as an event.
 		latest := appendEvent(saved.ID, "[]")
+		auth := rand.Text()
+		service, err := New(rt, auth)
+		if err != nil {
+			t.Fatal(err)
+		}
 		server := httptest.NewTLSServer(service)
 		defer server.Close()
 		client := dialTestRPC(t, server.URL, auth, server.Certificate())

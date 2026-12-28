@@ -125,11 +125,11 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	case "workspace.info", "workspace.listDirectory", "workspace.readFile":
 		return c.workspaceFiles(method, raw)
 	case "review.start":
-		return c.startWorkspaceReview(raw)
+		return c.startAnalysis(raw, "review")
 	case "review.get":
 		return c.getWorkspaceReview(raw)
 	case "diagnosis.start":
-		return c.startTaskDiagnosis(raw)
+		return c.startAnalysis(raw, "diagnosis")
 	case "diagnosis.get":
 		return c.getTaskDiagnosis(raw)
 	case "turn.changes":

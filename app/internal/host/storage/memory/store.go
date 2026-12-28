@@ -899,9 +899,11 @@ func (s *SessionStore) enqueueSubmission(ctx context.Context, queued storage.Que
 		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission result encoder returned invalid JSON")
 	}
 	if source != nil {
-		current, ok := s.sessions[source.SessionID]
-		if !ok || current.Workspace != source.Workspace || !current.UpdatedAt.Equal(source.UpdatedAt) || source.RequireIdle && len(s.queue[source.SessionID]) > 0 {
-			return storage.QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
+		if !source.Draft {
+			current, ok := s.sessions[source.SessionID]
+			if !ok || current.Workspace != source.Workspace || !current.UpdatedAt.Equal(source.UpdatedAt) || source.RequireIdle && len(s.queue[source.SessionID]) > 0 {
+				return storage.QueuedTurn{}, 0, nil, false, storage.ErrSourceChanged
+			}
 		}
 		if source.Target != nil {
 			if err := s.createLocked(*source.Target); err != nil {

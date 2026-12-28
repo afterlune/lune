@@ -19,6 +19,13 @@ import (
 )
 
 func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace string, request core.TurnRequest, watchKeys keyEventWatcher, stderr io.Writer) (core.TurnResult, error, bool) {
+	return runCLIExecution(ctx, runtime, workspace, watchKeys, stderr, func(interactive bool) (core.TurnSubmission, error) {
+		request.NoInteractiveDecisions = !interactive
+		return runtime.SubmitTurn(ctx, request, core.StartIfIdle)
+	})
+}
+
+func runCLIExecution(ctx context.Context, runtime cliRuntime, workspace string, watchKeys keyEventWatcher, stderr io.Writer, submit func(bool) (core.TurnSubmission, error)) (core.TurnResult, error, bool) {
 	var keyEvents <-chan cliInputEvent
 	stopWatching := func() {}
 	if watchKeys != nil {
@@ -40,8 +47,7 @@ func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace stri
 	if err != nil {
 		return core.TurnResult{}, err, false
 	}
-	request.NoInteractiveDecisions = keyEvents == nil
-	submission, err := runtime.SubmitTurn(ctx, request, core.StartIfIdle)
+	submission, err := submit(keyEvents != nil)
 	if err != nil {
 		return core.TurnResult{}, err, false
 	}

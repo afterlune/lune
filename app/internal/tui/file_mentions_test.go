@@ -60,8 +60,8 @@ func isMentionResults(msg tea.Msg) bool {
 	return ok
 }
 
-func isReviewMaterials(msg tea.Msg) bool {
-	_, ok := msg.(reviewMaterialsMsg)
+func isAnalysisStarted(msg tea.Msg) bool {
+	_, ok := msg.(analysisStartedMsg)
 	return ok
 }
 
@@ -293,7 +293,7 @@ func TestDiffLoadFailureIsReported(t *testing.T) {
 // asynchronous review collection.
 func TestReviewMaterialsMessageReportsEmptyWorkspace(t *testing.T) {
 	m := newTUIModel(nil, nil, "review-session")
-	mod, _ := m.Update(reviewMaterialsMsg{changed: false})
+	mod, _ := m.Update(analysisStartedMsg{})
 	m = mod.(*tuiModel)
 	last := m.entries[len(m.entries)-1].Text
 	if !strings.Contains(last, "No text changes to review") {

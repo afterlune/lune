@@ -1,4 +1,4 @@
-package rpcserver
+package analysis
 
 import (
 	"strings"

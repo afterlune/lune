@@ -366,13 +366,17 @@ type TurnSource struct {
 	SessionID, Workspace string
 	UpdatedAt            time.Time
 	RequireIdle          bool
+	Draft                bool
 	Target               *Snapshot
 }
+
+// DraftScope is a receipt namespace, never a session. Real IDs are random hex.
+func DraftScope(workspace string) string { return "draft:" + workspace }
 
 var ErrSourceChanged = errors.New("source session changed before submission")
 
 func (s TurnSource) Validate(q QueuedTurn) error {
-	if s.SessionID == "" || s.Workspace == "" || s.UpdatedAt.IsZero() {
+	if s.SessionID == "" || s.Workspace == "" || !s.Draft && s.UpdatedAt.IsZero() || s.Draft && (s.Target == nil || s.RequireIdle || s.SessionID != DraftScope(s.Workspace)) {
 		return errors.New("missing turn source version")
 	}
 	if s.Target == nil {

@@ -231,7 +231,11 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.openDiffModal(targetPath)
 
 	case "/review":
-		return m.handleReviewCommand(parts)
+		return m.startAnalysis("review", strings.Join(parts[1:], " "))
+	case "/diagnose":
+		return m.startAnalysis("diagnosis", strings.Join(parts[1:], " "))
+	case "/back":
+		return m.returnFromAnalysis()
 	case "/mcp":
 		return m.handleMCPCommand(parts)
 	case "/cancel-queue":

@@ -153,8 +153,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m.handleTaskDiff(msg)
 	case diffLoadedMsg:
 		return m.handleDiffLoaded(msg)
-	case reviewMaterialsMsg:
-		return m.handleReviewMaterials(msg)
+	case analysisStartedMsg:
+		return m.analysisStarted(msg)
 	case tea.BackgroundColorMsg:
 		UpdateTerminalBackground(msg.IsDark())
 		m.applyThemeStyles()
