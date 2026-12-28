@@ -9,9 +9,7 @@ import { WorkspaceTree, type WorkspaceTreeItem } from './workspace-tree'
 import { lastLoopbackSession, rememberLoopbackSession } from './loopback'
 import {
   loadLastSessionSettings,
-  resolveNewSessionSettings,
   saveLastSessionSettings,
-  sessionDefaultsScopeKey,
 } from './session-defaults'
 import {
   applyUsageEvent, deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, isLeadMainUsage,
@@ -434,30 +432,24 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   managedRef.current = managed
   const workspacePathRef = useRef(workspaceInfo?.path ?? '')
   workspacePathRef.current = workspaceInfo?.path ?? ''
-  const currentDefaultsScopeKey = useCallback(() => {
+  const remotePreferenceKey = useCallback(() => {
     const conn = connectionRef.current
-    return sessionDefaultsScopeKey({
-      mode: conn?.mode,
-      workspace: managed?.workspace.path || workspacePathRef.current || (conn?.mode === 'local' ? conn.workspace : undefined),
-      workspaceId: managed?.workspace.id ?? '',
-      url: conn?.mode === 'remote' ? conn.url : undefined,
-    })
-  }, [managed?.workspace.id, managed?.workspace.path])
+    return conn?.mode === 'remote' ? conn.url : undefined
+  }, [])
   const createSessionWithDefaults = useCallback(async (
     targetClient: RuntimeClient,
     availableModels: ModelOption[],
   ): Promise<SessionSummary> => {
-    const created = await targetClient.request<SessionSummary>('session.create')
-    const saved = loadLastSessionSettings(currentDefaultsScopeKey())
-    const { nextSettings, changed } = resolveNewSessionSettings(created, saved, availableModels)
-    if (!changed) return created
-    try {
-      await targetClient.request('session.setSettings', { sessionId: created.id, settings: nextSettings })
-      return { ...created, settings: nextSettings }
-    } catch {
-      return created
-    }
-  }, [currentDefaultsScopeKey])
+    const remote = remotePreferenceKey()
+    const saved = remote ? loadLastSessionSettings(remote) : null
+    const available = saved?.modelProfile && availableModels.some(m => m.profile === saved.modelProfile)
+    const created = await targetClient.request<SessionSummary & { notice?: string }>('session.create', remote
+      ? { modelProfile: available ? saved?.modelProfile : undefined, reasoningEffort: saved?.reasoningEffort }
+      : { interactive: true })
+    const notice = created.notice || (saved?.modelProfile && !available ? 'The remembered model is unavailable. Using the project default.' : '')
+    if (notice && clientRef.current === targetClient) setInfo(notice)
+    return created
+  }, [remotePreferenceKey])
   const createSessionWithDefaultsRef = useRef(createSessionWithDefaults)
   createSessionWithDefaultsRef.current = createSessionWithDefaults
   const streamingExecution = useRef<string | undefined>(undefined)
@@ -678,8 +670,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [mentionIndex, mentionMatches.length, activeMention])
   const displayedMessages = useMemo(() => [...history, ...optimistic.filter((message) => message.sessionId === activeSessionId)], [history, optimistic, activeSessionId])
   const sessionModelProfile = activeSession?.settings.modelProfile || ''
-  const sessionModelMissing = Boolean(sessionModelProfile) && models.length > 0 && !models.some((option) => option.profile === sessionModelProfile)
-  const selectedModel = sessionModelMissing ? (models[0]?.profile || '') : (sessionModelProfile || models[0]?.profile || '')
+  const sessionModelMissing = Boolean(sessionModelProfile) && !models.some((option) => option.profile === sessionModelProfile)
+  const selectedModel = sessionModelProfile
   const taskIsRunning = runtime.task.status === 'running'
   const taskIsQueued = runtime.task.status === 'queued'
   const taskIsPaused = runtime.task.status === 'paused'
@@ -1822,6 +1814,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         return
       }
     }
+    if (sessionModelMissing && !steerMode) { setActionError('This session’s model is unavailable. Select a model to continue.'); return }
     if (configReloadPending) {
       setActionError('Settings are being applied after the current work finishes. New turns are paused briefly.')
       return
@@ -1833,7 +1826,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     try { validateAttachments(attachments, Boolean(modelOption?.supportsInputImages)) } catch (error) { setActionError(errorMessage(error)); return }
     const plan = has('turn.plan') && (forcePlan || planMode) && !steerMode
     const requestedMode = steerMode ? 'steer_input' : taskIsRunning || taskIsQueued || taskIsPaused || runtime.queue.length > 0 ? 'queue_input' : 'start_if_idle'
-    const key = JSON.stringify([activeSessionId, text, attachments, plan, steerMode, sessionModelMissing ? selectedModel : ''])
+    const key = JSON.stringify([activeSessionId, text, attachments, plan, steerMode, selectedModel])
     const existing = draftState.retry
     const canRetry = existing?.key === key
     const submissionId = canRetry ? existing.id : crypto.randomUUID()
@@ -1869,7 +1862,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       requireLiveSession()
       const submitted = await client.request<{ executionId: string; mode: string; permissionMode: PermissionMode }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
-        ...(sessionModelMissing && selectedModel ? { model: selectedModel } : {}),
         ...(plan ? { planMode: true } : {}),
         ...(attachments.length ? { attachments: attachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
       })
@@ -1896,6 +1888,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const trimmed = nextText.trim()
     const targetSessionId = activeSessionId
     if (!client || !activeSession?.id || !targetSessionId || working || connectionStatus !== 'connected' || !has('session.rewind')) return
+    if (sessionModelMissing) { setActionError('This session’s model is unavailable. Select a model to continue.'); return }
     if (!has('turn.replaceHistory')) {
       setActionError('This Core cannot atomically edit and resend a message. Update Core to continue.')
       return
@@ -1933,7 +1926,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         historyDigest,
         input: trimmed,
         mode: 'start_if_idle',
-        ...(sessionModelMissing && selectedModel ? { model: selectedModel } : {}),
         ...(plan ? { planMode: true } : {}),
         ...(nextAttachments.length ? { attachments: nextAttachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
       })
@@ -2115,16 +2107,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       return next
     })
     try {
-      await client.request('session.setSettings', { sessionId: targetSessionId, settings: nextSettings })
-      const defaultsPatch: { modelProfile?: string; reasoningEffort?: string } = {}
-      if (Object.prototype.hasOwnProperty.call(settings, 'modelProfile') && settings.modelProfile !== undefined) {
-        defaultsPatch.modelProfile = settings.modelProfile
-      }
-      if (Object.prototype.hasOwnProperty.call(settings, 'reasoningEffort') && settings.reasoningEffort !== undefined) {
-        defaultsPatch.reasoningEffort = settings.reasoningEffort
-      }
-      if (Object.keys(defaultsPatch).length > 0) {
-        saveLastSessionSettings(currentDefaultsScopeKey(), defaultsPatch)
+      const remote = remotePreferenceKey()
+      const remember = settings.modelProfile !== undefined || settings.reasoningEffort !== undefined
+      const result = await client.request<{ notice?: string }>('session.setSettings', {
+        sessionId: targetSessionId, settings: nextSettings, rememberModel: !remote && remember,
+      })
+      if (result?.notice && clientRef.current === client) setActionError(result.notice)
+      if (remote && remember) {
+        saveLastSessionSettings(remote, { modelProfile: nextSettings.modelProfile, reasoningEffort: nextSettings.reasoningEffort })
       }
     } catch (error) {
       if (activeSessionRef.current?.id === targetSessionId && activeSessionRef.current.settings === nextSettings) {
@@ -2154,15 +2144,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       : defaultPermissionMode
     setPermissionMode(nextMode)
   }, [activeSession?.id, activeSession?.settings.permissionMode, defaultPermissionMode])
-  const repairedModelRef = useRef('')
-  useEffect(() => {
-    if (!client || !sessionModelMissing || !selectedModel || !activeSession?.id || activeSession.id !== activeSessionId || sessionBusy) return
-    const repairKey = `${activeSessionId}:${sessionModelProfile}->${selectedModel}`
-    if (repairedModelRef.current === repairKey) return
-    repairedModelRef.current = repairKey
-    void changeSettings({ modelProfile: selectedModel })
-  }, [client, sessionModelMissing, sessionModelProfile, selectedModel, activeSession?.id, activeSessionId, sessionBusy])
-
   const changePermissionMode = async (mode: PermissionMode) => {
     if (!client || !activeSessionId) return
     try {
@@ -4479,7 +4460,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     >
                       <span className="composer-picker-label min-w-0 truncate">
                         {models.length > 0
-                          ? (modelOption?.displayName || modelOption?.model || selectedModel || t('Select model'))
+                          ? (modelOption?.displayName || modelOption?.model || t('Select model'))
                           : t('Configure models')}
                       </span>
                       {models.length > 0 && Boolean(selectedModel) && currentEffort !== '' && (

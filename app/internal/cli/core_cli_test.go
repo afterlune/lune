@@ -172,6 +172,24 @@ func (f *fakeCLICore) LatestSession(context.Context) (core.Session, bool, error)
 	return f.latest, f.latest.ID != "", nil
 }
 
+func (f *fakeCLICore) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings core.SessionSettings) (core.Session, error) {
+	created, err := f.CreateSession(ctx, history)
+	if err != nil {
+		return created, err
+	}
+	if settings.ModelProfile == "" && settings.ReasoningEffort == "" {
+		return created, nil
+	}
+	if settings.ModelProfile == "" {
+		settings.ModelProfile = created.Settings.ModelProfile
+	}
+	if err = f.SetSessionSettings(ctx, created.ID, settings); err != nil {
+		_ = f.DeleteSession(ctx, created.ID)
+		return core.Session{}, err
+	}
+	return f.latest, nil
+}
+
 func (f *fakeCLICore) CreateSession(_ context.Context, history json.RawMessage) (core.Session, error) {
 	f.sequence++
 	title := f.initialTitle
@@ -618,7 +636,7 @@ func runCLI(t *testing.T, client cliCore, input string, watchKeys keyEventWatche
 		seed = latest
 	}
 	if seed.ID == "" {
-		created, err := client.CreateSession(context.Background(), nil)
+		created, err := client.CreateSessionWithSettings(context.Background(), nil, core.SessionSettings{})
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}

@@ -319,7 +319,7 @@ func (m *tuiModel) checkAvailableModels() bool {
 				return false
 			}
 		}
-	} else if id := m.activeProfile(); internalProfile(id) && !m.profileExists(id) {
+	} else if id := m.activeProfile(); id != "" && !m.profileExists(id) {
 		m.addSystemEntry("The selected model is unavailable. Choose another in /model.")
 		return false
 	}

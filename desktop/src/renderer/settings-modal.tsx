@@ -588,11 +588,8 @@ export function SettingsModal({
           return
         }
         models = result.models ?? []
-        if (models.length === 0 && api.fetchProviderModels && editorMode === 'edit') {
-          models = await api.fetchProviderModels(scope, provider).catch(() => [])
-        }
-      } else if (api.fetchProviderModels) {
-        models = await api.fetchProviderModels(scope, provider)
+      } else {
+        throw new Error('Testing a draft requires provider test support.')
       }
       setProviderTestOK(true)
       setProviderTestMessage(`${t('Connection successful')}: ${models.length} ${t('models in')} ${durationMs} ms`)

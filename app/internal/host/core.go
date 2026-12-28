@@ -486,11 +486,6 @@ func (c *Core) IsSessionRunning(sessionID string) bool {
 	return c.tasks.running(sessionID)
 }
 
-// CreateSessionWithSettings creates a new session initialized with settings.
-func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
-	return c.createSession(ctx, history, settings)
-}
-
 // SubmitTurn submits a turn to sessionID using the optional queue admission lock.
 func (c *Core) SubmitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode) (TurnSubmission, error) {
 	sub, _, err := c.submitTurn(ctx, sessionID, request, submitOptions{mode: mode})

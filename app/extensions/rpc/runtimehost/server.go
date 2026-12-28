@@ -13,10 +13,13 @@ import (
 // The host supplies the listener, transport security, and any additional origin checks.
 type Server = rpcserver.Server
 
+type SessionPreferences = rpcserver.SessionPreferences
+
 // Options configures the host boundary. When MaxPermissionMode is omitted,
 // the Core's current mode becomes both the initial session mode and the host
 // maximum for remote sessions.
 type Options struct {
+	Preferences       *SessionPreferences
 	AllowedOrigins    []string
 	MaxPermissionMode lunecore.PermissionMode
 	MCP               rpcserver.MCPController
@@ -43,6 +46,6 @@ func NewWithOptions(client *lunecore.Core, token string, options Options) (*Serv
 		maxMode = client.PermissionMode()
 	}
 	return rpcserver.NewWithOptions(client, token, rpcserver.ServerOptions{
-		AllowedOrigins: options.AllowedOrigins, MaxPermissionMode: maxMode, MCP: options.MCP, Commands: options.Commands, AskUser: options.AskUser, Goals: options.Goals,
+		Preferences: options.Preferences, AllowedOrigins: options.AllowedOrigins, MaxPermissionMode: maxMode, MCP: options.MCP, Commands: options.Commands, AskUser: options.AskUser, Goals: options.Goals,
 	})
 }

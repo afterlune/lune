@@ -11,6 +11,7 @@ import (
 const DefaultReasoningEffort = "max"
 
 type sessionSettingsClient interface {
+	ListModelProfiles() []core.ModelOption
 	GetSession(context.Context, string) (core.Session, error)
 	SetSessionSettings(context.Context, string, core.SessionSettings) error
 }
@@ -26,6 +27,12 @@ func ApplyTerminalDefaults(ctx context.Context, client sessionSettingsClient, se
 	}
 	if saved.Settings.ReasoningEffort != "" {
 		return nil
+	}
+	// A removed profile must remain inspectable so the user can replace it.
+	if id := saved.Settings.ModelProfile; id != "" {
+		if _, ok := FindProfile(client.ListModelProfiles(), id); !ok {
+			return nil
+		}
 	}
 	settings := saved.Settings
 	settings.ReasoningEffort = DefaultReasoningEffort

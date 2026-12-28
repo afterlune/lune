@@ -24,6 +24,7 @@ type helloParams struct {
 }
 
 type sessionSummary struct {
+	Notice             string                      `json:"notice,omitempty"`
 	ID                 string                      `json:"id"`
 	UpdatedAt          time.Time                   `json:"updatedAt"`
 	DataVersion        int                         `json:"dataVersion"`
@@ -190,31 +191,35 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
 				"permission.manage", "session.permission",
 				"review.workspace",
-				"task.diagnose", "turn.changes",
+				"task.diagnose", "turn.changes", "session.draft",
 			},
 		}, nil
 	case "session.create":
 		var params struct {
-			History json.RawMessage `json:"history"`
+			History         json.RawMessage `json:"history"`
+			Interactive     bool            `json:"interactive"`
+			ModelProfile    string          `json:"modelProfile"`
+			ReasoningEffort string          `json:"reasoningEffort"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		session, err := c.server.core.CreateSession(c.ctx, params.History)
-		if err != nil {
-			return nil, applicationError(err)
-		}
-		if c.server.initialPermissionMode != "" {
-			if err := c.server.core.SetSessionPermissionMode(c.ctx, session.ID, c.server.initialPermissionMode); err != nil {
-				_ = c.server.core.DeleteSession(context.Background(), session.ID)
-				return nil, applicationError(err)
-			}
-			session, err = c.server.core.GetSession(c.ctx, session.ID)
+		draft := core.SessionSettings{ModelProfile: params.ModelProfile, ReasoningEffort: params.ReasoningEffort, PermissionMode: string(c.server.initialPermissionMode)}
+		var notice string
+		if p := c.server.preferences; params.Interactive && p != nil {
+			var err error
+			draft.ModelProfile, draft.ReasoningEffort, notice, err = p.Load()
 			if err != nil {
 				return nil, applicationError(err)
 			}
 		}
-		return summarizeSession(session), nil
+		session, err := c.server.core.CreateSessionWithSettings(c.ctx, params.History, draft)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		summary := summarizeSession(session)
+		summary.Notice = notice
+		return summary, nil
 	case "session.list":
 		var params struct {
 			Offset          int  `json:"offset"`
@@ -277,8 +282,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return map[string]bool{"updated": true}, nil
 	case "session.setSettings":
 		var params struct {
-			SessionID string          `json:"sessionId"`
-			Settings  sessionSettings `json:"settings"`
+			RememberModel bool            `json:"rememberModel"`
+			SessionID     string          `json:"sessionId"`
+			Settings      sessionSettings `json:"settings"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
@@ -289,6 +295,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, applicationError(getErr)
 		}
 		settings.Extensions = current.Settings.Extensions
+		settings.FastMode = current.Settings.FastMode && settings.ModelProfile == current.Settings.ModelProfile
 		if settings.ModelProfile != "" && settings.ModelProfile != current.Settings.ModelProfile {
 			if orch, orchErr := subagent.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
 				orch.Enabled = false
@@ -307,6 +314,13 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		if err := c.server.core.SetSessionSettings(c.ctx, params.SessionID, settings); err != nil {
 			return nil, applicationError(err)
+		}
+		if p := c.server.preferences; params.RememberModel && p != nil {
+			if err := p.Save(settings.ModelProfile, settings.ReasoningEffort); err != nil {
+				// Session and workspace preferences have separate stores. Never undo
+				// a committed session change when saving the future default fails.
+				return map[string]any{"updated": true, "notice": "Session updated, but the workspace preference could not be saved."}, nil
+			}
 		}
 		return map[string]bool{"updated": true}, nil
 	case "session.setArchived":

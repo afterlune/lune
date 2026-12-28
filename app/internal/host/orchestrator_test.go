@@ -19,6 +19,9 @@ type stubSettingsResolver struct {
 }
 
 func (s stubSettingsResolver) ValidateSessionSettings(settings SessionSettings, _ ContextDefaults, _ map[string]ModelOption) error {
+	if len(settings.Extensions) == 0 {
+		return nil
+	}
 	return s.validateErr
 }
 
@@ -48,6 +51,9 @@ func TestSessionSettingsResolverValidatesAndPersistsExtensions(t *testing.T) {
 	}
 	c, saved := open(stubSettingsResolver{validateErr: errors.New("rejected extension settings")})
 	saved.Settings.Extensions = map[string]json.RawMessage{"orchestrator": json.RawMessage(`{"enabled":true}`)}
+	if _, err := c.CreateSessionWithSettings(ctx, nil, saved.Settings); err == nil || !strings.Contains(err.Error(), "rejected extension settings") {
+		t.Fatalf("draft validation bypassed: %v", err)
+	}
 	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil || !strings.Contains(err.Error(), "rejected extension settings") {
 		t.Fatalf("expected resolver rejection, got %v", err)
 	}

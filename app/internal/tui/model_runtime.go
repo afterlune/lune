@@ -170,16 +170,19 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 
 	permission, planPermission := m.permissionMode, m.planPermission
 
-	created, err := m.client.CreateSession(ctx, json.RawMessage("null"))
+	draft, err := m.draftSettings()
 	if err != nil {
 		return err
 	}
-	// Write the deferred choices before anything binds the session. A failure here
-	// deletes the session and keeps the pending values, so the next attempt still
-	// applies them; binding first would silently drop them on later attempts.
-	if err := m.applyDraftSettings(ctx, created); err != nil {
-		_ = m.client.DeleteSession(ctx, created.ID)
-		return err
+	created, err := m.client.CreateSessionWithSettings(ctx, json.RawMessage("null"), draft)
+	if err != nil {
+		return fmt.Errorf("apply session model settings: %w", err)
+	}
+	if m.pendingTitle != "" {
+		if err := m.client.SetSessionTitle(ctx, created.ID, m.pendingTitle); err != nil {
+			_ = m.client.DeleteSession(ctx, created.ID)
+			return fmt.Errorf("apply session title: %w", err)
+		}
 	}
 	if err := m.bindSessionRuntime(ctx, created.ID); err != nil {
 		_ = m.client.DeleteSession(ctx, created.ID)
@@ -187,21 +190,12 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	}
 	m.permissionMode, m.planPermission = permission, planPermission
 	m.pendingTitle = ""
-	m.saveLastSessionDefaults()
 	m.refreshViewportContent()
 	return nil
 }
 
-// applyDraftSettings stores the /title, model and effort choices made while the
-// session was still a draft. It runs before the session is bound, so a rejected
-// value cannot leave a half-applied session behind.
-func (m *tuiModel) applyDraftSettings(ctx context.Context, created core.Session) error {
-	if m.pendingTitle != "" {
-		if err := m.client.SetSessionTitle(ctx, created.ID, m.pendingTitle); err != nil {
-			return fmt.Errorf("apply session title: %w", err)
-		}
-	}
-	next := created.Settings
+func (m *tuiModel) draftSettings() (core.SessionSettings, error) {
+	var next core.SessionSettings
 	if m.currentModelProfile != "" {
 		next.ModelProfile = m.currentModelProfile
 	}
@@ -211,19 +205,16 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, created core.Session)
 		var err error
 		next.Extensions, err = workflowplan.SetPreferredPermissionMode(next.Extensions, m.pendingPlanPermission)
 		if err != nil {
-			return err
+			return next, err
 		}
 	}
 	if m.pendingPermission != "" {
 		next.PermissionMode = string(m.pendingPermission)
 	}
 	if err := subagent.SetOrchestratorOnSession(&next, m.orchestrator); err != nil {
-		return err
+		return next, err
 	}
-	if err := m.client.SetSessionSettings(ctx, created.ID, next); err != nil {
-		return fmt.Errorf("apply session model settings: %w", err)
-	}
-	return nil
+	return next, nil
 }
 
 func (m *tuiModel) restoreRuntimeSnapshot(state core.RuntimeState) {

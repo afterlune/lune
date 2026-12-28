@@ -17,6 +17,11 @@ import (
 )
 
 func (c *Core) CreateSession(ctx context.Context, history json.RawMessage) (Session, error) {
+	return c.CreateSessionWithSettings(ctx, history, SessionSettings{})
+}
+
+// CreateSessionWithSettings validates the complete draft before publishing it.
+func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
 	if c == nil || ctx == nil {
 		return Session{}, errors.New("core and context are required")
 	}
@@ -28,14 +33,10 @@ func (c *Core) CreateSession(ctx context.Context, history json.RawMessage) (Sess
 	c.sessionOps.Add(1)
 	c.mu.Unlock()
 	defer c.sessionOps.Done()
-	defaultModel := ""
-	if snap := c.currentConfig(); snap != nil && snap.models != nil {
-		defaultModel = snap.models.DefaultModel()
+	settings, err := c.normalizeSessionSettings(settings)
+	if err != nil {
+		return Session{}, err
 	}
-	return c.createSession(ctx, history, SessionSettings{ModelProfile: defaultModel})
-}
-
-func (c *Core) createSession(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
 	return c.createLinkedSession(ctx, history, settings, nil)
 }
 func (c *Core) createLinkedSession(ctx context.Context, history json.RawMessage, settings SessionSettings, link *delegation) (Session, error) {

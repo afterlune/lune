@@ -192,3 +192,47 @@ func TestWorkspaceToolchainGrantsFailClosed(t *testing.T) {
 		t.Fatal("failed read changed the set of grants")
 	}
 }
+
+func TestDraftModelSourceAndCompactionDefaults(t *testing.T) {
+	ws := t.TempDir()
+	const data = `{"models":{"providers":{"test":{"protocol":"responses","baseURL":"https://example.invalid"}},"profiles":{"main":{"provider":"test","model":"one"},"other":{"provider":"test","model":"two"}},"defaultProfile":"main"},"runtime":{}}`
+	writeUserProjectConfigForTest(t, data)
+	store, err := settings.OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	f, err := localBase(store, ws, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(data), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWebConfig("", doc, ""); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := localBase(store, ws, nil, true)
+	if err != nil || !shared.Runtime.AutoCompact || !f.Runtime.AutoCompact || shared.Runtime.AutoCompactThreshold != f.Runtime.AutoCompactThreshold {
+		t.Fatal("different compaction defaults", err)
+	}
+	raw := strings.Replace(data, `"runtime":{}`, `"runtime":{"autoCompact":false}`, 1)
+	explicit, err := fileProject("", []byte(raw), nil, nil, true)
+	if err != nil || explicit.Runtime.AutoCompact {
+		t.Fatal("explicit opt-out ignored", err)
+	}
+	for _, tc := range []struct{ saved, flag, want, source string }{{"other", "", "other", "workspace"}, {"other", "main", "main", "explicit"}, {"deleted", "", "main", "project"}} {
+		if err := store.SaveModelChoice(ws, tc.saved, "low"); err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		if err := printModelSource(ws, tc.flag, &b); err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]string
+		if json.Unmarshal(b.Bytes(), &result) != nil || result["profile"] != tc.want || result["selection"] != tc.source || result["projectDefault"] != "main" || result["workspacePreference"] != tc.saved || (tc.saved == "deleted") != (result["notice"] != "") {
+			t.Fatal("wrong model selection", tc)
+		}
+	}
+}

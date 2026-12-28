@@ -4,9 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 
 	"github.com/afterlune/lune/app/extensions/subagent"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 // LastSessionSettings holds the model choices a user expects to keep when the
@@ -28,19 +28,19 @@ const (
 // lastSessionKey scopes a preference to one workspace so two projects can use
 // different models without extra configuration.
 func lastSessionKey(field, workspace string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(workspace))
-	if trimmed == "" {
-		return "session." + field
-	}
-	digest := sha256.Sum256([]byte(trimmed))
+	digest := sha256.Sum256([]byte(workspace))
 	return "session." + field + "@" + hex.EncodeToString(digest[:8])
 }
 
 // LastSessionSettings reads model, effort and role settings from one snapshot.
 func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, error) {
 	var last LastSessionSettings
+	workspace, err := workspaceConfigKey(workspace)
+	if err != nil {
+		return last, err
+	}
 	var fast, orchestrator string
-	err := s.db.QueryRow(`SELECT
+	err = s.db.QueryRow(`SELECT
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
@@ -63,6 +63,10 @@ func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, erro
 // SaveLastSessionSettings publishes the draft defaults together so another
 // terminal cannot pair a new profile with the previous reasoning effort.
 func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettings) error {
+	workspace, err := workspaceConfigKey(workspace)
+	if err != nil {
+		return err
+	}
 	orchestrator, err := json.Marshal(last.Orchestrator)
 	if err != nil {
 		return err
@@ -80,9 +84,13 @@ func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettin
 	return err
 }
 
-// SaveModelChoice changes only the CLI's model and effort. Fast mode belongs
+// SaveModelChoice changes only the interactive model and effort. Fast mode belongs
 // to a particular profile, and must not follow a switch to another provider.
 func (s *Store) SaveModelChoice(workspace, profile, effort string) error {
+	workspace, err := workspaceConfigKey(workspace)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -100,4 +108,26 @@ func (s *Store) SaveModelChoice(workspace, profile, effort string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ResolveDraft applies a remembered choice only to a new interactive session.
+// A profile is an exact identity, never a model name or a catalog position.
+// Empty ModelProfile delegates to the validated project default.
+func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption) (LastSessionSettings, string) {
+	if last.ReasoningEffort == "" {
+		last.ReasoningEffort = DefaultReasoningEffort
+	}
+	if last.ModelProfile == "" {
+		last.FastMode = false
+		return last, ""
+	}
+	for _, p := range profiles {
+		if p.Profile == last.ModelProfile {
+			last.FastMode = last.FastMode && p.SupportsFastMode
+			return last, ""
+		}
+	}
+	last.ModelProfile, last.FastMode = "", false
+	last.Orchestrator.Enabled = false
+	return last, "The remembered model is unavailable. Using the project default."
 }

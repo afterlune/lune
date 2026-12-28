@@ -74,8 +74,26 @@ func printModelSource(workspace, id string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	last, err := store.LastSessionSettings(workspace)
+	if err != nil {
+		return err
+	}
+	var profiles []core.ModelOption
+	for key, p := range project.Models.Profiles {
+		if !p.Unavailable {
+			profiles = append(profiles, core.ModelOption{Profile: key})
+		}
+	}
+	choice, notice := settings.ResolveDraft(last, profiles)
+	selection := "explicit"
+	if id != "" {
+		notice = ""
+	}
 	if id == "" {
-		id = project.Models.DefaultProfile
+		id, selection = choice.ModelProfile, "workspace"
+		if id == "" {
+			id, selection = project.Models.DefaultProfile, "project"
+		}
 	}
 	profile, ok := project.Models.Profiles[id]
 	if !ok {
@@ -100,6 +118,7 @@ func printModelSource(workspace, id string, w io.Writer) error {
 		source.Credential = "missing environment variable"
 	}
 	return json.NewEncoder(w).Encode(map[string]string{
+		"projectDefault": project.Models.DefaultProfile, "workspacePreference": last.ModelProfile, "selection": selection, "notice": notice,
 		"profile": id, "profileSource": profileSource, "provider": profile.Provider, "providerSource": source.Scope,
 		"model": profile.Model, "protocol": provider.Protocol, "origin": origin, "credentialSource": source.Credential,
 	})

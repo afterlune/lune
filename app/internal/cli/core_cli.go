@@ -44,7 +44,7 @@ type cliCore interface {
 	TaskChanges(context.Context, string, string, string, int) (taskdiff.Page, error)
 	Workspace() string
 	LatestSession(context.Context) (core.Session, bool, error)
-	CreateSession(context.Context, json.RawMessage) (core.Session, error)
+	CreateSessionWithSettings(context.Context, json.RawMessage, core.SessionSettings) (core.Session, error)
 	GetSession(context.Context, string) (core.Session, error)
 	ListSessions(context.Context, int, bool) ([]core.Session, error)
 	ForkSession(context.Context, string) (core.Session, error)
@@ -162,16 +162,24 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 	// A draft session is created with the first prompt so launching the CLI never
 	// persists an empty session.
 	var pendingModelProfile, pendingEffort string
-	if sessionID == "" && opts.preferences != nil {
+	loadDraft := func() {
+		pendingModelProfile, pendingEffort = "", settings.DefaultReasoningEffort
+		if opts.preferences == nil {
+			return
+		}
 		last, err := opts.preferences.LastSessionSettings(client.Workspace())
 		if err != nil {
 			fmt.Fprintln(stderr, "Could not load workspace settings:", err)
-		} else {
-			if p, ok := settings.FindProfile(client.ListModelProfiles(), last.ModelProfile); ok {
-				pendingModelProfile = p.Profile
-			}
-			pendingEffort = last.ReasoningEffort
+			return
 		}
+		choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
+		if notice != "" {
+			fmt.Fprintln(stderr, notice)
+		}
+		pendingModelProfile, pendingEffort = choice.ModelProfile, choice.ReasoningEffort
+	}
+	if sessionID == "" {
+		loadDraft()
 	}
 	if opts.ModelProfile != "" {
 		option, ok := settings.FindProfile(client.ListModelProfiles(), opts.ModelProfile)
@@ -237,32 +245,20 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if sessionID != "" {
 			return nil
 		}
-		created, err := client.CreateSession(ctx, json.RawMessage("null"))
-		if err != nil {
-			return err
-		}
-		if pendingModelProfile != "" {
-			created.Settings.ModelProfile = pendingModelProfile
-		}
-		if pendingEffort != "" {
-			created.Settings.ReasoningEffort = pendingEffort
-		}
-		if created.Settings.ReasoningEffort == "" {
-			created.Settings.ReasoningEffort = settings.DefaultReasoningEffort
-		}
+		draft := core.SessionSettings{ModelProfile: pendingModelProfile, ReasoningEffort: pendingEffort}
 		if permissions.pendingPlan {
-			created.Settings.Extensions, err = workflowplan.SetPreferredPermissionMode(created.Settings.Extensions, permissions.planMode)
+			extensions, err := workflowplan.SetPreferredPermissionMode(nil, permissions.planMode)
 			if err != nil {
-				return errors.Join(err, client.DeleteSession(ctx, created.ID))
+				return err
 			}
-		}
-		if err := client.SetSessionSettings(ctx, created.ID, created.Settings); err != nil {
-			return errors.Join(err, client.DeleteSession(ctx, created.ID))
+			draft.Extensions = extensions
 		}
 		if permissions.pending {
-			if err := client.SetSessionPermissionMode(ctx, created.ID, permissions.mode); err != nil {
-				return errors.Join(err, client.DeleteSession(ctx, created.ID))
-			}
+			draft.PermissionMode = string(permissions.mode)
+		}
+		created, err := client.CreateSessionWithSettings(ctx, json.RawMessage("null"), draft)
+		if err != nil {
+			return err
 		}
 		opened, err := client.OpenSessionRuntime(ctx, created.ID)
 		if err != nil {
@@ -274,7 +270,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		permissions.id, permissions.pending = created.ID, false
 		sessionID, sessionTitle, workspace, runtime = created.ID, created.Title, created.Workspace, opened
 		pendingModelProfile, pendingEffort = "", ""
-		remember(created.Settings)
+
 		return nil
 	}
 
@@ -378,6 +374,9 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					continue
 				}
 				pendingModelProfile, pendingEffort = saved.Settings.ModelProfile, saved.Settings.ReasoningEffort
+				if opts.preferences != nil {
+					loadDraft()
+				}
 				_ = runtime.Close(context.Background())
 				runtime = nil
 			}

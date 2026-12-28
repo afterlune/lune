@@ -312,7 +312,7 @@ func (c *Core) normalizeSessionModelSettingsWithCatalog(models *modelruntime.Pro
 	if settings.ModelProfile == "" {
 		settings.ModelProfile = models.DefaultModel()
 	}
-	if _, ok := models.Profile(settings.ModelProfile); !ok {
+	if p, ok := models.Profile(settings.ModelProfile); !ok || p.Unavailable {
 		return SessionSettings{}, fmt.Errorf("unknown model profile %q", settings.ModelProfile)
 	}
 	effort := strings.TrimSpace(settings.ReasoningEffort)

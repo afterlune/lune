@@ -2,6 +2,7 @@ package settings
 
 import (
 	core "github.com/afterlune/lune/app/internal/host"
+	"runtime"
 	"testing"
 )
 
@@ -32,8 +33,8 @@ func TestLastSessionSettingsRoundTripPerWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded != first {
-		t.Fatalf("workspace lookup is case sensitive: %+v", loaded)
+	if (loaded == first) != (runtime.GOOS == "windows") {
+		t.Fatal("workspace identity does not respect platform case rules")
 	}
 	loaded, err = store.LastSessionSettings("/work/two")
 	if err != nil {

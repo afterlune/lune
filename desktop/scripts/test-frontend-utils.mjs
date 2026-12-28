@@ -13,9 +13,7 @@ import {
 } from '../src/renderer/usage-metrics.ts'
 import {
   loadLastSessionSettings,
-  resolveNewSessionSettings,
   saveLastSessionSettings,
-  sessionDefaultsScopeKey,
 } from '../src/renderer/session-defaults.ts'
 import { deriveAgentSnapshots, parseSubagentHistory } from '../src/renderer/agent-state.ts'
 import { restoreHistoryAttachments } from '../src/renderer/attachments.ts'
@@ -185,44 +183,14 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
 
 })
 
-test('session-defaults handles scoped memory, explicit Auto override, and deleted model fallback', () => {
-  const scopeA = sessionDefaultsScopeKey({ mode: 'local', workspace: '/tmp/ws-a' })
-  const scopeB = sessionDefaultsScopeKey({ mode: 'local', workspace: '/tmp/ws-b' })
-  assert.equal(scopeA, 'local:/tmp/ws-a')
-
-  saveLastSessionSettings(scopeA, { modelProfile: 'beta', reasoningEffort: 'high' })
-  const loadedA = loadLastSessionSettings(scopeA)
-  assert.equal(loadedA?.modelProfile, 'beta')
-  assert.equal(loadedA?.reasoningEffort, 'high')
-
-  // Switching to explicit Auto ('') must override previous 'high'
-  saveLastSessionSettings(scopeA, { reasoningEffort: '' })
-  const loadedAuto = loadLastSessionSettings(scopeA)
-  assert.equal(loadedAuto?.modelProfile, 'beta')
-  assert.equal(loadedAuto?.reasoningEffort, '')
-
-  // Global fallback works for new scopes
-  const loadedB = loadLastSessionSettings(scopeB)
-  assert.equal(loadedB?.modelProfile, 'beta')
-  assert.equal(loadedB?.reasoningEffort, '')
-
-  // Deleted model falls back to Core default while keeping valid reasoningEffort
-  saveLastSessionSettings(scopeA, { modelProfile: 'deleted-profile', reasoningEffort: 'max' })
-  const created = {
-    id: 'new-1',
-    updatedAt: '2026-11-25T00:00:00Z',
-    title: '',
-    archived: false,
-    settings: { modelProfile: 'alpha', reasoningEffort: '' },
-  }
-  const models = [
-    { profile: 'alpha', provider: 'openai', model: 'alpha-v1' },
-    { profile: 'beta', provider: 'anthropic', model: 'beta-v2' },
-  ]
-  const resolved = resolveNewSessionSettings(created, loadLastSessionSettings(scopeA), models)
-  assert.equal(resolved.changed, true)
-  assert.equal(resolved.nextSettings.modelProfile, 'alpha')
-  assert.equal(resolved.nextSettings.reasoningEffort, 'max')
+test('remote model preferences are isolated and preserve explicit Auto', () => {
+  const a = 'wss://one.invalid'
+  saveLastSessionSettings(a, { modelProfile: 'beta', reasoningEffort: 'high' })
+  assert.equal(loadLastSessionSettings(a)?.reasoningEffort, 'high')
+  saveLastSessionSettings(a, { reasoningEffort: '' })
+  assert.equal(loadLastSessionSettings(a)?.modelProfile, 'beta')
+  assert.equal(loadLastSessionSettings(a)?.reasoningEffort, '')
+  assert.equal(loadLastSessionSettings('wss://two.invalid'), null)
 })
 
 test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical subagents and usage', () => {

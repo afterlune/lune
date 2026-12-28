@@ -1,5 +1,3 @@
-import type { ModelOption, SessionSummary } from './harness-types'
-
 export const VALID_REASONING_EFFORTS = new Set([
   '',
   'none',
@@ -23,25 +21,9 @@ export type SessionDefaultsPatch = {
 }
 
 const STORAGE_KEY_PREFIX = 'lune:last-session-settings:v1:'
-const GLOBAL_SCOPE_KEY = '__global__'
+
 
 const memoryStore = new Map<string, LastSessionSettings>()
-
-export function sessionDefaultsScopeKey(
-  input: { mode?: string; workspace?: string; workspaceId?: string; url?: string } | null | undefined,
-): string {
-  if (!input) return GLOBAL_SCOPE_KEY
-  if (input.mode === 'local' && input.workspace) {
-    return `local:${input.workspace}`
-  }
-  if (input.mode === 'loopback') {
-    return `loopback:${input.workspaceId || input.workspace || 'default'}`
-  }
-  if (input.mode === 'remote' && input.url) {
-    return `remote:${input.url}`
-  }
-  return GLOBAL_SCOPE_KEY
-}
 
 export function sanitizeLastSessionSettings(raw: unknown): LastSessionSettings | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -127,71 +109,12 @@ function mergeScopeRecord(scopeKey: string, patch: SessionDefaultsPatch, updated
   return sanitized
 }
 
-export function loadLastSessionSettings(scopeKey?: string): LastSessionSettings | null {
-  const resolvedScope = scopeKey || GLOBAL_SCOPE_KEY
-  const scoped = resolvedScope !== GLOBAL_SCOPE_KEY ? readScopeRecord(resolvedScope) : null
-  const globalRecord = readScopeRecord(GLOBAL_SCOPE_KEY)
-
-  if (!scoped && !globalRecord) return null
-  if (!scoped) return globalRecord
-  if (!globalRecord || resolvedScope === GLOBAL_SCOPE_KEY) return scoped
-
-  const combined: LastSessionSettings = {
-    updatedAt: Math.max(scoped.updatedAt, globalRecord.updatedAt),
-  }
-  if (scoped.modelProfile) {
-    combined.modelProfile = scoped.modelProfile
-  } else if (globalRecord.modelProfile) {
-    combined.modelProfile = globalRecord.modelProfile
-  }
-
-  if (Object.prototype.hasOwnProperty.call(scoped, 'reasoningEffort') && scoped.reasoningEffort !== undefined) {
-    combined.reasoningEffort = scoped.reasoningEffort
-  } else if (Object.prototype.hasOwnProperty.call(globalRecord, 'reasoningEffort') && globalRecord.reasoningEffort !== undefined) {
-    combined.reasoningEffort = globalRecord.reasoningEffort
-  }
-
-  return sanitizeLastSessionSettings(combined)
+// Local clients use the service's workspace settings. Remote connections
+// keep their own choices and never inherit another endpoint's profile.
+export function loadLastSessionSettings(url: string): LastSessionSettings | null {
+  return readScopeRecord(url)
 }
 
-export function saveLastSessionSettings(
-  scopeKey: string | undefined,
-  patch: SessionDefaultsPatch,
-): LastSessionSettings | null {
-  const now = Date.now()
-  const resolvedScope = scopeKey || GLOBAL_SCOPE_KEY
-  const globalSaved = mergeScopeRecord(GLOBAL_SCOPE_KEY, patch, now)
-  if (resolvedScope === GLOBAL_SCOPE_KEY) {
-    return globalSaved
-  }
-  return mergeScopeRecord(resolvedScope, patch, now) ?? globalSaved
-}
-
-export function resolveNewSessionSettings(
-  created: SessionSummary,
-  saved: LastSessionSettings | null,
-  availableModels: ModelOption[],
-): { nextSettings: SessionSummary['settings']; changed: boolean } {
-  const nextSettings: SessionSummary['settings'] = { ...created.settings }
-  if (!saved) {
-    return { nextSettings, changed: false }
-  }
-
-  if (saved.modelProfile && availableModels.some((model) => model.profile === saved.modelProfile)) {
-    nextSettings.modelProfile = saved.modelProfile
-  }
-
-  if (
-    Object.prototype.hasOwnProperty.call(saved, 'reasoningEffort') &&
-    typeof saved.reasoningEffort === 'string' &&
-    VALID_REASONING_EFFORTS.has(saved.reasoningEffort)
-  ) {
-    nextSettings.reasoningEffort = saved.reasoningEffort
-  }
-
-  const changed =
-    nextSettings.modelProfile !== created.settings.modelProfile ||
-    (nextSettings.reasoningEffort ?? '') !== (created.settings.reasoningEffort ?? '')
-
-  return { nextSettings, changed }
+export function saveLastSessionSettings(url: string, patch: SessionDefaultsPatch): LastSessionSettings | null {
+  return mergeScopeRecord(url, patch, Date.now())
 }

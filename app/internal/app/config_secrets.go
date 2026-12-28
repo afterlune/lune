@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/bootstrap"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/go-keyring/keyring"
 )
@@ -85,7 +86,7 @@ func prepareUserConfigWithKeyringAndDiagnostics(path string, document []byte, st
 // rewriting config.json. An empty catalog may still supply runtime settings
 // for a connected account.
 func fileProject(path string, document []byte, store providerKeyring, diagnostics io.Writer, inspect bool) (settings.ResolvedProject, error) {
-	var project settings.ResolvedProject
+	project := settings.ResolvedProject{ProjectConfig: core.DefaultProjectConfig()}
 	preflight, err := preflightUserConfig(document, store)
 	if err != nil {
 		return project, err

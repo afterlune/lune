@@ -345,3 +345,42 @@ func TestQueuedReplacementCeiling(t *testing.T) {
 		t.Error("caller restriction not preserved after edit")
 	}
 }
+
+func TestInteractiveWorkspacePreference(t *testing.T) {
+	client, err := core.New(core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &model.Config{
+		Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
+		Profiles:       map[string]model.ModelProfile{"primary": {Provider: "fixture", Model: "one"}, "other": {Provider: "fixture", Model: "two"}},
+		DefaultProfile: "primary"}, ModelProviders: map[string]model.Provider{"fixture": &rpcBarrierProvider{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close(context.Background())
+	saved := make(chan string, 2)
+	service, err := NewWithOptions(client, "fixture", ServerOptions{MaxPermissionMode: core.PermissionReadOnly, Preferences: &SessionPreferences{
+		Load: func() (string, string, string, error) { return "other", "low", "", nil },
+		Save: func(profile, effort string) error { saved <- profile + "/" + effort; return nil },
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	rpc := dialTestRPC(t, server.URL, "fixture", server.Certificate())
+	defer rpc.close()
+	var plain, draft sessionSummary
+	decodeResult(t, rpc.call(t, "session.create", map[string]any{}), &plain)
+	decodeResult(t, rpc.call(t, "session.create", map[string]any{"interactive": true}), &draft)
+	if plain.Settings.ModelProfile != "primary" || draft.Settings.ModelProfile != "other" || draft.Settings.ReasoningEffort != "low" || stringValue(draft.Settings.PermissionMode) != "read-only" {
+		t.Fatal("incorrect preferences or inherited authority")
+	}
+	var res map[string]any
+	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "rememberModel": true, "settings": map[string]any{"modelProfile": "primary", "reasoningEffort": "high"}}), &res)
+	select {
+	case got := <-saved:
+		if got != "primary/high" {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("choice not saved")
+	}
+}

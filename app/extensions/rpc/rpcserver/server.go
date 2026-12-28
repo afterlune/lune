@@ -127,7 +127,15 @@ func (d defaultGoalController) ClearGoal(ctx context.Context, sessionID string) 
 	return d.manager.Clear(ctx, sessionID)
 }
 
+// SessionPreferences is installed by a local interactive host only. No
+// permission, credential or remote workspace preference crosses this boundary.
+type SessionPreferences struct {
+	Load func() (profile, effort, notice string, err error)
+	Save func(profile, effort string) error
+}
+
 type ServerOptions struct {
+	Preferences *SessionPreferences
 	// AllowedOrigins adds browser origins allowed to connect cross-origin.
 	// The WebSocket request host is always allowed.
 	AllowedOrigins    []string
@@ -140,6 +148,7 @@ type ServerOptions struct {
 }
 
 type Server struct {
+	preferences           *SessionPreferences
 	core                  *core.Core
 	mcp                   MCPController
 	mcpInteractions       MCPInteractionController
@@ -169,6 +178,9 @@ func New(client *core.Core, token string) (*Server, error) {
 func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Server, error) {
 	if client == nil {
 		return nil, errors.New("core is required")
+	}
+	if p := options.Preferences; p != nil && (p.Load == nil || p.Save == nil) {
+		return nil, errors.New("incomplete session preferences")
 	}
 	workspaceInfo, err := os.Stat(client.Workspace())
 	if err != nil {
@@ -202,7 +214,7 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 		}
 	}
 	return &Server{
-		core: client, mcp: options.MCP, mcpInteractions: mcpInteractions, commands: options.Commands, askUser: askUser, goals: goalCtrl, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		preferences: options.Preferences, core: client, mcp: options.MCP, mcpInteractions: mcpInteractions, commands: options.Commands, askUser: askUser, goals: goalCtrl, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil

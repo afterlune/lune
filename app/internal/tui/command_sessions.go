@@ -45,6 +45,12 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.currentModel, m.currentModelProfile = model, profile
 	m.reasoningEffort = effort
 	m.orchestrator = orchestrator
+	if m.client != nil && m.settingsStore != nil {
+		m.setProfile(m.client.DefaultModelProfile())
+		m.reasoningEffort = settings.DefaultReasoningEffort
+		m.fastMode = false
+		m.applyLastSessionDefaults()
+	}
 	m.refreshMainContextWindow()
 	m.updateLayout()
 	m.addSystemEntry("New session")

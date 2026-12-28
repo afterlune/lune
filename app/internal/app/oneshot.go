@@ -23,13 +23,13 @@ import (
 func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr io.Writer) error {
 	ctx := context.Background()
 
-	sessionID, err := resolveSessionID(ctx, client, flags.SessionID)
+	sessionID, err := resolveSessionID(ctx, client, flags.SessionID, flags.ModelProfile)
 	if err != nil {
 		return err
 	}
 
 	// Apply model profile if provided
-	if flags.ModelProfile != "" {
+	if flags.SessionID != "" && flags.ModelProfile != "" {
 		if err := applyOneShotModelProfile(ctx, client, sessionID, flags.ModelProfile); err != nil {
 			return fmt.Errorf("set model profile: %w", err)
 		}
@@ -327,18 +327,13 @@ func oneShotPausedTaskError(sessionID string) error {
 }
 
 func applyOneShotModelProfile(ctx context.Context, client *core.Core, sessionID, profile string) error {
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	settings := saved.Settings
-	settings.ModelProfile = profile
-	return client.SetSessionSettings(ctx, sessionID, settings)
+	_, err := settings.ApplyModelProfile(ctx, client, sessionID, profile)
+	return err
 }
 
-func resolveSessionID(ctx context.Context, client *core.Core, requestedID string) (string, error) {
+func resolveSessionID(ctx context.Context, client *core.Core, requestedID, profile string) (string, error) {
 	if requestedID == "" {
-		saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+		saved, err := client.CreateSessionWithSettings(ctx, json.RawMessage("null"), core.SessionSettings{ModelProfile: profile, ReasoningEffort: settings.DefaultReasoningEffort})
 		if err != nil {
 			return "", fmt.Errorf("create session: %w", err)
 		}

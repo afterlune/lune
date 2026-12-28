@@ -14,10 +14,17 @@ func (m *tuiModel) applyLastSessionDefaults() {
 		m.addSystemEntry("Could not load workspace settings: " + err.Error())
 		return
 	}
-	m.orchestrator = last.Orchestrator
-	if m.client != nil && (m.profileExists(last.ModelProfile) || internalProfile(last.ModelProfile)) {
-		m.setProfile(last.ModelProfile)
+	if m.client != nil {
+		var notice string
+		last, notice = settings.ResolveDraft(last, m.client.ListModelProfiles())
+		if notice != "" {
+			m.addSystemEntry(notice)
+		}
+		if last.ModelProfile != "" {
+			m.setProfile(last.ModelProfile)
+		}
 	}
+	m.orchestrator = last.Orchestrator
 	if last.ReasoningEffort != "" && m.reasoningEffort == settings.DefaultReasoningEffort {
 		m.reasoningEffort = last.ReasoningEffort
 	}

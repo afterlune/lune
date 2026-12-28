@@ -318,6 +318,19 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return webWorkspace{}, nil, err
 	}
 	var mcpCtrl runtimehost.Options
+	if s.accounts != nil {
+		mcpCtrl.Preferences = &runtimehost.SessionPreferences{
+			Load: func() (string, string, string, error) {
+				last, err := s.store.LastSessionSettings(canonical)
+				if err != nil {
+					return "", "", "", err
+				}
+				choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
+				return choice.ModelProfile, choice.ReasoningEffort, notice, nil
+			},
+			Save: func(profile, effort string) error { return s.store.SaveModelChoice(canonical, profile, effort) },
+		}
+	}
 	if mcpRT != nil {
 		mcpCtrl.MCP = mcpRT
 		mcpCtrl.Commands = mcpRT
