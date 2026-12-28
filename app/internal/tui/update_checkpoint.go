@@ -13,7 +13,7 @@ import (
 // interruptRunningTask ends an ongoing execution and records a terminal fence so
 // a delayed pause event cannot recreate its checkpoint in the transcript.
 func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
-	if !m.run.running || m.run.runningExecution == "" {
+	if !m.run.processing || m.run.runningExecution == "" {
 		return m, nil
 	}
 	execID := m.run.runningExecution
@@ -74,7 +74,7 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 		}
 	}
 
-	m.run.running = false
+	m.run.processing = false
 	m.run.thinking = false
 	m.settleAllSubagentStreams()
 	m.run.compactInFlight = false

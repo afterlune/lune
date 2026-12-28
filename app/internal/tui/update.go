@@ -56,7 +56,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			_, ticking := msg.(tickMsg)
 			current.syncSpinner(ticking)
-			if wasRestoring && !current.run.restoringSession && current.run.running {
+			if wasRestoring && !current.run.restoringSession && current.run.processing {
 				cmd = tea.Batch(cmd, tickClock())
 			}
 			current.syncTerminalTitle()
@@ -135,7 +135,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	case exportResultMsg:
 		return m.handleExportResult(msg)
 	case catalogRefreshedMsg:
-		if !m.run.running {
+		if !m.run.processing {
 			m.refreshMainContextWindow()
 		}
 		if msg.err != nil {
@@ -228,7 +228,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
-		if m.run.running || (m.activeRecovery != nil && !m.activeRecovery.RetryNotBefore.IsZero()) {
+		if m.run.processing || (m.activeRecovery != nil && !m.activeRecovery.RetryNotBefore.IsZero()) {
 			m.view.invalidateLive()
 			if m.layoutReady {
 				m.updateLayout()
@@ -352,7 +352,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				}
 			}
 			if len(m.run.queuedTurns) == 0 && m.run.runningExecution == "" && m.run.submissionsInFlight == 0 {
-				m.run.running = false
+				m.run.processing = false
 			}
 			if errors.Is(msg.err, core.ErrTaskPaused) {
 				m.restoreRuntimeState(context.Background())
@@ -385,7 +385,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		m.pausedCheckpoint = nil
 		if msg.submission.Status == core.SubmissionQueued {
-			alreadyPromoted := m.run.running && m.run.runningExecution == msg.submission.ExecutionID
+			alreadyPromoted := m.run.processing && m.run.runningExecution == msg.submission.ExecutionID
 			if msg.entryID != "" {
 				for i := range m.entries {
 					if m.entries[i].ID == msg.entryID && m.entries[i].Kind == KindUser && m.entries[i].ToolCallID == msg.submission.ExecutionID {
@@ -418,7 +418,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.refreshViewportContent()
 			return m, nil
 		}
-		m.run.running = true
+		m.run.processing = true
 		m.run.runningExecution = msg.submission.ExecutionID
 		m.roundsCollapsedByUser = false
 		m.updateLayout()
@@ -528,7 +528,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if archive := planArchiveCmd(m.workspaceStateDir(), msg.planText); archive != nil {
 			planCmds = append(planCmds, archive)
 		}
-		m.run.running = true
+		m.run.processing = true
 		m.run.taskStartedAt = time.Now()
 		m.run.runningExecution = msg.impl.Submission.ExecutionID
 		m.updateLayout()
@@ -552,7 +552,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.activeRecovery = nil
 		m.activeToolRecovery = nil
 		m.activeQuestion = nil
-		m.run.running = false
+		m.run.processing = false
 		m.run.compactInFlight = false
 		m.run.compactionQuitRequested = false
 		m.usage.resetCompaction()
@@ -857,7 +857,7 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 		}
 	}
 	if active {
-		m.run.running = false
+		m.run.processing = false
 		m.run.thinking = false
 		m.run.taskActivity = ""
 		if msg.result.Status == core.TaskPaused {
@@ -925,7 +925,7 @@ func (m *tuiModel) finishTurnEvent(event core.Event) {
 		(event.Status == core.TaskPaused && m.stalePause(executionID, event.TaskID)) {
 		return
 	}
-	if event.Status == core.TaskPaused && !m.run.running {
+	if event.Status == core.TaskPaused && !m.run.processing {
 		if _, awaiting := m.run.awaitingTurns[executionID]; !awaiting {
 			return
 		}

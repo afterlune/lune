@@ -56,11 +56,17 @@ func (s *Store) TurnResult(ctx context.Context, sessionID, executionID string) (
 	if s == nil || s.db == nil || sessionID == "" || executionID == "" {
 		return TurnResult{}, false, errors.New("session store, session id, and execution id are required")
 	}
+	return readTurnResult(ctx, s.db, sessionID, executionID)
+}
+
+func readTurnResult(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, sessionID, executionID string) (TurnResult, bool, error) {
 	var result TurnResult
 	var response []byte
 	var modelFailure []byte
 	var updatedAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT model_failure, session_id, execution_id, status, response, budget_reason, updated_at
+	err := q.QueryRowContext(ctx, `SELECT model_failure, session_id, execution_id, status, response, budget_reason, updated_at
 		FROM turn_results WHERE session_id = ? AND execution_id = ?`, sessionID, executionID).
 		Scan(&modelFailure, &result.SessionID, &result.ExecutionID, &result.Status, &response, &result.BudgetReason, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

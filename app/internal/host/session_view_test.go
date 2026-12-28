@@ -93,6 +93,10 @@ func TestSessionViewStableAcrossCommitForkAndRewind(t *testing.T) {
 		if final.Draft != nil || final.State.Task.Status != TaskIdle || final.Cursor <= live.Cursor || len(final.Entries) != 2*i+2 {
 			t.Fatalf("incomplete view: %+v", final.State)
 		}
+		control, err := rt.ControlView(ctx)
+		if err != nil || control.State.Task.Status != TaskIdle || control.LastResult == nil || control.LastResult.ExecutionID != sub.ExecutionID || len(control.Pending) != 0 || control.Entries != nil || len(control.Session.History) != 0 || control.Cursor < final.Cursor {
+			t.Fatalf("control view is not the same lightweight snapshot: %+v, %v", control, err)
+		}
 		same, err = rt.ViewSince(ctx, final.Revision)
 		if err != nil || same.Revision != final.Revision || same.Entries != nil || same.LastResult == nil || same.LastResult.ExecutionID != sub.ExecutionID {
 			t.Fatalf("unchanged view lost the terminal receipt: %v", err)

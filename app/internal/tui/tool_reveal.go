@@ -225,7 +225,7 @@ type toolRevealFrameMsg struct {
 }
 
 func (m *tuiModel) canRevealTools() bool {
-	return m.run.running && !m.run.restoringSession && !m.awayFromBottom() && !m.input.selecting && !m.input.composerSelecting && !m.hasSelection() && m.activeCardKind() == cardNone && m.modals.active() == modalNone
+	return m.run.processing && !m.run.restoringSession && !m.awayFromBottom() && !m.input.selecting && !m.input.composerSelecting && !m.hasSelection() && m.activeCardKind() == cardNone && m.modals.active() == modalNone
 }
 
 func (m *tuiModel) nextToolRevealFrame() tea.Cmd {

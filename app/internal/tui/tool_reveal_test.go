@@ -140,7 +140,7 @@ func TestToolRevealCatchUpLeavesRecentRowsQueued(t *testing.T) {
 
 func toolRevealModel(history int) *tuiModel {
 	m := benchmarkTranscriptModel(history)
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	m.entries = append(m.entries, TranscriptEntry{
 		ID: "read-a", Kind: KindTool, ToolCallID: "read-a", ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a1\na2\na3", ToolExpanded: true,
@@ -246,7 +246,7 @@ func TestToolRevealIgnoresNonDisplayStreamDeltas(t *testing.T) {
 func TestToolRevealRuntimeBatchAndImmediateStatus(t *testing.T) {
 	m := newTUIModel(nil, nil, "tool-batch")
 	m.width, m.height = 100, 35
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	m.updateLayout()
 	tool := func(id string) core.Event {
@@ -343,14 +343,14 @@ func TestTrailingRoundRefreshesWhenTaskStateChanges(t *testing.T) {
 		t.Fatal("completed tool round rendered as live")
 	}
 
-	m.run.running = true
+	m.run.processing = true
 	m.view.invalidateLive()
 	m.updateLayout()
 	if !strings.Contains(strings.Join(m.view.transcriptLines, "\n"), "⠋") {
 		t.Fatal("task start did not refresh trailing round state")
 	}
 
-	m.run.running = false
+	m.run.processing = false
 	m.view.invalidateLive()
 	m.updateLayout()
 	if strings.Contains(strings.Join(m.view.transcriptLines, "\n"), "⠋") {

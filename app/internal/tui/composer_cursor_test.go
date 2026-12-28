@@ -72,7 +72,7 @@ func assertComposerCursor(t *testing.T, m *tuiModel) *tea.Cursor {
 
 func TestStreamingOutputKeepsIMEAnchorAtComposer(t *testing.T) {
 	m := cursorTestModel()
-	m.run.running = true
+	m.run.processing = true
 	m.updateLayout()
 	baseline := assertComposerCursor(t, m)
 	if baseline.X != 9 {
@@ -114,16 +114,16 @@ func TestComposerCursorMatchesDynamicLayout(t *testing.T) {
 			m.input.copyFeedbackExpiresAt = time.Now().Add(time.Hour)
 		}},
 		{"running", func(m *tuiModel) {
-			m.run.running = true
+			m.run.processing = true
 			m.run.taskStartedAt = time.Now().Add(-5 * time.Second)
 		}},
 		{"running and queued", func(m *tuiModel) {
-			m.run.running = true
+			m.run.processing = true
 			m.run.taskStartedAt = time.Now().Add(-5 * time.Second)
 			m.entries = append(m.entries, TranscriptEntry{Kind: KindQueued, Text: "queued follow-up"})
 		}},
 		{"running and copy feedback", func(m *tuiModel) {
-			m.run.running = true
+			m.run.processing = true
 			m.run.taskStartedAt = time.Now().Add(-5 * time.Second)
 			m.input.copyFeedback = "Copied"
 			m.input.copyFeedbackExpiresAt = time.Now().Add(time.Hour)

@@ -43,7 +43,7 @@ func TestTitleCommand(t *testing.T) {
 
 func TestSlashCommandAvailabilityDuringTask(t *testing.T) {
 	m := newTUIModel(nil, nil, "task-session")
-	m.run.running = true
+	m.run.processing = true
 	allowed := []string{
 		"/permissions auto", "/model", "/effort", "/theme", "/agents", "/ps", "/stop all",
 		"/logs process", "/sessions", "/detail", "/title In progress", "/context", "/diff", "/task-diff",
@@ -84,7 +84,7 @@ func TestSlashCommandAvailabilityDuringTask(t *testing.T) {
 		}
 	}
 
-	m.run.running = false
+	m.run.processing = false
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "queued-task"}}
 	if reason := m.slashCommandUnavailable("/new"); reason == "" {
 		t.Fatal("command should remain unavailable while a queued turn is pending")

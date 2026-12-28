@@ -13,7 +13,7 @@ import (
 func readingModel() *tuiModel {
 	m := newTUIModel(nil, nil, "reading")
 	m.width, m.height, m.layoutReady = 68, 20, true
-	m.run.running, m.run.runningExecution = true, "turn"
+	m.run.processing, m.run.runningExecution = true, "turn"
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "Explain", ExecutionID: "turn"},
 		{Kind: KindTool, ToolName: "command", ToolCommand: "ls", ExecutionID: "turn"},
@@ -149,7 +149,7 @@ func TestAnswerScrollFinalOnlyPlanAndEsc(t *testing.T) {
 	m.updateLayout()
 	requireTop(t, m, "代码")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if m.run.running {
+	if m.run.processing {
 		t.Fatal("automatic hold consumed Esc")
 	}
 }

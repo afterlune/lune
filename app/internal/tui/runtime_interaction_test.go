@@ -51,7 +51,7 @@ func TestToolSummaryUsesTransientArgumentsRegardlessOfEventOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newTUIModel(nil, nil, "tool-summary")
 			m.workspace = workspace
-			m.run.running = true
+			m.run.processing = true
 			for _, event := range tc.events {
 				mod, _ := m.handleRuntimeEvent(event)
 				m = mod.(*tuiModel)
@@ -76,7 +76,7 @@ func TestToolSummaryUsesTransientArgumentsRegardlessOfEventOrder(t *testing.T) {
 
 func TestToolDetailsCommandOverridesArgumentSummary(t *testing.T) {
 	m := newTUIModel(nil, nil, "tool-summary-command")
-	m.run.running = true
+	m.run.processing = true
 	m.handleRuntimeEvent(core.Event{
 		Kind: core.EventToolDetails,
 		Tool: core.ToolCall{
@@ -205,7 +205,7 @@ func TestBatchedQuestionNavigationAndResolution(t *testing.T) {
 
 func TestTurnFinishedPausedClearsRunningState(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-paused"
 	m.run.thinking = true
 
@@ -218,8 +218,8 @@ func TestTurnFinishedPausedClearsRunningState(t *testing.T) {
 	})
 	m = mod.(*tuiModel)
 
-	if m.run.running {
-		t.Errorf("expected m.run.running to be false when turn is paused")
+	if m.run.processing {
+		t.Errorf("expected m.run.processing to be false when turn is paused")
 	}
 	if m.run.thinking {
 		t.Errorf("expected m.run.thinking to be false when turn is paused")
@@ -235,8 +235,8 @@ func TestRestoreRuntimeSnapshotIgnoresFinishedExecution(t *testing.T) {
 		ExecutionID: "finished-exec",
 		Status:      core.TaskCompleted,
 	}})
-	if m.run.running || m.run.runningExecution != "" {
-		t.Fatalf("finished execution must not be treated as active: running=%v execution=%q", m.run.running, m.run.runningExecution)
+	if m.run.processing || m.run.runningExecution != "" {
+		t.Fatalf("finished execution must not be treated as active: running=%v execution=%q", m.run.processing, m.run.runningExecution)
 	}
 }
 
@@ -246,8 +246,8 @@ func TestTaskStartedEventDoesNotReviveHistory(t *testing.T) {
 		Kind:        core.EventTaskStarted,
 		ExecutionID: "old-exec",
 	})
-	if m.run.running || m.run.runningExecution != "" || cmd != nil {
-		t.Fatalf("historical task start must not revive an idle session: running=%v execution=%q cmd=%v", m.run.running, m.run.runningExecution, cmd != nil)
+	if m.run.processing || m.run.runningExecution != "" || cmd != nil {
+		t.Fatalf("historical task start must not revive an idle session: running=%v execution=%q cmd=%v", m.run.processing, m.run.runningExecution, cmd != nil)
 	}
 }
 
@@ -271,7 +271,7 @@ func TestTurnCompletionEventAndWaiterDeduplicate(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			m := newTUIModel(nil, nil, "test-sess")
-			m.run.running = true
+			m.run.processing = true
 			m.run.runningExecution = "exec-complete"
 			m.run.taskStartedAt = time.Now().Add(-time.Second)
 			m.entries = append(m.entries,
@@ -300,8 +300,8 @@ func TestTurnCompletionEventAndWaiterDeduplicate(t *testing.T) {
 			if len(assistant) != 2 || assistant[0].Text != "Tool preface" || assistant[1].Text != "Canonical response" {
 				t.Fatalf("expected tool preface and one canonical assistant response, got %+v", assistant)
 			}
-			if m.run.running || m.run.currentStreamText != "" {
-				t.Fatalf("expected completion to clear live turn state, running=%v stream=%q", m.run.running, m.run.currentStreamText)
+			if m.run.processing || m.run.currentStreamText != "" {
+				t.Fatalf("expected completion to clear live turn state, running=%v stream=%q", m.run.processing, m.run.currentStreamText)
 			}
 		})
 	}
@@ -311,7 +311,7 @@ func TestPlanCompletionEventDefersFinalizationUntilWaiterResult(t *testing.T) {
 	const executionID = "exec-plan-completion"
 	response := json.RawMessage(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Before.\n<proposed_plan>## Steps\n1. Inspect</proposed_plan>\nAfter."}]}]}`)
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = executionID
 	m.run.currentStreamText = "Before.\n<proposed_plan>## Steps\n1. Inspect"
 	m.finishTurnEvent(core.Event{Kind: core.EventTaskFinished, ExecutionID: executionID, Status: core.TaskCompleted})
@@ -332,7 +332,7 @@ func TestPlanCompletionEventDefersFinalizationUntilWaiterResult(t *testing.T) {
 
 func TestFinishTurnReportsTaskFailedWithoutModelFailure(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-failed"
 	m.finishTurn(turnFinishedMsg{
 		executionID: "exec-failed",
@@ -349,7 +349,7 @@ func TestFinishTurnReportsTaskFailedWithoutModelFailure(t *testing.T) {
 	if !found {
 		t.Fatalf("expected system entry reporting task failure, got entries: %+v", m.entries)
 	}
-	if m.run.running {
+	if m.run.processing {
 		t.Fatal("expected running=false after task failure")
 	}
 }
@@ -357,7 +357,7 @@ func TestFinishTurnReportsTaskFailedWithoutModelFailure(t *testing.T) {
 func TestFailedTurnShowsTheProviderErrorInEitherEventOrder(t *testing.T) {
 	for _, eventFirst := range []bool{true, false} {
 		m := newTUIModel(nil, nil, "session")
-		m.run.running = true
+		m.run.processing = true
 		m.run.runningExecution = "failed-execution"
 		event := core.Event{Kind: core.EventTaskFinished, ExecutionID: "failed-execution", Status: core.TaskFailed,
 			Err: "model request failed: invalid_request (HTTP 400; invalid_function_parameters; field input[0].content[0].annotations)"}
@@ -378,7 +378,7 @@ func TestFailedTurnShowsTheProviderErrorInEitherEventOrder(t *testing.T) {
 
 func TestFailedTurnResultShowsModelFailureParameter(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "failed-execution"
 	m.finishTurn(turnFinishedMsg{
 		executionID: "failed-execution",
@@ -504,7 +504,7 @@ func TestPasteMsgSafety(t *testing.T) {
 	mod, _ := m.Update(tea.PasteMsg{Content: pasted})
 	m = mod.(*tuiModel)
 
-	if m.run.running {
+	if m.run.processing {
 		t.Errorf("pasting multiline text must NOT start task execution automatically")
 	}
 	if m.input.composer.Value() != pasted {
@@ -589,7 +589,7 @@ func TestStatusTableUsageFormatting(t *testing.T) {
 
 func TestRewindAndOpenRunningGuards(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 
 	// /rewind while running
 	m.handleSlashCommand("/rewind")
@@ -615,7 +615,7 @@ func TestRewindAndOpenRunningGuards(t *testing.T) {
 
 func TestQueuedTurnGeneratedToolAndCancellation(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-active"
 
 	// 1. Submit turn while running -> should enter KindQueued
@@ -775,14 +775,14 @@ func TestEscKeepsQueueCancellationSeparateFromRunningTaskInterrupt(t *testing.T)
 	case <-time.After(5 * time.Second):
 		t.Fatal("model provider did not start")
 	}
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = submission.ExecutionID
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "queued-exec"}}
 	m.entries = []TranscriptEntry{{Kind: KindQueued, ToolCallID: "queued-exec", Text: "waiting"}}
 	mod, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
 	m = mod.(*tuiModel)
-	if m.run.running || len(m.run.queuedTurns) != 1 || m.run.cancelingQueuedExecution != "" {
-		t.Fatalf("Esc did not interrupt active work independently of queued work: running=%t checkpoint=%+v queue=%+v canceling=%q", m.run.running, m.pausedCheckpoint, m.run.queuedTurns, m.run.cancelingQueuedExecution)
+	if m.run.processing || len(m.run.queuedTurns) != 1 || m.run.cancelingQueuedExecution != "" {
+		t.Fatalf("Esc did not interrupt active work independently of queued work: running=%t checkpoint=%+v queue=%+v canceling=%q", m.run.processing, m.pausedCheckpoint, m.run.queuedTurns, m.run.cancelingQueuedExecution)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -809,8 +809,8 @@ func TestDiscardResultKeepsRecoveryOnErrorAndReportsMissingTask(t *testing.T) {
 	m.run.discardInFlight = true
 	mod, _ = m.Update(taskDiscardedMsg{source: discardSourceModelRecovery, discarded: false})
 	m = mod.(*tuiModel)
-	if m.activeRecovery != nil || m.pausedCheckpoint != nil || m.run.running {
-		t.Fatalf("missing paused task left stale recovery state: recovery=%+v checkpoint=%+v running=%t", m.activeRecovery, m.pausedCheckpoint, m.run.running)
+	if m.activeRecovery != nil || m.pausedCheckpoint != nil || m.run.processing {
+		t.Fatalf("missing paused task left stale recovery state: recovery=%+v checkpoint=%+v running=%t", m.activeRecovery, m.pausedCheckpoint, m.run.processing)
 	}
 	if !strings.Contains(m.entries[len(m.entries)-1].Text, "No paused task") {
 		t.Fatalf("missing-task outcome not reported: %+v", m.entries)
@@ -823,7 +823,7 @@ func TestLateTurnResultPreservesNextTurnStream(t *testing.T) {
 		{ID: "old-user", ExecutionID: "old", Kind: KindUser, Text: "first"},
 		{ID: "new-user", ExecutionID: "new", Kind: KindUser, Text: "second"},
 	}
-	m.run.running = true
+	m.run.processing = true
 	m.run.thinking = true
 	m.run.runningExecution = "new"
 	m.run.awaitingTurns["old"] = 1
@@ -834,7 +834,7 @@ func TestLateTurnResultPreservesNextTurnStream(t *testing.T) {
 		ExecutionID: "old", Status: core.TaskCompleted,
 		Response: json.RawMessage(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"old canonical response"}]}]}`),
 	}})
-	if !m.run.running || !m.run.thinking || m.run.runningExecution != "new" || m.run.currentStreamText != "new live draft" || m.run.currentReasoningText != "new reasoning" {
+	if !m.run.processing || !m.run.thinking || m.run.runningExecution != "new" || m.run.currentStreamText != "new live draft" || m.run.currentReasoningText != "new reasoning" {
 		t.Fatalf("late result changed current run: %+v", m.run)
 	}
 	if len(m.entries) != 3 || m.entries[1].Text != "old canonical response" || m.entries[2].ID != "new-user" || m.entries[1].TurnDuration != 0 {
@@ -844,7 +844,7 @@ func TestLateTurnResultPreservesNextTurnStream(t *testing.T) {
 
 func TestSkippedToolOrderAndReplay(t *testing.T) {
 	m := newTUIModel(nil, nil, "skip")
-	m.run.running = true
+	m.run.processing = true
 	m.run.appendStreamDelta("before")
 	skip := core.ToolCall{ID: "g", Name: "read_file", Skipped: true, Arguments: json.RawMessage(`{"path":"missing.txt"}`), Details: &publictool.ExecutionDetails{Output: "instruction lookup failed"}}
 	send := func(kind core.EventKind, call core.ToolCall) {

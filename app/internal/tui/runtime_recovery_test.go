@@ -145,7 +145,7 @@ func TestSessionsCommandAndResumeGeneratedTools(t *testing.T) {
 	}
 	mod, _ = m.handleSlashCommand("/resume " + s2Prefix)
 	m = mod.(*tuiModel)
-	if m.run.running {
+	if m.run.processing {
 		t.Fatal("switching sessions must not start a model turn")
 	}
 	if m.modals.sessions.open {
@@ -379,7 +379,7 @@ func TestInterruptCheckpointCardAndBanner(t *testing.T) {
 		Timestamp:   time.Now(),
 	})
 
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-test-int-001"
 	m.run.currentReasoningText = "Analyzing test failures..."
 	m.run.reasoningStartTime = time.Now().Add(-2 * time.Second)
@@ -388,8 +388,8 @@ func TestInterruptCheckpointCardAndBanner(t *testing.T) {
 	mod, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
 	m = mod.(*tuiModel)
 
-	if m.run.running {
-		t.Fatalf("expected m.run.running to be false after Esc interrupt")
+	if m.run.processing {
+		t.Fatalf("expected m.run.processing to be false after Esc interrupt")
 	}
 	if m.pausedCheckpoint != nil {
 		t.Fatalf("expected m.pausedCheckpoint to be nil after clean interrupt, got: %#v", m.pausedCheckpoint)
@@ -591,7 +591,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 	mod, planCmd := m.Update(planImplementedMsg{impl: plan.Implementation{Submission: core.TurnSubmission{ExecutionID: "implementation"}}, planText: "1. Read code\n2. Run tests"})
 	m = mod.(*tuiModel)
 	m = settlePlanArchive(t, m, planCmd)
-	if !m.run.running || m.run.runningExecution != "implementation" {
+	if !m.run.processing || m.run.runningExecution != "implementation" {
 		t.Fatal("implementation must use the submitted runtime execution")
 	}
 	m.handleRuntimeEvent(core.Event{Kind: core.EventModelStream, Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "We will consider Step 2 next."}})
@@ -599,7 +599,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 		t.Fatal("plan text must still stream normally")
 	}
 	m.Update(turnFinishedMsg{result: core.TurnResult{Status: core.TaskCompleted}})
-	if m.run.running {
+	if m.run.processing {
 		t.Fatal("runtime completion must end the running state")
 	}
 	for _, entry := range m.entries {

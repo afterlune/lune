@@ -137,7 +137,7 @@ func TestCompactCommandStartsAndGuards(t *testing.T) {
 
 	mod, _ := m.submitTurn("hello")
 	m = mod.(*tuiModel)
-	if m.run.running {
+	if m.run.processing {
 		t.Fatalf("submitting during compaction must be refused")
 	}
 	if got := lastEntryText(m); got != "Wait for compaction" {
@@ -295,7 +295,7 @@ func TestCompactionTitleAndPill(t *testing.T) {
 	if got := scrollPillText(m); !strings.HasPrefix(got, "Compacting 3s · ") {
 		t.Fatalf("scroll pill = %q", got)
 	}
-	m.run.running = true
+	m.run.processing = true
 	if got := m.terminalStatePrefix(); got != "● " {
 		t.Fatalf("running must win over compacting in the title: %q", got)
 	}
@@ -329,7 +329,7 @@ func TestResetSessionStateClearsCompaction(t *testing.T) {
 
 func TestInterruptDuringCompactingRunningTaskWithCtrlC(t *testing.T) {
 	m := newTUIModel(nil, nil, "session-interrupt")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-test-1"
 	m.run.thinking = true
 	m.usage.compacting = true
@@ -338,7 +338,7 @@ func TestInterruptDuringCompactingRunningTaskWithCtrlC(t *testing.T) {
 	mod, cmd := m.handleKeyPress(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = mod.(*tuiModel)
 
-	if m.run.running {
+	if m.run.processing {
 		t.Fatalf("Ctrl+C must interrupt running task even when compacting was true")
 	}
 	if m.run.thinking {
@@ -360,7 +360,7 @@ func TestInterruptDuringCompactingRunningTaskWithCtrlC(t *testing.T) {
 
 func TestInterruptDuringCompactingRunningTaskWithEsc(t *testing.T) {
 	m := newTUIModel(nil, nil, "session-interrupt")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-test-2"
 	m.run.thinking = true
 	m.usage.compacting = true
@@ -369,7 +369,7 @@ func TestInterruptDuringCompactingRunningTaskWithEsc(t *testing.T) {
 	mod, cmd := m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = mod.(*tuiModel)
 
-	if m.run.running {
+	if m.run.processing {
 		t.Fatalf("Esc must interrupt running task even when compacting was true")
 	}
 	if m.usage.compacting {
@@ -441,7 +441,7 @@ func TestCompactingQuitKeyDoubleCtrlC(t *testing.T) {
 
 func TestCompactionFailureIsOneTaskNotice(t *testing.T) {
 	m := newTUIModel(nil, nil, "compact-error")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec"
 	m.handleRuntimeEvent(core.Event{Kind: core.EventContextCompaction, ExecutionID: "exec", Model: "planning-model", Compaction: &core.ContextCompactionDetails{Stage: "failed", Reason: "threshold", BeforeTokens: 294143, FailureReason: "provider rejected input (validation_error, field input)"}})
 	m.recordTaskFailure("exec", "unknown")

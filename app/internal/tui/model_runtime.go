@@ -98,7 +98,7 @@ func (m *tuiModel) finishSessionRestore() {
 	}
 	if m.runtime != nil {
 		if v, err := m.runtime.View(context.Background()); err == nil {
-			if !m.run.running && !m.hasPausedTask() {
+			if !m.run.processing && !m.hasPausedTask() {
 				m.restoreRuntimeSnapshot(v.State)
 			}
 			m.applyPendingRequests(v.Pending)
@@ -139,7 +139,7 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 	if hasLast {
 		window := int64(0)
 		switch {
-		case m.run.running && m.run.taskSnapshot.ContextWindow > 0:
+		case m.run.processing && m.run.taskSnapshot.ContextWindow > 0:
 			window = m.run.taskSnapshot.ContextWindow
 		case saved.Settings.ContextWindow != nil && *saved.Settings.ContextWindow > 0:
 			window = *saved.Settings.ContextWindow
@@ -215,6 +215,11 @@ func (m *tuiModel) draftSettings() (core.SessionSettings, error) {
 		return next, err
 	}
 	return next, nil
+}
+
+func (m *tuiModel) restoreControlView(view core.SessionView) {
+	m.restoreRuntimeSnapshot(view.State)
+	m.applyPendingRequests(view.Pending)
 }
 
 func (m *tuiModel) restoreRuntimeSnapshot(state core.RuntimeState) {

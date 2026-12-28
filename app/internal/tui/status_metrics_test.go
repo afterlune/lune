@@ -262,7 +262,7 @@ func TestEffortPickerHorizontalKeysClampAtEnds(t *testing.T) {
 
 func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "task"
 	lead := m.ensureAgentMetrics("lead")
 	stream := core.Event{Kind: core.EventModelStream, ExecutionID: "task", AgentID: "lead", Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "out", LiveTokensPerSecond: 50}}

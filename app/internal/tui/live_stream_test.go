@@ -74,7 +74,7 @@ func TestRunStateIncrementallySplitsProposedPlanAcrossDeltas(t *testing.T) {
 func TestStreamDirtyInvalidatesLiveOutputImmediately(t *testing.T) {
 	m := newTUIModel(nil, nil, "stream-live")
 	m.width, m.height = 100, 30
-	m.run.running = true
+	m.run.processing = true
 	event := core.Event{
 		Kind:    core.EventModelStream,
 		AgentID: "lead",
@@ -112,7 +112,7 @@ func TestMCPOverrideChangeIsShownInTranscript(t *testing.T) {
 func TestSubagentStreamFollowsCardExpansion(t *testing.T) {
 	m := newTUIModel(nil, nil, "subagent-live")
 	m.width, m.height = 100, 30
-	m.run.running = true
+	m.run.processing = true
 	m.entries = []TranscriptEntry{
 		{ID: "subagent-a", Kind: KindSubagent, AgentID: "a", AgentName: "researcher", SubagentRunning: true},
 		{ID: "subagent-b", Kind: KindSubagent, AgentID: "b", AgentName: "reviewer", SubagentRunning: true},
@@ -205,7 +205,7 @@ func TestSubagentStreamFollowsCardExpansion(t *testing.T) {
 func BenchmarkLiveStreamFrame_LongResponse(b *testing.B) {
 	m := newTUIModel(nil, nil, "long-stream-bench")
 	m.width, m.height = 120, 40
-	m.run.running = true
+	m.run.processing = true
 	m.run.appendStreamDelta(strings.Repeat("streaming response line\n", 20_000))
 	m.view.invalidateLive()
 	m.refreshLiveContent(m.width - 4)
@@ -223,7 +223,7 @@ func BenchmarkSubagentLiveStreamFrame_LongHistory(b *testing.B) {
 	m.entries = append([]TranscriptEntry{{
 		ID: "subagent-bench", Kind: KindSubagent, AgentID: "bench", AgentName: "benchmark", SubagentRunning: true, SubagentExpanded: true,
 	}}, m.entries...)
-	m.run.running = true
+	m.run.processing = true
 	m.view.invalidateBlocks()
 	m.refreshViewportContent()
 	b.ReportAllocs()

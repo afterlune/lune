@@ -60,7 +60,7 @@ func (m *tuiModel) promoteInjectedInput(event core.Event) bool {
 	if entryIndex < 0 {
 		return false
 	}
-	if m.run.running && m.run.runningExecution == event.ExecutionID {
+	if m.run.processing && m.run.runningExecution == event.ExecutionID {
 		m.finalizeSteeredSegment()
 	}
 	entry := m.entries[entryIndex]
@@ -69,7 +69,7 @@ func (m *tuiModel) promoteInjectedInput(event core.Event) bool {
 	entry.ToolCallID = event.InputExecutionID
 	m.entries = append(m.entries[:entryIndex], m.entries[entryIndex+1:]...)
 	insertionIndex := len(m.entries)
-	if !m.run.running || m.run.runningExecution != event.ExecutionID {
+	if !m.run.processing || m.run.runningExecution != event.ExecutionID {
 		finalOutputID := assistantOutputIDForSegment(event.ExecutionID, m.run.streamSegment)
 		finalPlanID := planOutputIDForSegment(event.ExecutionID, m.run.streamSegment)
 		for i := range m.entries {
@@ -144,7 +144,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		return m, nil
 	case core.EventToolSkipped, core.EventToolStarted, core.EventToolDetails, core.EventToolFinished:
-		if (event.AgentID == "" || event.AgentID == "lead") && m.run.running && !m.run.restoringSession {
+		if (event.AgentID == "" || event.AgentID == "lead") && m.run.processing && !m.run.restoringSession {
 			m.view.animateTools = true
 		}
 	case core.EventTaskFinished, core.EventTaskDiscarded, core.EventExternalWaitRequired,
@@ -245,10 +245,10 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				}
 			}
 		}
-		if !queued && !goalTurn && ((!m.run.running && m.run.runningExecution != execID) || (m.run.runningExecution != "" && m.run.runningExecution != execID)) {
+		if !queued && !goalTurn && ((!m.run.processing && m.run.runningExecution != execID) || (m.run.runningExecution != "" && m.run.runningExecution != execID)) {
 			return m, nil
 		}
-		if m.run.runningExecution == execID && m.run.taskSnapshot.TaskID == event.TaskID && m.run.running {
+		if m.run.runningExecution == execID && m.run.taskSnapshot.TaskID == event.TaskID && m.run.processing {
 			return m, m.waitForExecution(execID)
 		}
 		limits := core.ExecutionOptions{}
@@ -262,11 +262,11 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			if m.hasTerminalReceipt(execID) {
 				return m, m.awaitExecutionResult(execID)
 			}
-			if state, err := m.runtime.State(context.Background()); err == nil && state.Task.ExecutionID == execID {
+			if view, err := m.runtime.ControlView(context.Background()); err == nil && view.State.Task.ExecutionID == execID {
+				state := view.State
 				nextTask = state.Task
 				if state.Task.TaskID != event.TaskID || state.Task.Status != core.TaskRunning {
-					m.restoreRuntimeSnapshot(state)
-					m.checkPendingState(context.Background())
+					m.restoreControlView(view)
 					return m, m.waitForExecution(m.run.runningExecution)
 				}
 			}
@@ -276,7 +276,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 		}
 		m.run.taskSnapshot = nextTask
-		m.run.running = true
+		m.run.processing = true
 		m.run.runningExecution = execID
 		m.run.spinnerTools = nil
 		m.run.taskActivity = ""
@@ -444,7 +444,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 					if len(changes) > 0 {
 						m.entries[i].ToolChanges = changes
 					}
-					if m.run.running {
+					if m.run.processing {
 						m.entries[i].ToolRunning = true
 						if m.entries[i].ToolStartedAt.IsZero() {
 							m.entries[i].ToolStartedAt = time.Now()
@@ -469,7 +469,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			ToolCommand:      cmdText,
 			ToolRawCommand:   rawCmd,
 			ToolBackground:   bg,
-			ToolRunning:      m.run.running,
+			ToolRunning:      m.run.processing,
 			ToolChanges:      changes,
 			ToolOutput:       outText,
 		}
@@ -692,7 +692,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.checkPendingState(context.Background())
 		if m.activeQuestion != nil && !m.activeQuestion.Submitting {
 			m.run.thinking = false
-			m.run.running = false
+			m.run.processing = false
 		}
 		m.view.invalidateLive()
 		m.updateLayout()
@@ -726,7 +726,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 	case core.EventModelRecoveryRequired:
 		m.run.thinking = false
-		m.run.running = false
+		m.run.processing = false
 		m.checkPendingState(context.Background())
 		m.view.invalidateLive()
 		m.updateLayout()
@@ -736,7 +736,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 	case core.EventToolRecoveryRequired:
 		m.run.thinking = false
-		m.run.running = false
+		m.run.processing = false
 		m.checkPendingState(context.Background())
 		m.view.invalidateLive()
 		m.updateLayout()
@@ -752,7 +752,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	case core.EventModelRecoveryResumed:
 		m.activeRecovery = nil
 		m.pausedCheckpoint = nil
-		m.run.running = true
+		m.run.processing = true
 		m.view.invalidateLive()
 		m.updateLayout()
 
@@ -770,7 +770,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			return m, nil
 		}
 		m.run.thinking = false
-		m.run.running = false
+		m.run.processing = false
 		m.run.spinnerTools = nil
 		m.run.taskActivity = ""
 		main := m.ensureAgentMetrics("lead")
@@ -812,7 +812,7 @@ func (m *tuiModel) acceptTextFrame(event core.Event) bool {
 	if stream.StreamID == "" || stream.Sequence == 0 {
 		return true
 	}
-	if !m.run.running || event.ExecutionID != m.run.runningExecution || (m.run.taskSnapshot.TaskID != "" && event.TaskID != "" && event.TaskID != m.run.taskSnapshot.TaskID) {
+	if !m.run.processing || event.ExecutionID != m.run.runningExecution || (m.run.taskSnapshot.TaskID != "" && event.TaskID != "" && event.TaskID != m.run.taskSnapshot.TaskID) {
 		return false
 	}
 	if m.run.streamID != stream.StreamID {

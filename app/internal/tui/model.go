@@ -276,7 +276,7 @@ func (m *tuiModel) refreshMainContextWindow() {
 	}
 	previous := m.usage.contextWindow
 	m.usage.setContextWindow(m.resolvedWindow(saved.Settings))
-	if saved.ID != "" && !m.run.running {
+	if saved.ID != "" && !m.run.processing {
 		main := m.ensureAgentMetrics("lead")
 		if main.ModelProfile != m.activeProfile() || previous != m.usage.contextWindow {
 			if n, err := m.client.EstimateSessionContext(saved, m.activeProfile()); err == nil {
@@ -378,11 +378,11 @@ func (m *tuiModel) restoreRuntimeState(ctx context.Context) {
 	if m.runtime == nil {
 		return
 	}
-	state, err := m.runtime.State(ctx)
+	view, err := m.runtime.ControlView(ctx)
 	if err != nil {
 		return
 	}
-	m.restoreRuntimeSnapshot(state)
+	m.restoreControlView(view)
 }
 
 // currentReasoningEffort returns the configured reasoning effort for the current session.
@@ -524,7 +524,7 @@ func (m *tuiModel) terminalStatePrefix() string {
 	switch {
 	case m.needsUserDecision():
 		return "? "
-	case m.run.running:
+	case m.run.processing:
 		return "● "
 	case m.usage.compacting:
 		return "↻ "

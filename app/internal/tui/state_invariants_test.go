@@ -51,7 +51,7 @@ func TestUsageEventAccumulatesAndKeepsWindow(t *testing.T) {
 	m.usage.contextWindow = 128000
 	// A seeded session only keeps accumulating while a turn is running; that is
 	// what stops a restored snapshot from double counting.
-	m.run.running = true
+	m.run.processing = true
 
 	m.Update(runtimeEventMsg{event: usageFixture(core.UsageTotals{Requests: 2, Input: 3000, Output: 900, Cached: 2300}, core.Event{
 		Kind:          core.EventUsage,
@@ -208,7 +208,7 @@ func TestDelayedSessionResultsAreIgnoredAfterReturningToSameSession(t *testing.T
 		sessionID: "session-a", bindingGeneration: oldGeneration,
 		submission: core.TurnSubmission{ExecutionID: "stale", Status: core.SubmissionAccepted},
 	})
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "same-execution"
 	m.run.awaitingTurns["same-execution"] = 1
 	m.Update(turnFinishedMsg{
@@ -221,9 +221,9 @@ func TestDelayedSessionResultsAreIgnoredAfterReturningToSameSession(t *testing.T
 	m.Update(approvalResolvedMsg{bindingGeneration: oldGeneration, approvalID: "stale", err: errors.New("stale approval")})
 	m.Update(goalActionMsg{sessionID: "session-a", bindingGeneration: oldGeneration, action: "pause", err: errors.New("stale goal")})
 	m.Update(reviewMaterialsMsg{bindingGeneration: oldGeneration, err: errors.New("stale review")})
-	if !m.run.running || !m.run.discardInFlight || m.run.runningExecution != "same-execution" || len(m.entries) != 0 {
+	if !m.run.processing || !m.run.discardInFlight || m.run.runningExecution != "same-execution" || len(m.entries) != 0 {
 		t.Fatalf("a stale session result changed the current task: running=%v discard=%v execution=%q entries=%+v",
-			m.run.running, m.run.discardInFlight, m.run.runningExecution, m.entries)
+			m.run.processing, m.run.discardInFlight, m.run.runningExecution, m.entries)
 	}
 }
 

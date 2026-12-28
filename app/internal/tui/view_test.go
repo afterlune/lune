@@ -1326,7 +1326,7 @@ func TestViewportAutoStickToBottomOnMultiTurn(t *testing.T) {
 		Kind: KindUser,
 		Text: "Question 2",
 	})
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now().Add(-5 * time.Second)
 	m.refreshViewportContent()
 
@@ -1486,8 +1486,8 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 	m.height = 44
 	m.updateLayout()
 
-	// 1. Simulate an active (live) tool round while m.run.running == true and currentStreamText == ""
-	m.run.running = true
+	// 1. Simulate an active (live) tool round while m.run.processing == true and currentStreamText == ""
+	m.run.processing = true
 	m.run.runningExecution = "exec-grok-1"
 	m.run.taskStartedAt = time.Now().Add(-46 * time.Second)
 	m.entries = []TranscriptEntry{
@@ -1562,7 +1562,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 	m.entries[5].ToolRunning = false
 	m.run.currentStreamText = "这是一个多形态 AI 编程 Agent 宿主仓库。"
 	m.finalizeTurnOutput("", nil, "exec-grok-1")
-	m.run.running = false
+	m.run.processing = false
 	m.refreshViewportContent()
 
 	collapsedView := ansi.Strip(m.viewport.View())
@@ -1803,7 +1803,7 @@ func TestCtrlOCollapsesRunningRound(t *testing.T) {
 	m := newTUIModel(nil, nil, "live-toggle")
 	m.width = 100
 	m.height = 30
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "sleep for a while"},
@@ -1842,7 +1842,7 @@ func TestQueuedTurnsStayPinnedAboveComposer(t *testing.T) {
 	m := newTUIModel(nil, nil, "queue-band")
 	m.width = 100
 	m.height = 30
-	m.run.running = true
+	m.run.processing = true
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "first task"},
 		{Kind: KindTool, ToolName: "run_command", ToolCommand: "ls", ToolOutput: "a\nb", ToolRunning: true},
@@ -2008,7 +2008,7 @@ func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testin
 		{Kind: KindUser, Text: "check layout"},
 		{Kind: KindAssistant, Text: "last transcript marker"},
 	}
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now().Add(-12 * time.Second)
 	m.input.composer.SetValue("draft-input")
 	m.updateLayout()
@@ -2069,7 +2069,7 @@ func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
 		return nil
 	}
 	m.width, m.height = 80, 24
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now().Add(-27 * time.Second)
 	m.updateLayout()
 
@@ -2140,7 +2140,7 @@ func TestMouseSelectionWhileRunningRestoresWindowedTail(t *testing.T) {
 		return nil
 	}
 	m.width, m.height = 80, 20
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now().Add(-3 * time.Second)
 	var b strings.Builder
 	for i := 0; i < 80; i++ {

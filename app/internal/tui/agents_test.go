@@ -56,7 +56,7 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 
 func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	m.usage.seededSessionUsage = true
 	m.agentMetrics["lead"] = &agentRuntimeMetrics{ID: "lead", Name: "Main agent", Status: "Running", Speed: core.GenerationMetrics{GenerationTPS: 42}}
 	m.agentMetrics["lead/worker"] = &agentRuntimeMetrics{ID: "lead/worker", Name: "worker", Role: "worker", Status: "Running", ContextWindow: 128000}
@@ -174,7 +174,7 @@ func TestRemovedSlashAliasesAreUnknown(t *testing.T) {
 
 func TestMultiAgentStreamIsolation(t *testing.T) {
 	m := newTUIModel(nil, nil, "multi-agent-sess")
-	m.run.running = true
+	m.run.processing = true
 
 	// 1. Subagent starts and streams reasoning + text
 	m.handleRuntimeEvent(core.Event{
@@ -343,7 +343,7 @@ func TestExecutionTimelineAlignment(t *testing.T) {
 
 func TestSubagentTrackingAndCommands(t *testing.T) {
 	m := &tuiModel{
-		run: runState{running: true, taskStartedAt: time.Now().Add(-10 * time.Second)},
+		run: runState{processing: true, taskStartedAt: time.Now().Add(-10 * time.Second)},
 	}
 
 	// 1. Subagent tool event routing: subagent tools do not mix into lead agent tools
@@ -495,7 +495,7 @@ func TestSummarizeToolRoundRecognizesAskUserAndSubagents(t *testing.T) {
 
 func TestSubagentUsageDoesNotReplaceLeadContextMetrics(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.run.running = true
+	m.run.processing = true
 	m.usage.contextWindow = 1000000
 
 	m.handleRuntimeEvent(usageFixture(core.UsageTotals{Requests: 1, Input: 42000, Output: 200, Cached: 0}, core.Event{

@@ -52,12 +52,11 @@ func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTa
 	}
 	snapshots := make([]SessionTaskSnapshot, 0, len(headers))
 	for _, h := range headers {
-		state, err := projectTask(ctx, h.SessionID, h.Queue, p.current, func(context.Context, string) (taskCheckpoint, error) {
-			return taskCheckpoint{h.CheckpointExecution, h.Completed}, nil
-		})
-		if err != nil {
-			return nil, err
+		current, ok := p.current(h.SessionID)
+		if !ok {
+			current = TaskState{}
 		}
+		state := projectTask(h.SessionID, h.Queue, current, taskCheckpoint{h.CheckpointExecution, h.Completed})
 		snapshots = append(snapshots, SessionTaskSnapshot{SessionID: h.SessionID, Status: state.Status, ExecutionID: state.ExecutionID, QueueCount: len(h.Queue)})
 	}
 	return snapshots, nil
@@ -69,20 +68,16 @@ type taskCheckpoint struct {
 }
 
 // Only a running task is authoritative in memory. History belongs to turn receipts.
-func projectTask(ctx context.Context, id string, queue []storage.QueuedTurn, current func(string) (TaskState, bool), checkpoint func(context.Context, string) (taskCheckpoint, error)) (TaskState, error) {
-	if running, ok := current(id); ok && running.Status == TaskRunning {
+func projectTask(id string, queue []storage.QueuedTurn, running TaskState, cp taskCheckpoint) TaskState {
+	if running.Status == TaskRunning {
 		// A commit can remove the active row just before the worker publishes
 		// the in-process result. Only unqueued work (manual compaction) or a
 		// matching claim can still own the session in this snapshot.
 		if running.QueueID == "" || slices.ContainsFunc(queue, func(q storage.QueuedTurn) bool {
 			return q.QueueID == running.QueueID && q.ExecutionID == running.ExecutionID && q.Status == storage.QueuedTurnActive
 		}) {
-			return running, nil
+			return running
 		}
-	}
-	cp, err := checkpoint(ctx, id)
-	if err != nil {
-		return TaskState{}, err
 	}
 	state := TaskState{SessionID: id, Status: TaskIdle}
 	if cp.executionID != "" && !cp.completed {
@@ -106,5 +101,5 @@ func projectTask(ctx context.Context, id string, queue []storage.QueuedTurn, cur
 		state.QueueID, state.ExecutionID = q.QueueID, q.ExecutionID
 		break
 	}
-	return state, nil
+	return state
 }

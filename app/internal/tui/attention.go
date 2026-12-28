@@ -83,7 +83,7 @@ func (m *tuiModel) noteTurnFinished(executionID string, status core.TaskStatus, 
 // taskStatusLabel summarizes the current execution state for /status.
 func (m *tuiModel) taskStatusLabel() string {
 	switch {
-	case m.run.running:
+	case m.run.processing:
 		if !m.run.taskStartedAt.IsZero() {
 			return "running (" + formatDuration(time.Since(m.run.taskStartedAt)) + ")"
 		}

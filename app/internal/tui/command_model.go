@@ -45,7 +45,7 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.run.submissionsInFlight == 0 {
-			m.run.running = false
+			m.run.processing = false
 		}
 	}
 	if m.taskBusy() {

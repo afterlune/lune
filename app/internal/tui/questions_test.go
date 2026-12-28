@@ -118,13 +118,13 @@ func TestAnsweredQuestionIdentityDoesNotHideNewQuestionWithSameText(t *testing.T
 
 func TestStaleWaiterAndTaskPauseCannotOverwriteResumedAttempt(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running, m.run.runningExecution = true, "execution"
+	m.run.processing, m.run.runningExecution = true, "execution"
 	m.run.taskSnapshot = core.TaskState{ExecutionID: "execution", TaskID: "new-attempt", Status: core.TaskRunning}
 	m.run.awaitingTurns["execution"] = 2
 	m.Update(turnFinishedMsg{executionID: "execution", generation: 1, result: core.TurnResult{Status: core.TaskPaused}})
 	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventTaskFinished, ExecutionID: "execution", TaskID: "old-attempt", Status: core.TaskPaused})
-	if !m.run.running || m.hasPausedTask() || m.run.awaitingTurns["execution"] != 2 {
-		t.Fatalf("old pause overwrote the resumed attempt: running=%v paused=%v waits=%v", m.run.running, m.hasPausedTask(), m.run.awaitingTurns)
+	if !m.run.processing || m.hasPausedTask() || m.run.awaitingTurns["execution"] != 2 {
+		t.Fatalf("old pause overwrote the resumed attempt: running=%v paused=%v waits=%v", m.run.processing, m.hasPausedTask(), m.run.awaitingTurns)
 	}
 }
 
@@ -299,7 +299,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 			t.Fatal("a delayed paused result hid the completed canonical response")
 		}
 		m.Update(resultCmd())
-		if m.run.running || m.hasPausedTask() || m.activeQuestion != nil {
+		if m.run.processing || m.hasPausedTask() || m.activeQuestion != nil {
 			t.Fatal("completed task left a stale running/pause/question state")
 		}
 		for _, entry := range m.entries {
@@ -308,7 +308,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 				// fast task completed. It must still collect the final response.
 				late := newTUIModel(client, runtime, saved.ID)
 				late.entries = nil
-				late.run.running, late.run.runningExecution = true, submission.ExecutionID
+				late.run.processing, late.run.runningExecution = true, submission.ExecutionID
 				late.run.taskSnapshot = core.TaskState{}
 				state, _ := runtime.State(ctx)
 				_, resultCmd := late.processRuntimeEventNoRefresh(core.Event{
@@ -327,8 +327,8 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 		t.Fatal("canonical response from fast resumed model was not displayed")
 	}
 	m.Update(ack)
-	if m.activeQuestion != nil || !m.run.running || m.hasPausedTask() {
-		t.Fatalf("accepted answer left a stale modal or pause: question=%v running=%v paused=%v", m.activeQuestion != nil, m.run.running, m.hasPausedTask())
+	if m.activeQuestion != nil || !m.run.processing || m.hasPausedTask() {
+		t.Fatalf("accepted answer left a stale modal or pause: question=%v running=%v paused=%v", m.activeQuestion != nil, m.run.processing, m.hasPausedTask())
 	}
 	generation := m.run.awaitingTurns[submission.ExecutionID]
 	m.Update(turnFinishedMsg{sessionID: saved.ID, executionID: submission.ExecutionID, generation: 1, result: paused})
@@ -337,7 +337,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventTaskFinished, TaskID: oldTaskID, ExecutionID: submission.ExecutionID, Status: core.TaskPaused})
 	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventTaskStarted, TaskID: oldTaskID, ExecutionID: submission.ExecutionID})
 	m.checkPendingState(ctx)
-	if m.activeQuestion != nil || !m.run.running || m.hasPausedTask() || m.run.awaitingTurns[submission.ExecutionID] != generation {
+	if m.activeQuestion != nil || !m.run.processing || m.hasPausedTask() || m.run.awaitingTurns[submission.ExecutionID] != generation {
 		t.Fatal("old question/pause events overwrote the running attempt")
 	}
 	answerCards := 0

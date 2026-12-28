@@ -164,7 +164,8 @@ func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {
 	if strings.TrimSpace(params.SessionID) == "" {
 		return nil, &rpcError{Code: -32602, Message: "sessionId is required"}
 	}
-	saved, err := c.server.core.GetSession(c.ctx, params.SessionID)
+	view, err := c.server.core.AnalysisView(c.ctx, params.SessionID)
+	saved := view.Session
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -190,23 +191,7 @@ func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {
 	} else {
 		return nil, applicationError(sourceErr)
 	}
-	runtime, err := c.server.core.OpenSessionRuntimeReadOnly(c.ctx, params.SessionID)
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	state, stateErr := runtime.State(c.ctx)
-	var turnResult *core.TurnResult
-	if metadata.ExecutionID != "" {
-		if result, found, resultErr := runtime.GetTurnResult(c.ctx, metadata.ExecutionID); resultErr != nil {
-			stateErr = errors.Join(stateErr, resultErr)
-		} else if found {
-			turnResult = &result
-		}
-	}
-	closeErr := runtime.Close(context.Background())
-	if err := errors.Join(stateErr, closeErr); err != nil {
-		return nil, applicationError(err)
-	}
+	state, turnResult := view.State, view.AnalysisResult
 	return map[string]any{
 		"session": summarizeSession(saved), "runtime": state, "history": saved.History,
 		"turnResult":      turnResult,

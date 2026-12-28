@@ -27,9 +27,10 @@ type subagentStreamState struct {
 // checkpoint) stay on the model: they are shown in the transcript, not owned by
 // the run.
 type runState struct {
-	spinnerTools     map[string]string
-	goal             *goals.Goal
-	running          bool
+	spinnerTools map[string]string
+	goal         *goals.Goal
+	// processing keeps the composer in its busy state through admission, queueing and live output. Only taskSnapshot describes host lifecycle.
+	processing       bool
 	taskStartedAt    time.Time
 	runningExecution string
 
@@ -295,7 +296,7 @@ func (r *runState) ensureLiveTails() {
 
 // busy reports whether a task is running or waiting in the queue.
 func (r *runState) busy() bool {
-	return r.running || len(r.queuedTurns) > 0 || r.hasInterruptedExecution() || r.submissionsInFlight > 0
+	return r.processing || len(r.queuedTurns) > 0 || r.hasInterruptedExecution() || r.submissionsInFlight > 0
 }
 
 func (r *runState) wasInterrupted(executionID string) bool {
@@ -308,14 +309,14 @@ func (r *runState) hasInterruptedExecution() bool {
 }
 
 // restoreFrom adopts Core's task snapshot. The paused/failed cards stay with the
-// caller; this only decides whether a task counts as running.
+// caller; this only decides whether to show activity.
 func (r *runState) restoreFrom(task core.TaskState) {
 	r.taskSnapshot = task
-	r.running = false
+	r.processing = false
 	r.runningExecution = ""
 	switch task.Status {
 	case core.TaskRunning, core.TaskQueued:
-		r.running = true
+		r.processing = true
 		r.runningExecution = task.ExecutionID
 		r.taskStartedAt = time.Now()
 	case core.TaskPaused:

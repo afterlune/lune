@@ -107,11 +107,9 @@ func TestTaskProjectionUsesCheckpointExecution(t *testing.T) {
 			if tc.queuedID != "" {
 				queue = []storage.QueuedTurn{{ExecutionID: tc.queuedID, Status: tc.status, QueueID: "q"}}
 			}
-			got, err := projectTask(t.Context(), "s", queue, func(string) (TaskState, bool) { return TaskState{ExecutionID: "old", Status: TaskFailed}, true }, func(context.Context, string) (taskCheckpoint, error) {
-				return taskCheckpoint{"pending", tc.completed}, nil
-			})
-			if err != nil || got.Status != tc.want || got.ExecutionID != tc.wantID || got.QueueID != "" && tc.queuedID != got.ExecutionID {
-				t.Fatalf("task=%+v err=%v", got, err)
+			got := projectTask("s", queue, TaskState{ExecutionID: "old", Status: TaskFailed}, taskCheckpoint{"pending", tc.completed})
+			if got.Status != tc.want || got.ExecutionID != tc.wantID || got.QueueID != "" && tc.queuedID != got.ExecutionID {
+				t.Fatalf("task=%+v", got)
 			}
 		})
 	}
@@ -119,8 +117,6 @@ func TestTaskProjectionUsesCheckpointExecution(t *testing.T) {
 
 func TestTaskProjectionNeverRevivesReleasedClaim(t *testing.T) {
 	running := TaskState{SessionID: "s", ExecutionID: "original", QueueID: "q", Status: TaskRunning}
-	current := func(string) (TaskState, bool) { return running, true }
-	checkpoint := func(context.Context, string) (taskCheckpoint, error) { return taskCheckpoint{}, nil }
 	active := storage.QueuedTurn{SessionID: "s", ExecutionID: "original", QueueID: "q", Status: storage.QueuedTurnActive}
 	queued := storage.QueuedTurn{SessionID: "s", ExecutionID: "next", QueueID: "q2", Status: storage.QueuedTurnQueued}
 	paused := active
@@ -135,9 +131,9 @@ func TestTaskProjectionNeverRevivesReleasedClaim(t *testing.T) {
 		{[]storage.QueuedTurn{queued}, TaskQueued, "next"},
 		{nil, TaskIdle, ""},
 	} {
-		got, err := projectTask(t.Context(), "s", tc.queue, current, checkpoint)
-		if err != nil || got.Status != tc.status || got.ExecutionID != tc.execution {
-			t.Fatalf("got=%+v err=%v want status=%s execution=%q", got, err, tc.status, tc.execution)
+		got := projectTask("s", tc.queue, running, taskCheckpoint{})
+		if got.Status != tc.status || got.ExecutionID != tc.execution {
+			t.Fatalf("got=%+v want status=%s execution=%q", got, tc.status, tc.execution)
 		}
 	}
 }

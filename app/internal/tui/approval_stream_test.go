@@ -55,13 +55,13 @@ func TestHostApprovalAlwaysRequiresCard(t *testing.T) {
 func TestApprovalResolutionErrorRestoresRunState(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
 	m.activeApproval = &ActiveApproval{Request: core.ApprovalRequest{ID: "approval-1", Tool: "command"}}
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-1"
 
 	mod, _ := m.Update(approvalResolvedMsg{approvalID: "approval-1", err: errors.New("request is no longer pending")})
 	m = mod.(*tuiModel)
 
-	if m.run.running {
+	if m.run.processing {
 		t.Fatal("a failed approval decision must not leave the model claiming a running task")
 	}
 	if got := countEntriesContaining(m, "Failed to resolve the tool approval"); got != 1 {
@@ -229,14 +229,14 @@ func TestSubscriptionFailureKeepsTaskAndBlocksSubmission(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
 	m.finishSessionRestore()
 	m.run.subscriptionGeneration = 5
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "known"
 	m.input.composer.SetValue("draft")
 	events := make(chan core.Event, 1)
 	events <- core.Event{Kind: core.EventRuntimeStreamFailed}
 	close(events)
 	m.Update(nextRuntimeEvent(m.sessionID, 5, events)())
-	if !m.run.running || m.run.runningExecution != "known" {
+	if !m.run.processing || m.run.runningExecution != "known" {
 		t.Error("subscription failure ended the task")
 	}
 	m.Update(nextRuntimeEvent(m.sessionID, 5, events)())

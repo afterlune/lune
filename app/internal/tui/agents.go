@@ -142,7 +142,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 	if main.ContextWindow <= 0 {
 		main.ContextWindow = m.modelProfileContextWindow(m.currentModelProfile)
 	}
-	if m.run.running {
+	if m.run.processing {
 		main.Status = "Running"
 	}
 	for i := len(m.entries) - 1; i >= 0; i-- {
@@ -362,7 +362,7 @@ func (m *tuiModel) agentMetric(id string) *agentRuntimeMetrics {
 		if stats.ModelProfile == "" {
 			stats.ModelProfile = m.currentModelProfile
 		}
-		if m.run.running {
+		if m.run.processing {
 			stats.Status = "Running"
 		}
 	}

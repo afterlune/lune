@@ -59,7 +59,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Trigger shortcut modal when typing '?' in an empty composer
-	if keyStr == "?" && m.input.composer.Value() == "" && !m.run.running {
+	if keyStr == "?" && m.input.composer.Value() == "" && !m.run.processing {
 		m.modals.open()
 		m.modals.shortcuts = true
 		m.updateLayout()
@@ -92,7 +92,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.noteQuestionPending()
 		}
-		if m.run.running && m.run.runningExecution != "" {
+		if m.run.processing && m.run.runningExecution != "" {
 			return m.interruptRunningTask()
 		}
 		if m.usage.compacting || m.run.compactInFlight {
@@ -186,14 +186,14 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.updateLayout()
 			return m, nil
 		}
-		if m.run.running && m.run.runningExecution != "" {
+		if m.run.processing && m.run.runningExecution != "" {
 			return m.interruptRunningTask()
 		}
 		if m.usage.compacting || m.run.compactInFlight {
 			return m, nil
 		}
 		// If composer is empty and not running, Esc steps back to edit the last message
-		if !m.run.running && m.input.composer.Value() == "" && len(m.input.history) > 0 {
+		if !m.run.processing && m.input.composer.Value() == "" && len(m.input.history) > 0 {
 			m.input.historyIndex = len(m.input.history) - 1
 			m.input.historyDraft = ""
 			m.input.composer.SetValue(m.input.history[m.input.historyIndex])
@@ -295,7 +295,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.activeRecovery = nil
 			m.pausedCheckpoint = nil
-			m.run.running = true
+			m.run.processing = true
 			m.run.taskStartedAt = time.Now()
 			m.updateLayout()
 			runtime, sessionID, bindingGeneration := m.runtime, m.sessionID, m.bindingGeneration

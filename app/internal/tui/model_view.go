@@ -45,7 +45,7 @@ func (m *tuiModel) updateLayout() {
 		queuedHeight = lipgloss.Height(band)
 	}
 	workingHeight := 0
-	if m.run.running {
+	if m.run.processing {
 		workingHeight = 2
 	}
 
@@ -78,7 +78,7 @@ func (m *tuiModel) updateLayout() {
 	if heightChanged && !m.view.windowedTail && !m.view.toolRevealWindowed {
 		m.positionTranscript()
 	}
-	if !m.run.running && (m.view.windowedTail || m.view.livePartial) {
+	if !m.run.processing && (m.view.windowedTail || m.view.livePartial) {
 		m.restoreTranscriptWindow()
 	}
 }
@@ -263,7 +263,7 @@ func (m *tuiModel) refreshViewportContent() {
 	var projectedRound *toolRoundReveal
 
 	// If empty state (no entries, not running), keep viewport completely empty (no central dot matrix)
-	if len(m.entries) == 0 && !m.run.running && m.run.currentStreamText == "" && m.run.currentReasoningText == "" {
+	if len(m.entries) == 0 && !m.run.processing && m.run.currentStreamText == "" && m.run.currentReasoningText == "" {
 		m.view.cachedBlocks = nil
 		m.view.cachedEntryCount = 0
 		m.view.cachedDirty = false
@@ -511,7 +511,7 @@ func (m *tuiModel) refreshViewportContent() {
 	m.view.transcriptDirty = false
 	m.view.cachedHasTrailingRound = len(m.entries) > 0 && isRoundMember(m.entries, len(m.entries)-1)
 	if m.view.cachedHasTrailingRound {
-		m.view.cachedTrailingRunning = m.run.running
+		m.view.cachedTrailingRunning = m.run.processing
 		m.view.cachedTrailingTextEmpty = m.run.streamTextEmpty()
 	}
 }
@@ -538,7 +538,7 @@ func (m *tuiModel) composeTranscriptLines() {
 func (m *tuiModel) publishTranscript() {
 	lines := m.view.transcriptLines
 	height := m.viewport.Height()
-	live := m.run.running || m.view.liveContent != ""
+	live := m.run.processing || m.view.liveContent != ""
 	if live && !m.view.liveForceFull && !m.awayFromBottom() && !m.input.selecting && !m.hasSelection() && !m.viewport.SoftWrap && height > 0 && len(lines) > height*2 {
 		if line := m.answerLine(); line < 0 || line >= len(lines)-height {
 			m.view.windowedTail = true
@@ -580,7 +580,7 @@ func (m *tuiModel) trailingRoundViewChanged() bool {
 	if !m.view.cachedHasTrailingRound {
 		return false
 	}
-	return m.view.cachedTrailingRunning != m.run.running ||
+	return m.view.cachedTrailingRunning != m.run.processing ||
 		m.view.cachedTrailingTextEmpty != m.run.streamTextEmpty()
 }
 
@@ -588,7 +588,7 @@ func (m *tuiModel) trailingRoundViewChanged() bool {
 // retained tail instead of the whole message. Any state that shows more than the
 // bottom of the transcript falls back to the complete text.
 func (m *tuiModel) livePreviewUsesTail() bool {
-	if m.view.liveForceFull || m.run.planFound || !m.run.running || m.liveAnswer() {
+	if m.view.liveForceFull || m.run.planFound || !m.run.processing || m.liveAnswer() {
 		return false
 	}
 	if m.scrolledUp || m.input.selecting || m.input.composerSelecting || m.hasSelection() {
@@ -600,7 +600,7 @@ func (m *tuiModel) livePreviewUsesTail() bool {
 func (m *tuiModel) refreshLiveContent(width int) {
 	if !m.view.liveDirty && width == m.view.cachedWidth {
 		if m.view.liveContent != "" || m.view.workingLine != "" || m.scrolledUp ||
-			(!m.run.running && m.run.streamTextEmpty() && m.run.currentReasoningText == "" && len(m.run.subagentStreamOrder) == 0) {
+			(!m.run.processing && m.run.streamTextEmpty() && m.run.currentReasoningText == "" && len(m.run.subagentStreamOrder) == 0) {
 			return
 		}
 	}
@@ -611,7 +611,7 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	}
 	// While the first screen stays put, subsequent deltas only extend the
 	// canonical buffer. Restore the complete text before measuring or scrolling.
-	if m.answer.held && m.liveAnswer() && m.run.running &&
+	if m.answer.held && m.liveAnswer() && m.run.processing &&
 		!m.view.liveForceFull && width == m.view.cachedWidth && !m.view.transcriptDirty &&
 		!m.view.cachedDirty && m.view.liveHeight == m.viewport.Height() {
 		m.view.livePartial = true
@@ -663,7 +663,7 @@ func (m *tuiModel) refreshLiveContent(width int) {
 			}
 		}
 	}
-	if m.run.running {
+	if m.run.processing {
 		m.view.workingLine = m.renderWorkingLine(width)
 	} else {
 		m.view.workingLine = ""
@@ -862,7 +862,7 @@ func (m *tuiModel) renderWorkingLine(width int) string {
 }
 
 func (m *tuiModel) currentWorkingLine(width int) string {
-	if !m.run.running {
+	if !m.run.processing {
 		return ""
 	}
 	if m.view.workingLine != "" {
@@ -888,7 +888,7 @@ func (m *tuiModel) renderWorkingBand(width int) string {
 }
 
 func (m *tuiModel) workingStatusRow(contentWidth int) int {
-	if !m.run.running {
+	if !m.run.processing {
 		return -1
 	}
 	_, composerY := composerOffsetFromSections(m.composerPrefixSections(contentWidth))
@@ -1013,7 +1013,7 @@ func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 		gapLine = strings.Repeat(" ", leftPad) + styled
 	} else if m.awayFromBottom() {
 		gapLine = renderScrollPill(m, contentWidth)
-	} else if m.hasPausedTask() && !m.run.running {
+	} else if m.hasPausedTask() && !m.run.processing {
 		gapLine = renderPausedBanner(contentWidth)
 	}
 	if planReviewGap {

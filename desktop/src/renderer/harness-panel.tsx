@@ -362,8 +362,8 @@ export function HarnessPanel({
             taskStatus={runtime.task.status}
             onStartReview={onStartReview ?? (async () => undefined)}
             onApplyFindings={onApplyReviewFindings ?? (async () => undefined)}
-            reviewComplete={reviewContext?.status === 'completed' || runtime.task.status === 'completed'}
-            diagnosisComplete={diagnosisContext?.status === 'completed' || runtime.task.status === 'completed'}
+            reviewComplete={reviewContext?.status === 'completed'}
+            diagnosisComplete={diagnosisContext?.status === 'completed'}
             onCheckFreshness={onCheckReviewFreshness ?? (async () => false)}
             onStartDiagnosis={onStartDiagnosis ?? (async () => undefined)}
             diagnosisContext={diagnosisContext}

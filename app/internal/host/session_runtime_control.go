@@ -10,10 +10,7 @@ import (
 // State reports current work. Idle sessions have no execution ID. Use
 // GetTurnResult to inspect the outcome of a particular execution.
 func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
-	if r == nil || r.core == nil || ctx == nil {
-		return RuntimeState{}, errors.New("session runtime and context are required")
-	}
-	view, err := r.core.readSession(ctx, r.sessionID, false, storage.ViewQuery{})
+	view, err := r.ControlView(ctx)
 	return view.State, err
 }
 

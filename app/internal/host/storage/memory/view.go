@@ -20,6 +20,11 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 	if !query.MetadataOnly {
 		v.Session = cloneSnap(saved)
 	}
+	if query.ResultExecutionID != "" {
+		if result, ok := s.turnResults[commandKey{id, query.ResultExecutionID}]; ok {
+			v.Result = &result
+		}
+	}
 	v.Queue = s.queueLocked(id)
 	if events := s.events[id]; len(events) > 0 {
 		v.Cursor = events[len(events)-1].Cursor

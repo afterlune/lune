@@ -215,7 +215,7 @@ func TestResumedAnswerIsAppendedAfterQuestionAnswer(t *testing.T) {
 func TestLiveProposedPlanStaysVisibleWhenClosingTagArrives(t *testing.T) {
 	m := newTUIModel(nil, nil, "live-plan")
 	m.width, m.height = 100, 30
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	m.updateLayout()
 
@@ -333,13 +333,13 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 		t.Fatalf("Shift+Tab should keep the current permissions, plan=%v model=%s client=%s", m.planMode, m.permissionMode, client.PermissionMode())
 	}
 
-	m.run.running = true
+	m.run.processing = true
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
 	m = mod.(*tuiModel)
 	if m.planMode {
 		t.Fatal("Shift+Tab must not enter Plan mode while a task is running")
 	}
-	m.run.running = false
+	m.run.processing = false
 
 	m.activeQuestion = &ActiveQuestion{}
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))

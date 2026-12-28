@@ -38,7 +38,7 @@ func TestSpinnerConfig(t *testing.T) {
 func TestSpinnerLifecycle(t *testing.T) {
 	m := newTUIModel(nil, nil, "s")
 	m.spinner.words = []string{"正在炼丹", "Moonwalking"}
-	m.run.running = true
+	m.run.processing = true
 	m.run.restoringSession = true
 	m.syncSpinner(true)
 	if m.spinner.current != "" {
@@ -61,9 +61,9 @@ func TestSpinnerLifecycle(t *testing.T) {
 	if m.workingLabel(40) != first {
 		t.Fatal("redraw")
 	}
-	m.run.running = false
+	m.run.processing = false
 	m.syncSpinner(false)
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "two"
 	m.syncSpinner(false)
 	if m.workingLabel(40) == first {

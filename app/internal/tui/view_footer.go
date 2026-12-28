@@ -23,7 +23,7 @@ func scrollPillText(m *tuiModel) string {
 	switch {
 	case m.unseenCompletion != "":
 		return m.unseenCompletion + " · " + back
-	case m.run.running:
+	case m.run.processing:
 		label := m.workingLabel(max(10, m.width-ansi.StringWidth(back)-14))
 		if m.run.taskStartedAt.IsZero() {
 			return label + " · " + back
@@ -88,7 +88,7 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 	switch {
 	case m.usage.compacting && m.run.compactInFlight:
 		ctxStr = "Context: —/" + formatCompactTokens(totalCtx)
-	case m.usage.compacting && !m.run.running:
+	case m.usage.compacting && !m.run.processing:
 		ctxStr = "Compacting · " + formatCompactTokens(totalCtx) + " window"
 	default:
 		usedCtx := m.usage.usedContext()
@@ -236,7 +236,7 @@ func renderFooter(m *tuiModel, width int) string {
 
 	// Line 2: 6 token & context diagnostic metrics (left) + contextual hint / shortcuts (right)
 	var line2RightText string
-	if m.run.running {
+	if m.run.processing {
 		var parts []string
 		if m.totalSubagentsCount() > 0 {
 			parts = append(parts, "/agents")

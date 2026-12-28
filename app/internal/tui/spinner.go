@@ -89,7 +89,7 @@ func (s *spinnerState) advance(now time.Time, execution string, pick func(int) i
 
 func (m *tuiModel) syncSpinner(tick bool) {
 	s := &m.spinner
-	if !m.run.running || m.run.restoringSession {
+	if !m.run.processing || m.run.restoringSession {
 		s.current, s.execution = "", ""
 		m.run.spinnerTools = nil
 		return

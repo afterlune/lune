@@ -105,11 +105,10 @@ func (m *tuiModel) finishGoalAction(msg goalActionMsg) (tea.Model, tea.Cmd) {
 	}
 	var wait tea.Cmd
 	if m.runtime != nil {
-		if state, err := m.runtime.State(context.Background()); err == nil {
-			m.restoreRuntimeSnapshot(state)
+		if view, err := m.runtime.ControlView(context.Background()); err == nil {
+			m.restoreControlView(view)
 			wait = m.waitForExecution(m.run.runningExecution)
 		}
-		m.checkPendingState(context.Background())
 	}
 	m.updateLayout()
 	return m, tea.Batch(wait, tickClock())
@@ -124,7 +123,7 @@ func (m *tuiModel) goalFooter() string {
 	if goal.TokenBudget != nil {
 		text += fmt.Sprintf(" %s/%s", formatCompactTokens(goal.TokensUsed), formatCompactTokens(*goal.TokenBudget))
 	}
-	if m.run.running && goal.Status == goals.StatusActive {
+	if m.run.processing && goal.Status == goals.StatusActive {
 		text += " · esc to pause"
 	} else {
 		text += " · /goal"

@@ -116,7 +116,8 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if strings.TrimSpace(params.SessionID) == "" {
 		return nil, &rpcError{Code: -32602, Message: "sessionId is required"}
 	}
-	diagnosis, err := c.server.core.GetSession(c.ctx, params.SessionID)
+	view, err := c.server.core.AnalysisView(c.ctx, params.SessionID)
+	diagnosis := view.Session
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -136,23 +137,7 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	} else if !errors.Is(sourceErr, core.ErrSessionNotFound) {
 		return nil, applicationError(sourceErr)
 	}
-	runtime, err := c.server.core.OpenSessionRuntimeReadOnly(c.ctx, params.SessionID)
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	state, stateErr := runtime.State(c.ctx)
-	var turnResult *core.TurnResult
-	if metadata.ExecutionID != "" {
-		if result, found, resultErr := runtime.GetTurnResult(c.ctx, metadata.ExecutionID); resultErr != nil {
-			stateErr = errors.Join(stateErr, resultErr)
-		} else if found {
-			turnResult = &result
-		}
-	}
-	closeErr := runtime.Close(context.Background())
-	if err := errors.Join(stateErr, closeErr); err != nil {
-		return nil, applicationError(err)
-	}
+	state, turnResult := view.State, view.AnalysisResult
 	return map[string]any{
 		"session": summarizeSession(diagnosis), "runtime": state, "history": diagnosis.History,
 		"turnResult": turnResult, "report": analysisReport(turnResult),

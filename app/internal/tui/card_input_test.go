@@ -34,7 +34,7 @@ func TestInteractionCardsLetComposerCommandsThrough(t *testing.T) {
 			if m.input.composer.Value() != "" || len(m.entries) <= before {
 				t.Fatal("Enter did not dispatch the composer command")
 			}
-			if m.activeCardKind() != kind || m.run.running {
+			if m.activeCardKind() != kind || m.run.processing {
 				t.Fatal("Enter activated or resolved the interaction instead of /status")
 			}
 		})

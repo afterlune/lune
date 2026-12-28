@@ -19,7 +19,7 @@ func TestSlashCommandUnavailableUsesRegistryText(t *testing.T) {
 			t.Fatalf("%s must carry BlockedDuringTask", name)
 		}
 		m := newTUIModel(nil, nil, "session")
-		m.run.running = true
+		m.run.processing = true
 		if got := m.slashCommandUnavailable(name); got != spec.BlockedDuringTask {
 			t.Fatalf("%s message = %q, want %q", name, got, spec.BlockedDuringTask)
 		}
@@ -30,7 +30,7 @@ func TestSlashCommandUnavailableUsesRegistryText(t *testing.T) {
 // a command marked available during a task is never blocked by the generic gate.
 func TestSlashCommandUnavailableKeepsAvailableCommands(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	for _, name := range []string{"/permissions", "/help", "/status", "/mcp"} {
 		spec, ok := slashcmd.Find(name)
 		if !ok || !spec.AvailableDuringTask {

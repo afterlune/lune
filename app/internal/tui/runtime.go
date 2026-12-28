@@ -217,7 +217,7 @@ func (m *tuiModel) hasTerminalReceipt(id string) bool {
 }
 
 func (m *tuiModel) waitForExecution(executionID string) tea.Cmd {
-	if !m.run.running {
+	if !m.run.processing {
 		return nil
 	}
 	return m.awaitExecutionResult(executionID)
@@ -302,13 +302,13 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	if text == "" {
 		return m, nil
 	}
-	if m.run.compactInFlight || (m.usage.compacting && !m.run.running) {
+	if m.run.compactInFlight || (m.usage.compacting && !m.run.processing) {
 		m.addSystemEntry("Wait for compaction")
 		return m, nil
 	}
 
 	creatingSession := m.sessionID == ""
-	if !m.run.running && !m.checkAvailableModels() {
+	if !m.run.processing && !m.checkAvailableModels() {
 		if m.input.composer.Value() == "" {
 			m.input.composer.SetValue(rawInput)
 		}
@@ -376,11 +376,11 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 
 	autoPlan := planMode && m.orchestrator.Enabled && m.orchestrator.AutoExecute
 	m.run.submissionsInFlight++
-	if m.run.running || m.run.hasInterruptedExecution() {
+	if m.run.processing || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an
 		// explicitly interrupted execution.
 		entryID := m.nextEntryID("queued")
-		steerInput := m.run.running
+		steerInput := m.run.processing
 		m.entries = append(m.entries, TranscriptEntry{
 			ID:            entryID,
 			Kind:          KindQueued,
@@ -412,7 +412,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		AttachedFiles: attachedLabels,
 		Timestamp:     time.Now(),
 	})
-	m.run.running = true
+	m.run.processing = true
 	m.run.thinking = false
 	m.run.taskActivity = ""
 	m.run.taskStartedAt = time.Now()

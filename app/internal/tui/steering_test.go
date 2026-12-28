@@ -11,7 +11,7 @@ import (
 func TestSteeredInputPromotesAfterCurrentAssistantSegment(t *testing.T) {
 	m := newTUIModel(nil, nil, "steered-input")
 	m.width, m.height = 100, 30
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "parent-execution"
 	m.run.taskStartedAt = time.Now()
 	m.run.appendStreamDelta("Before.\n<proposed_plan>## Steps\n1. Inspect</proposed_plan>")
@@ -39,8 +39,8 @@ func TestSteeredInputPromotesAfterCurrentAssistantSegment(t *testing.T) {
 	if m.activePlanReview != nil {
 		t.Fatalf("an intermediate plan opened review choices: %#v", m.activePlanReview)
 	}
-	if !m.run.running || m.run.runningExecution != "parent-execution" || len(m.run.queuedTurns) != 0 {
-		t.Fatalf("injection changed execution or queue state: running=%v execution=%q queue=%+v", m.run.running, m.run.runningExecution, m.run.queuedTurns)
+	if !m.run.processing || m.run.runningExecution != "parent-execution" || len(m.run.queuedTurns) != 0 {
+		t.Fatalf("injection changed execution or queue state: running=%v execution=%q queue=%+v", m.run.processing, m.run.runningExecution, m.run.queuedTurns)
 	}
 	if m.run.currentStreamText != "" {
 		t.Fatalf("the previous live segment was not finalized: %q", m.run.currentStreamText)
@@ -67,7 +67,7 @@ func TestLateSteeringEventInsertsUserBeforeFinalAssistant(t *testing.T) {
 func TestInjectedEventBeforeSubmissionResultDoesNotRestoreQueueItem(t *testing.T) {
 	m := newTUIModel(nil, nil, "early-steering-event")
 	m.width, m.height = 100, 30
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "parent-execution"
 	m.entries = []TranscriptEntry{{ID: "queued-placeholder", Kind: KindQueued, Text: "Follow-up"}}
 	_, _ = m.handleRuntimeEvent(core.Event{
@@ -100,7 +100,7 @@ func TestInjectedEventBeforeSubmissionResultDoesNotRestoreQueueItem(t *testing.T
 
 func TestCompletedPlanReviewWaitsWhileQueuedInputRemains(t *testing.T) {
 	m := newTUIModel(nil, nil, "deferred-plan-review")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "parent-execution"
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "queued-input"}}
 	_ = m.finishTurn(turnFinishedMsg{
@@ -118,7 +118,7 @@ func TestCompletedPlanReviewWaitsWhileQueuedInputRemains(t *testing.T) {
 func TestLiveOutputUsesMainTranscriptViewportAndRetainsLongText(t *testing.T) {
 	m := newTUIModel(nil, nil, "long-live-output")
 	m.width, m.height = 100, 20
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	for line := 0; line < 100; line++ {
 		m.run.appendStreamDelta("stream line\n")
@@ -150,7 +150,7 @@ func TestLiveOutputUsesMainTranscriptViewportAndRetainsLongText(t *testing.T) {
 func TestScrollingRestoresWindowedTranscript(t *testing.T) {
 	m := newTUIModel(nil, nil, "window-restore")
 	m.width, m.height = 100, 20
-	m.run.running = true
+	m.run.processing = true
 	for line := 0; line < 100; line++ {
 		m.run.appendStreamDelta("stream line\n")
 	}
@@ -174,7 +174,7 @@ func TestScrollingRestoresWindowedTranscript(t *testing.T) {
 
 func TestAllRoundsFromActiveExecutionStayExpanded(t *testing.T) {
 	m := newTUIModel(nil, nil, "active-rounds")
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "same-execution"
 	m.entries = []TranscriptEntry{
 		{Kind: KindTool, ExecutionID: "same-execution", ToolName: "read_file"},
@@ -188,7 +188,7 @@ func TestAllRoundsFromActiveExecutionStayExpanded(t *testing.T) {
 	if m.roundExpanded(0, false) || m.roundExpanded(2, false) {
 		t.Fatal("the explicit collapse should apply to all active rounds")
 	}
-	m.run.running = false
+	m.run.processing = false
 	m.roundsCollapsedByUser = false
 	if m.roundExpanded(0, false) || m.roundExpanded(2, false) {
 		t.Fatal("completed rounds should return to their normal collapsed state")

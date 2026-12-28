@@ -29,6 +29,15 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 	}
 	v.Session.UpdatedAt = time.Unix(0, updated)
 	v.Session.Data = data
+	if query.ResultExecutionID != "" {
+		result, found, err := readTurnResult(ctx, tx, id, query.ResultExecutionID)
+		if err != nil {
+			return v, err
+		}
+		if found {
+			v.Result = &result
+		}
+	}
 	if v.Queue, err = readQueue(ctx, tx, id); err != nil {
 		return v, err
 	}

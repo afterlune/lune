@@ -933,7 +933,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       setReviewContext(restored)
       setDiagnosisContext(null)
-      try { localStorage.setItem(`lune:review:${activeSessionId}`, JSON.stringify(restored)) } catch { /* Core remains the durable source */ }
       return
     }
     if (savedAnalysis?.kind === 'diagnosis') {
@@ -947,24 +946,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       setDiagnosisContext(restored)
       setReviewContext(null)
-      try { localStorage.setItem(`lune:diagnosis:${activeSessionId}`, JSON.stringify(restored)) } catch { /* Core remains the durable source */ }
       return
     }
-    try {
-      const raw = localStorage.getItem(`lune:review:${activeSessionId}`)
-      const parsed = raw ? JSON.parse(raw) as ReviewContext : null
-      setReviewContext(parsed?.reviewSessionId === activeSessionId ? { ...parsed, stale: undefined } : null)
-    } catch {
-      setReviewContext(null)
-    }
-    try {
-      const raw = localStorage.getItem(`lune:diagnosis:${activeSessionId}`)
-      const parsed = raw ? JSON.parse(raw) as TaskDiagnosisContext : null
-      setDiagnosisContext(parsed?.diagnosisSessionId === activeSessionId ? { ...parsed, stale: undefined } : null)
-    } catch {
-      setDiagnosisContext(null)
-    }
-  }, [activeSessionId, activeSession?.id, activeSession?.analysis])
+    setReviewContext(null)
+    setDiagnosisContext(null)
+  }, [activeSessionId, activeSession?.id, activeSession?.analysis?.executionId, activeSession?.analysis?.kind])
   useEffect(() => {
     if (!workspaceId || !onReportSessionsRef.current) return
     const mapped: WorkspaceSessionRecord[] = sessions.map((s) => ({
@@ -1323,7 +1309,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         subagentStreamBufRef.current.clear()
         setLiveAgents([])
         setLiveTools([])
-        setRuntime((state) => ({ ...state, task: { ...state.task, status: 'running', executionId: event.executionId } }))
         void refreshAll()
         setActivity((items) => [{ id: `${event.taskId}-started`, label: 'Working on your request', detail: event.executionId }, ...items].slice(0, 5))
       } else if (event.kind === 'task_finished' || event.kind === 'task_discarded') {
@@ -2202,18 +2187,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       if (!result.materialsDigest) throw new Error('Core did not return a review evidence digest.')
       if (clientRef.current !== client) return
-      const reviewLink: ReviewContext = {
-        reviewSessionId: result.session.id,
-        executionId: result.executionId,
-        sourceSessionId,
-        ...(sourceExecutionId ? { sourceExecutionId } : {}),
-        path: result.path ?? path.trim(),
-        materialsDigest: result.materialsDigest,
-        stale: false,
-        evidenceVerified: true,
-      }
-      try { localStorage.setItem(`lune:review:${result.session.id}`, JSON.stringify(reviewLink)) } catch { /* freshness links remain available for this view */ }
-      setReviewContext(reviewLink)
       setSearch('')
       activeSessionRef.current = result.session
       setActiveSession(result.session)
@@ -2247,17 +2220,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       })
       if (!result.evidenceDigest) throw new Error('Core did not return a diagnosis evidence digest.')
       if (clientRef.current !== client) return
-      const link: TaskDiagnosisContext = {
-        diagnosisSessionId: result.session.id,
-        executionId: result.executionId,
-        sourceSessionId,
-        ...(sourceExecutionId ? { sourceExecutionId } : {}),
-        evidenceDigest: result.evidenceDigest,
-        stale: false,
-        evidenceVerified: true,
-      }
-      try { localStorage.setItem(`lune:diagnosis:${result.session.id}`, JSON.stringify(link)) } catch { /* freshness link remains available for this view */ }
-      setDiagnosisContext(link)
       setSearch('')
       activeSessionRef.current = result.session
       setActiveSession(result.session)
@@ -2273,32 +2235,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     })
   }
 
-  const reviewGetParams = (target: ReviewContext) => activeSession?.id === target.reviewSessionId && activeSession.analysis?.kind === 'review'
-    ? { sessionId: target.reviewSessionId }
-    : {
-        sessionId: target.reviewSessionId, sourceSessionId: target.sourceSessionId,
-        ...(target.sourceExecutionId ? { sourceExecutionId: target.sourceExecutionId } : {}),
-        ...(target.executionId ? { executionId: target.executionId } : {}),
-        path: target.path, materialsDigest: target.materialsDigest,
-      }
-
-  const diagnosisGetParams = (target: TaskDiagnosisContext) => activeSession?.id === target.diagnosisSessionId && activeSession.analysis?.kind === 'diagnosis'
-    ? { sessionId: target.diagnosisSessionId }
-    : {
-        sessionId: target.diagnosisSessionId, sourceSessionId: target.sourceSessionId,
-        ...(target.sourceExecutionId ? { sourceExecutionId: target.sourceExecutionId } : {}),
-        ...(target.executionId ? { executionId: target.executionId } : {}),
-        evidenceDigest: target.evidenceDigest,
-      }
-
   const checkWorkspaceReview = async () => {
     const target = reviewContext
     if (!client || !target || target.reviewSessionId !== activeSessionId) throw new Error('Open a review session before checking evidence freshness.')
-    const result = await client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('review.get', reviewGetParams(target))
+    const result = await client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('review.get', { sessionId: target.reviewSessionId })
     setReviewContext((current) => {
       if (!current || current.reviewSessionId !== target.reviewSessionId) return current
-      const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status ?? current.status }
-      try { localStorage.setItem(`lune:review:${target.reviewSessionId}`, JSON.stringify(updated)) } catch { /* keep the in-memory result */ }
+      const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status }
       return updated
     })
     return result.stale
@@ -2307,11 +2250,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const checkTaskDiagnosis = async () => {
     const target = diagnosisContext
     if (!client || !target || target.diagnosisSessionId !== activeSessionId) throw new Error('Open a task diagnosis session before checking evidence freshness.')
-    const result = await client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('diagnosis.get', diagnosisGetParams(target))
+    const result = await client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('diagnosis.get', { sessionId: target.diagnosisSessionId })
     setDiagnosisContext((current) => {
       if (!current || current.diagnosisSessionId !== target.diagnosisSessionId) return current
-      const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status ?? current.status }
-      try { localStorage.setItem(`lune:diagnosis:${target.diagnosisSessionId}`, JSON.stringify(updated)) } catch { /* keep the in-memory result */ }
+      const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status }
       return updated
     })
     return result.stale
@@ -2322,12 +2264,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const target = diagnosisContext
     if (!client || !target || target.diagnosisSessionId !== activeSessionId) throw new Error('Open a task diagnosis session before handing off its next steps.')
     await sessionAction(async () => {
-      const diagnosis = await client.request<{ stale: boolean; evidenceVerified?: boolean; runtime: RuntimeState; report?: string; turnResult?: { status: string } | null }>('diagnosis.get', diagnosisGetParams(target))
-      setDiagnosisContext((current) => current?.diagnosisSessionId === target.diagnosisSessionId ? { ...current, stale: diagnosis.stale, evidenceVerified: diagnosis.evidenceVerified, status: diagnosis.turnResult?.status ?? current.status } : current)
+      const diagnosis = await client.request<{ stale: boolean; evidenceVerified?: boolean; report?: string; turnResult?: { status: string } | null }>('diagnosis.get', { sessionId: target.diagnosisSessionId })
+      setDiagnosisContext((current) => current?.diagnosisSessionId === target.diagnosisSessionId ? { ...current, stale: diagnosis.stale, evidenceVerified: diagnosis.evidenceVerified, status: diagnosis.turnResult?.status } : current)
       if (diagnosis.stale) throw new Error(t(diagnosis.evidenceVerified === false
         ? 'This diagnosis’s evidence link cannot be verified. Run a fresh diagnosis before using its next steps.'
         : 'Task evidence changed after this diagnosis started. Run a fresh diagnosis before handing off its next steps.'))
-      if (diagnosis.turnResult?.status !== 'completed' && diagnosis.runtime.task.status !== 'completed') throw new Error(t('Wait for the diagnosis to finish before sending its next steps.'))
+      if (diagnosis.turnResult?.status !== 'completed') throw new Error(t('Wait for the diagnosis to finish before sending its next steps.'))
       const report = diagnosis.report?.trim()
       if (!report) throw new Error(t('The diagnosis has not produced a report yet.'))
       const sourceRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: target.sourceSessionId }))
@@ -2350,12 +2292,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const target = reviewContext
     if (!client || !target || target.reviewSessionId !== activeSessionId) throw new Error('Open a review session before handing off findings.')
     await sessionAction(async () => {
-      const review = await client.request<{ stale: boolean; evidenceVerified?: boolean; runtime: RuntimeState; report?: string; turnResult?: { status: string } | null }>('review.get', reviewGetParams(target))
-      setReviewContext((current) => current?.reviewSessionId === target.reviewSessionId ? { ...current, stale: review.stale, evidenceVerified: review.evidenceVerified, status: review.turnResult?.status ?? current.status } : current)
+      const review = await client.request<{ stale: boolean; evidenceVerified?: boolean; report?: string; turnResult?: { status: string } | null }>('review.get', { sessionId: target.reviewSessionId })
+      setReviewContext((current) => current?.reviewSessionId === target.reviewSessionId ? { ...current, stale: review.stale, evidenceVerified: review.evidenceVerified, status: review.turnResult?.status } : current)
       if (review.stale) throw new Error(t(review.evidenceVerified === false
         ? 'This review’s evidence link cannot be verified. Run a fresh review before using its findings.'
         : 'Workspace evidence changed after this review started. Run a fresh review before handing off these findings.'))
-      if (review.turnResult?.status !== 'completed' && review.runtime.task.status !== 'completed') throw new Error(t('Wait for the review to finish before sending its findings.'))
+      if (review.turnResult?.status !== 'completed') throw new Error(t('Wait for the review to finish before sending its findings.'))
       const report = review.report?.trim()
       if (!report) throw new Error(t('The review has not produced a report yet.'))
 
@@ -2377,28 +2319,32 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   useEffect(() => {
     const target = reviewContext
     if (!client || !target || target.reviewSessionId !== activeSessionId) return
-    void client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('review.get', reviewGetParams(target)).then((result) => {
+    let active = true
+    void client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('review.get', { sessionId: target.reviewSessionId }).then((result) => {
+      if (!active) return
       setReviewContext((current) => {
         if (!current || current.reviewSessionId !== target.reviewSessionId) return current
-        const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status ?? current.status }
-        try { localStorage.setItem(`lune:review:${target.reviewSessionId}`, JSON.stringify(updated)) } catch { /* keep the in-memory result */ }
+        const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status }
         return updated
       })
-    }).catch((error) => setActionError(errorMessage(error)))
-  }, [client, activeSessionId, reviewContext?.reviewSessionId, reviewContext?.sourceSessionId, reviewContext?.path, reviewContext?.materialsDigest])
+    }).catch((error) => { if (active) setActionError(errorMessage(error)) })
+    return () => { active = false }
+  }, [client, activeSessionId, runtime.task.status, latestExecutionId, reviewContext?.reviewSessionId, reviewContext?.sourceSessionId, reviewContext?.path, reviewContext?.materialsDigest])
 
   useEffect(() => {
     const target = diagnosisContext
     if (!client || !target || target.diagnosisSessionId !== activeSessionId) return
-    void client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('diagnosis.get', diagnosisGetParams(target)).then((result) => {
+    let active = true
+    void client.request<{ stale: boolean; evidenceVerified?: boolean; turnResult?: { status: string } | null }>('diagnosis.get', { sessionId: target.diagnosisSessionId }).then((result) => {
+      if (!active) return
       setDiagnosisContext((current) => {
         if (!current || current.diagnosisSessionId !== target.diagnosisSessionId) return current
-        const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status ?? current.status }
-        try { localStorage.setItem(`lune:diagnosis:${target.diagnosisSessionId}`, JSON.stringify(updated)) } catch { /* keep the in-memory result */ }
+        const updated = { ...current, stale: result.stale, evidenceVerified: result.evidenceVerified, status: result.turnResult?.status }
         return updated
       })
-    }).catch((error) => setActionError(errorMessage(error)))
-  }, [client, activeSessionId, diagnosisContext?.diagnosisSessionId, diagnosisContext?.sourceSessionId, diagnosisContext?.sourceExecutionId, diagnosisContext?.evidenceDigest])
+    }).catch((error) => { if (active) setActionError(errorMessage(error)) })
+    return () => { active = false }
+  }, [client, activeSessionId, runtime.task.status, latestExecutionId, diagnosisContext?.diagnosisSessionId, diagnosisContext?.sourceSessionId, diagnosisContext?.sourceExecutionId, diagnosisContext?.evidenceDigest])
 
   const chooseSession = (id: string) => {
     if (!client || working) return

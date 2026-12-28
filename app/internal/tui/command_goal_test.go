@@ -120,7 +120,7 @@ func TestTUIGoalFooter(t *testing.T) {
 	}
 
 	// When running and task matches goal ID
-	m.run.running = true
+	m.run.processing = true
 	footer = m.goalFooter()
 	if !strings.Contains(footer, "esc to pause") {
 		t.Fatalf("expected 'esc to pause' in running footer, got: %s", footer)

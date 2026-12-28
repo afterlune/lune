@@ -136,7 +136,7 @@ func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 	apprID := appr.Request.ID
 	toolName := appr.Request.Tool
 	m.activeApproval = nil
-	m.run.running = true
+	m.run.processing = true
 	m.run.thinking = false
 	m.run.taskStartedAt = time.Now()
 	m.followBottom()
@@ -175,7 +175,7 @@ func (m *tuiModel) finishApprovalResolution(msg approvalResolvedMsg) tea.Cmd {
 	if msg.err == nil {
 		return nil
 	}
-	m.run.running = false
+	m.run.processing = false
 	m.run.thinking = false
 	m.addSystemEntry(fmt.Sprintf("Failed to resolve the tool approval %s: %v. Choose again below.", msg.approvalID, msg.err))
 	m.checkPendingState(context.Background())
@@ -193,7 +193,7 @@ func (m *tuiModel) resolveActiveToolRecovery(output string) (tea.Model, tea.Cmd)
 	invocationID := tr.InvocationID
 	toolName := tr.ToolName
 	m.activeToolRecovery = nil
-	m.run.running = true
+	m.run.processing = true
 	m.run.thinking = false
 	m.run.taskStartedAt = time.Now()
 	m.followBottom()
@@ -276,7 +276,7 @@ func (m *tuiModel) roundLive(start, end int) bool {
 			return true
 		}
 	}
-	if !m.run.running {
+	if !m.run.processing {
 		return false
 	}
 	return m.activeExecutionRound(start) || (end == len(m.entries) && m.run.streamTextEmpty())
@@ -293,7 +293,7 @@ func (m *tuiModel) roundExpanded(headIdx int, live bool) bool {
 }
 
 func (m *tuiModel) activeExecutionRound(headIdx int) bool {
-	return m.run.running && m.run.runningExecution != "" && headIdx >= 0 && headIdx < len(m.entries) && m.entries[headIdx].ExecutionID == m.run.runningExecution
+	return m.run.processing && m.run.runningExecution != "" && headIdx >= 0 && headIdx < len(m.entries) && m.entries[headIdx].ExecutionID == m.run.runningExecution
 }
 
 // toggleRoundExpansion flips one round between expanded and collapsed.
@@ -308,7 +308,7 @@ func (m *tuiModel) toggleRoundExpansion(headIdx int) {
 // beginRoundIfNeeded clears the running-round collapse override so a new round in
 // the same turn opens expanded again.
 func (m *tuiModel) beginRoundIfNeeded() {
-	if m.run.running && m.roundsCollapsedByUser {
+	if m.run.processing && m.roundsCollapsedByUser {
 		return
 	}
 	if n := len(m.entries); n > 0 && isRoundMember(m.entries, n-1) {

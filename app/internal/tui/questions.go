@@ -374,7 +374,6 @@ func (m *tuiModel) finishQuestionSubmission(msg questionSubmittedMsg) tea.Cmd {
 		m.activeQuestion = nil
 	}
 	m.restoreRuntimeState(context.Background())
-	m.checkPendingState(context.Background())
 	if m.hasTerminalReceipt(msg.key.ExecutionID) {
 		m.updateLayout()
 		return m.awaitExecutionResult(msg.key.ExecutionID)
@@ -383,13 +382,13 @@ func (m *tuiModel) finishQuestionSubmission(msg questionSubmittedMsg) tea.Cmd {
 		m.activeQuestion == nil && m.activeRecovery == nil && m.activeToolRecovery == nil {
 		// Admission may precede the next task_started event. Do not display the
 		// answered wait's pause banner or wait again on its old paused result.
-		m.run.running = true
+		m.run.processing = true
 		m.run.runningExecution = msg.key.ExecutionID
 		m.pausedCheckpoint = nil
 		m.updateLayout()
 		return tickClock()
 	}
-	if m.run.running {
+	if m.run.processing {
 		m.pausedCheckpoint = nil
 	}
 	m.updateLayout()
@@ -408,10 +407,8 @@ func (m *tuiModel) stalePause(executionID, taskID string) bool {
 		return true
 	}
 	if m.runtime != nil {
-		if state, err := m.runtime.State(context.Background()); err == nil &&
-			(state.Task.ExecutionID == executionID && state.Task.Status != core.TaskPaused || m.hasTerminalReceipt(executionID)) {
-			m.restoreRuntimeSnapshot(state)
-			m.checkPendingState(context.Background())
+		if view, err := m.runtime.ControlView(context.Background()); err == nil && (view.State.Task.ExecutionID == executionID && view.State.Task.Status != core.TaskPaused || m.hasTerminalReceipt(executionID)) {
+			m.restoreControlView(view)
 			return true
 		}
 	}

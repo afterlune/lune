@@ -187,7 +187,7 @@ func TestStartingTurnKeepsHistoricalEventsOutOfLiveView(t *testing.T) {
 	if !m.run.restoringSession {
 		t.Fatalf("starting a turn must not settle historical replay")
 	}
-	if !m.run.running {
+	if !m.run.processing {
 		t.Fatalf("expected the submitted turn to be running")
 	}
 }
@@ -249,9 +249,9 @@ func TestRestoreIgnoresReplayedLifecycle(t *testing.T) {
 		m = mod.(*tuiModel)
 	}
 
-	if m.run.running || m.run.runningExecution != "" || m.run.taskSnapshot.TaskID != "" {
+	if m.run.processing || m.run.runningExecution != "" || m.run.taskSnapshot.TaskID != "" {
 		t.Fatalf("replayed lifecycle mutated task state: running=%t execution=%q task=%q",
-			m.run.running, m.run.runningExecution, m.run.taskSnapshot.TaskID)
+			m.run.processing, m.run.runningExecution, m.run.taskSnapshot.TaskID)
 	}
 	if m.usage.contextWindow != 0 || m.currentModelProfile != "" {
 		t.Fatalf("replayed lifecycle mutated metrics: context=%d profile=%q", m.usage.contextWindow, m.currentModelProfile)
@@ -312,9 +312,9 @@ func TestFinishRestoreResyncsIdleState(t *testing.T) {
 	m := newTUIModel(client, runtime, session.ID)
 	m.beginSessionRestore()
 	m.finishSessionRestore()
-	if m.run.restoringSession || m.run.running || m.hasPausedTask() {
+	if m.run.restoringSession || m.run.processing || m.hasPausedTask() {
 		t.Fatalf("idle session state not adopted: restoring=%t running=%t paused=%t",
-			m.run.restoringSession, m.run.running, m.hasPausedTask())
+			m.run.restoringSession, m.run.processing, m.hasPausedTask())
 	}
 }
 
@@ -324,7 +324,7 @@ func TestSnapshotUsageDeduplicatesReconnectAndPreservesLiveContext(t *testing.T)
 		SessionUsage:  core.UsageTotals{Requests: 1, Input: 1000},
 		UsageRequests: []core.UsageRecord{{RequestID: "before", RequestAttempt: 1, Available: true, Usage: core.Usage{InputTokens: 1000}}},
 	})
-	m.run.running, m.run.runningExecution = true, "current"
+	m.run.processing, m.run.runningExecution = true, "current"
 	event := core.Event{Kind: core.EventUsage, AgentID: "lead", ExecutionID: "current", RequestAttempt: 1,
 		RequestID: "live", Usage: core.Usage{InputTokens: 200}, ContextWindow: 84000}
 	event = usageFixture(core.UsageTotals{Requests: 2, Input: 1200}, event)

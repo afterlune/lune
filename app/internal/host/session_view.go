@@ -22,13 +22,15 @@ type SessionView struct {
 	State   RuntimeState
 	// LastResult identifies the latest terminal receipt. Use GetTurnResult
 	// for the response body. It does not change the current task status.
-	LastResult    *TurnResult
-	Pending       []PendingRequest
-	Entries       []TimelineEntry
-	TimelineStart *int
-	Revision      string
-	Cursor        int64
-	Draft         *AnswerDraft
+	LastResult *TurnResult
+	// AnalysisResult is populated only by AnalysisView for the original linked turn.
+	AnalysisResult *TurnResult
+	Pending        []PendingRequest
+	Entries        []TimelineEntry
+	TimelineStart  *int
+	Revision       string
+	Cursor         int64
+	Draft          *AnswerDraft
 }
 
 // TimelineEntry preserves the original provider-neutral item and its host
@@ -95,11 +97,14 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 		summary.Wait, summary.WaitOwner, summary.Steps = cp.Wait, cp.WaitOwner, cp.Steps
 		summary.Revision, summary.Completed = cp.Revision, cp.Completed
 	}
-	task, err := projectTask(ctx, id, data.Queue, c.StateForSession, func(context.Context, string) (taskCheckpoint, error) {
-		return taskCheckpoint{executionID: summary.State.ExecutionID, completed: summary.Completed}, nil
-	})
-	if err != nil {
-		return v, err
+	current, _ := c.StateForSession(id)
+	task := projectTask(id, data.Queue, current, taskCheckpoint{summary.State.ExecutionID, summary.Completed})
+	if data.Result != nil {
+		result, err := decodeTurnResult(*data.Result)
+		if err != nil {
+			return v, err
+		}
+		v.AnalysisResult = &result
 	}
 	v.State = projectQueue(task, data.Queue)
 	v.Cursor = data.Cursor
@@ -272,4 +277,34 @@ func projectItems(session string, items []json.RawMessage, origins []storage.Ori
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// ControlView reads task, queue, pending decisions and receipt identity
+// together, without materializing the transcript or acquiring execution.
+func (r *SessionRuntime) ControlView(ctx context.Context) (SessionView, error) {
+	if r == nil || r.core == nil || ctx == nil {
+		return SessionView{}, errors.New("session runtime and context are required")
+	}
+	return r.core.readSession(ctx, r.sessionID, false, storage.ViewQuery{})
+}
+
+// AnalysisView includes the receipt of the linked execution, even if a
+// later turn has completed. Never substitute the session's latest result.
+func (c *Core) AnalysisView(ctx context.Context, id string) (SessionView, error) {
+	header, err := c.sessionHeader(ctx, id)
+	if err != nil {
+		return SessionView{}, err
+	}
+	var query storage.ViewQuery
+	if header.Analysis != nil {
+		query.ResultExecutionID = header.Analysis.ExecutionID
+	}
+	v, err := c.readSession(ctx, id, true, query)
+	if err != nil {
+		return SessionView{}, err
+	}
+	if v.Session.Analysis != nil && v.Session.Analysis.ExecutionID != query.ResultExecutionID {
+		return SessionView{}, storage.ErrCheckpointConflict
+	}
+	return v, nil
 }

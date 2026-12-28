@@ -47,7 +47,7 @@ func (m *tuiModel) handleCompactionEvent(details core.ContextCompactionDetails) 
 	default:
 		return
 	}
-	if details.Stage != "started" && m.run.running {
+	if details.Stage != "started" && m.run.processing {
 		m.ensureAgentMetrics("lead").Activity = "Thinking"
 	}
 	m.updateLayout()

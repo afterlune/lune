@@ -15,7 +15,7 @@ func TestStreamRevealPacesBurstsAndPreservesUTF8(t *testing.T) {
 	m := newTUIModel(nil, nil, "stream-reveal")
 	m.width = 90
 	m.height = 30
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-stream-1"
 	m.updateLayout()
 
@@ -68,7 +68,7 @@ func TestStreamRevealCatchUpAndImmediateFlush(t *testing.T) {
 	m := newTUIModel(nil, nil, "stream-flush")
 	m.width = 90
 	m.height = 30
-	m.run.running = true
+	m.run.processing = true
 	m.updateLayout()
 
 	// Stale generation frames must be ignored.
@@ -114,7 +114,7 @@ func TestStreamRevealCatchUpAndImmediateFlush(t *testing.T) {
 func TestRevealReplay(t *testing.T) {
 	for _, rate := range []int{20, 70, 110, 250, 300, 600, 1000} {
 		m := newTUIModel(nil, nil, "replay")
-		m.width, m.height, m.run.running = 96, 32, true
+		m.width, m.height, m.run.processing = 96, 32, true
 		sr := &m.view.streamReveal
 		start := time.Unix(100, 0)
 		var waits []time.Duration
@@ -162,7 +162,7 @@ func TestRevealClustersAndDeadlines(t *testing.T) {
 
 func TestRevealExpandedReasoning(t *testing.T) {
 	m := newTUIModel(nil, nil, "reasoning")
-	m.width, m.height, m.run.running = 90, 30, true
+	m.width, m.height, m.run.processing = 90, 30, true
 	m.run.reasoningLiveCollapsed = false
 	m.updateLayout()
 	send := func(kind, text string) {
@@ -181,7 +181,7 @@ func TestRevealExpandedReasoning(t *testing.T) {
 
 func TestRevealKeepsCodeFenceAcrossTail(t *testing.T) {
 	m := newTUIModel(nil, nil, "code")
-	m.width, m.height, m.run.running = 96, 32, true
+	m.width, m.height, m.run.processing = 96, 32, true
 	start := time.Unix(100, 0)
 	prefix := "```go\n" + strings.Repeat("var x int\n", 50)
 	m.run.appendStreamDelta(prefix)

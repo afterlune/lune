@@ -33,7 +33,7 @@ func TestPlanReviewIgnoresCompletedLocalQueueEntries(t *testing.T) {
 	t.Cleanup(func() { _ = runtime.Close(ctx) })
 	m := newTUIModel(client, runtime, session.ID)
 	m.planMode = true
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "plan"
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "plan"}, {ExecutionID: "stale"}}
 	m.finishTurn(turnFinishedMsg{executionID: "plan", result: core.TurnResult{
@@ -62,7 +62,7 @@ func TestPlanReviewIgnoresCompletedLocalQueueEntries(t *testing.T) {
 
 func TestCompletedTurnCannotBeQueuedByLateAcknowledgement(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	m.run.awaitingTurns["done"] = 1
 	m.run.submissionsInFlight = 1
 	m.entries = append(m.entries, TranscriptEntry{ID: "input", Kind: KindQueued, Text: "follow-up"})
@@ -98,11 +98,11 @@ func TestQueueReconciliationKeepsRealFollowups(t *testing.T) {
 
 func TestPausedSubmissionRestoresUnsentText(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
-	m.run.running = true
+	m.run.processing = true
 	m.run.submissionsInFlight = 1
 	m.entries = append(m.entries, TranscriptEntry{ID: "unsent", Kind: KindUser, Text: "keep this draft"})
 	m.Update(turnSubmittedMsg{entryID: "unsent", countedSubmission: true, err: core.ErrTaskPaused})
-	if m.run.running || m.input.composer.Value() != "keep this draft" || countEntriesContaining(m, "keep this draft") != 0 {
+	if m.run.processing || m.input.composer.Value() != "keep this draft" || countEntriesContaining(m, "keep this draft") != 0 {
 		t.Fatalf("rejected submission left on transcript or lost draft: %v %q", m.entries, m.input.composer.Value())
 	}
 }

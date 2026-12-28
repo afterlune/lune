@@ -287,7 +287,7 @@ func TestExpandedRoundSpaciousSpacingAndNoLiveWindowing(t *testing.T) {
 	m := newTUIModel(nil, nil, "long-live-round")
 	m.width = 110
 	m.height = 55
-	m.run.running = true
+	m.run.processing = true
 	m.run.taskStartedAt = time.Now()
 	m.entries = []TranscriptEntry{{Kind: KindUser, Text: "long task"}}
 	for i := 1; i <= 12; i++ {
@@ -311,7 +311,7 @@ func TestExpandedRoundSpaciousSpacingAndNoLiveWindowing(t *testing.T) {
 
 	// Completing the task still auto-collapses the entire 12-step round into 1 bar.
 	m.entries[12].ToolRunning = false
-	m.run.running = false
+	m.run.processing = false
 	m.view.invalidateBlocks()
 	m.refreshViewportContent()
 	finishedView := ansi.Strip(m.viewport.View())
@@ -381,7 +381,7 @@ func TestExpandedRoundSpaciousSpacingAndNoLiveWindowing(t *testing.T) {
 
 	// 4. Pinned working status stays out of transcriptLines and stays rendered in View().Content,
 	// while live reasoning remains hidden from the transcript by default and roundLive survives mid-turn narration.
-	m.run.running = true
+	m.run.processing = true
 	m.run.runningExecution = "exec-stable"
 	m.run.taskStartedAt = time.Now().Add(-5 * time.Second)
 	m.run.currentReasoningText = "hidden live thought"
