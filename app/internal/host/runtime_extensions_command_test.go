@@ -22,7 +22,7 @@ func TestCoreRoutesCommandsThroughInjectedExecutor(t *testing.T) {
 		if got := publictool.InvocationID(ctx); got != request.InvocationID {
 			t.Errorf("command context invocation ID=%q, request=%q", got, request.InvocationID)
 		}
-		return publictool.CommandResult{Output: "safe output"}, nil
+		return publictool.CommandResult{Output: "safe output", ExitCode: new(0)}, nil
 	})
 	client, err := newTestCore(Config{
 		Workspace: workspace, StateDir: t.TempDir(),

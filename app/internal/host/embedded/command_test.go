@@ -22,7 +22,7 @@ type inspectionExecutor struct {
 func (e *inspectionExecutor) Capabilities() []string { return e.caps }
 func (e *inspectionExecutor) Execute(_ context.Context, req tool.CommandRequest) (tool.CommandResult, error) {
 	e.requests = append(e.requests, req)
-	return tool.CommandResult{Output: "ok"}, nil
+	return tool.CommandResult{Output: "ok", ExitCode: new(0)}, nil
 }
 
 type commandVerdict tool.PermissionDecisionKind

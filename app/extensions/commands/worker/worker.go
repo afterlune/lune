@@ -137,7 +137,9 @@ func (h Handle) read(fence bool, minEnd int64) (Snapshot, error) {
 		if l != nil {
 			return Snapshot{}, ErrLost
 		}
-	case tool.CommandSucceeded, tool.CommandCancelled, tool.CommandTimedOut, tool.CommandFailed:
+	case tool.CommandSucceeded:
+		valid = valid && s.ExitCode != nil && *s.ExitCode == 0
+	case tool.CommandInterrupted, tool.CommandCancelled, tool.CommandTimedOut, tool.CommandFailed:
 	default:
 		valid = false
 	}
@@ -254,6 +256,7 @@ func Serve(req Request, ready io.Writer, executor tool.CommandExecutor) error {
 	} else {
 		result, runErr = executor.Execute(ctx, req.Command)
 	}
+	status := tool.TerminalCommandStatus(ctx.Err(), runErr, result.ExitCode)
 	close(done)
 	<-joined
 	if saveErr != nil {
@@ -266,15 +269,6 @@ func Serve(req Request, ready io.Writer, executor tool.CommandExecutor) error {
 	if runErr != nil {
 		state.Error = runErr.Error()
 	}
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		state.Status = tool.CommandTimedOut
-	case ctx.Err() != nil:
-		state.Status = tool.CommandCancelled
-	case runErr != nil || result.ExitCode != nil && *result.ExitCode != 0:
-		state.Status = tool.CommandFailed
-	default:
-		state.Status = tool.CommandSucceeded
-	}
+	state.Status = status
 	return h.save(state)
 }

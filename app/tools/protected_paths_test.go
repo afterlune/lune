@@ -140,7 +140,7 @@ func TestDynamicProtectedPathsAfterSessionStart(t *testing.T) {
 	var lastProtected []string
 	executor := commandExecutorFunc(func(_ context.Context, req publictool.CommandRequest) (publictool.CommandResult, error) {
 		lastProtected = req.Sandbox.ProtectedPaths
-		return publictool.CommandResult{Output: "ok"}, nil
+		return publictool.CommandResult{Output: "ok", ExitCode: new(0)}, nil
 	})
 	registry, err := NewDefaultRegistry(ws, RegistryOptions{CommandExecutor: executor})
 	if err != nil {

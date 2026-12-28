@@ -158,7 +158,7 @@ func TestCommandToolDelegatesToHostExecutorWithStableInvocationID(t *testing.T) 
 		if got := publictool.InvocationID(ctx); got != "tool_stable" {
 			t.Errorf("context invocation ID = %q", got)
 		}
-		return publictool.CommandResult{Output: "sandbox result"}, nil
+		return publictool.CommandResult{Output: "sandbox result", ExitCode: new(0)}, nil
 	})
 	arguments := json.RawMessage(`{"command":"echo test"}`)
 	ctx := publictool.WithInvocationID(context.Background(), "tool_stable")
@@ -198,7 +198,7 @@ func TestCommandToolHasNoHostToolchainGrantByDefault(t *testing.T) {
 	var received publictool.CommandRequest
 	executor := commandExecutorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 		received = request
-		return publictool.CommandResult{Output: "ok"}, nil
+		return publictool.CommandResult{Output: "ok", ExitCode: new(0)}, nil
 	})
 	result := (CommandTool{Workspace: canonicalTestDir(t), Executor: executor}).Run(context.Background(), json.RawMessage(`{"command":"echo ok"}`))
 	if result.Err != nil {
@@ -216,7 +216,7 @@ func TestCommandToolPassesApprovedPathGrantsToSandboxExecutor(t *testing.T) {
 	var received publictool.CommandRequest
 	executor := commandExecutorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 		received = request
-		return publictool.CommandResult{Output: "ok"}, nil
+		return publictool.CommandResult{Output: "ok", ExitCode: new(0)}, nil
 	})
 	grant := publictool.PathGrant{Path: extraPath, Access: publictool.PathRead}
 	ctx := publictool.WithApprovedPathGrant(context.Background(), grant)
@@ -262,7 +262,7 @@ func TestHighRiskAndOpaqueCommandsRequireInteractiveExecution(t *testing.T) {
 			calls := 0
 			executor := commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 				calls++
-				return publictool.CommandResult{Output: "ran"}, nil
+				return publictool.CommandResult{Output: "ran", ExitCode: new(0)}, nil
 			})
 			tool := CommandTool{Workspace: workspace, Executor: executor}
 			arguments, err := json.Marshal(struct {
@@ -307,7 +307,7 @@ func TestKnownExtremeDangerCommandSpellingsAreBlocked(t *testing.T) {
 			calls := 0
 			tool := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 				calls++
-				return publictool.CommandResult{Output: "ran"}, nil
+				return publictool.CommandResult{Output: "ran", ExitCode: new(0)}, nil
 			})}
 			arguments, _ := json.Marshal(struct {
 				Command string `json:"command"`
@@ -450,5 +450,15 @@ func TestDirectCommandObservation(t *testing.T) {
 		if r.Err != nil || json.Unmarshal([]byte(r.Output), &page) != nil || page.Command.ExitCode == nil || *page.Command.ExitCode != code || page.Output != "" || (page.Command.Status == publictool.CommandFailed) != (code != 0) {
 			t.Fatalf("exit %d: %q, %v", code, r.Output, r.Err)
 		}
+	}
+}
+
+func TestDirectCommandMissingExit(t *testing.T) {
+	cmd := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		return publictool.CommandResult{Output: "unconfirmed"}, nil
+	})}
+	res := cmd.Run(t.Context(), json.RawMessage(`{"command":"probe"}`))
+	if !errors.Is(res.Err, publictool.ErrOutcomeUnknown) || res.Details.Command.Command.Status != publictool.CommandInterrupted {
+		t.Fatal("missing exit treated as settled", res.Err)
 	}
 }

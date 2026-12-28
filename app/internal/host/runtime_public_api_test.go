@@ -130,7 +130,7 @@ func (externalTool) Run(context.Context, json.RawMessage) tool.Result {
 type externalCommandExecutor struct{}
 
 func (externalCommandExecutor) Execute(context.Context, tool.CommandRequest) (tool.CommandResult, error) {
-	return tool.CommandResult{Output: "external command"}, nil
+	return tool.CommandResult{Output: "external command", ExitCode: new(0)}, nil
 }
 
 func externalResponse() *model.ModelResponse {

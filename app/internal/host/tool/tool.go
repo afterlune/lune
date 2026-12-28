@@ -324,6 +324,8 @@ func NoInteractiveDecisions(ctx context.Context) bool {
 	return disabled
 }
 
+// A successful execution must supply ExitCode, including zero. If the
+// effect is uncertain, return ErrOutcomeUnknown instead of a launch error.
 type CommandResult struct {
 	OutputTruncated bool
 	ExitCode        *int

@@ -104,7 +104,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 		}
 		if startErr != nil {
 			j.mu.Lock()
-			j.record.Info.Status = publictool.CommandInterrupted
+			j.record.Info.Status = publictool.TerminalCommandStatus(commandCtx.Err(), startErr, nil)
 			j.record.Error = startErr.Error()
 			j.record.Info.FinishedAt = time.Now()
 			m.finish(commandCtx, j)
@@ -169,6 +169,7 @@ func (m *Manager) run(ctx context.Context, j *job) {
 		return nil
 	}
 	result, err := executeSafely(ctx, m.executor, request)
+	status := publictool.TerminalCommandStatus(ctx.Err(), err, result.ExitCode)
 	j.mu.Lock()
 	if !j.streamed {
 		appendOutput(j, []byte(result.Output))
@@ -177,16 +178,7 @@ func (m *Manager) run(ctx context.Context, j *job) {
 		code := *result.ExitCode
 		j.record.Info.ExitCode = &code
 	}
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		j.record.Info.Status = publictool.CommandTimedOut
-	case ctx.Err() != nil:
-		j.record.Info.Status = publictool.CommandCancelled
-	case err != nil || result.ExitCode != nil && *result.ExitCode != 0:
-		j.record.Info.Status = publictool.CommandFailed
-	default:
-		j.record.Info.Status = publictool.CommandSucceeded
-	}
+	j.record.Info.Status = status
 	if err != nil {
 		j.record.Error = err.Error()
 	}

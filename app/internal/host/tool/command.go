@@ -1,6 +1,10 @@
 package tool
 
-import "time"
+import (
+	"context"
+	"errors"
+	"time"
+)
 
 // CommandOptions bounds Core-managed commands. Timeout is the default for
 // task-scoped commands and the maximum for explicit command timeouts.
@@ -23,6 +27,28 @@ const (
 	CommandTimedOut    CommandStatus = "timed_out"
 	CommandInterrupted CommandStatus = "interrupted"
 )
+
+// TerminalCommandStatus classifies one executor return. Capture ctx.Err()
+// before draining output or waiting for locks so late cancellation cannot
+// rewrite a completed process. A missing exit is never proof of success.
+func TerminalCommandStatus(ctxErr, runErr error, exit *int) CommandStatus {
+	switch {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		return CommandTimedOut
+	case ctxErr != nil:
+		return CommandCancelled
+	case errors.Is(runErr, ErrOutcomeUnknown):
+		return CommandInterrupted
+	case runErr != nil:
+		return CommandFailed
+	case exit == nil:
+		return CommandInterrupted
+	case *exit != 0:
+		return CommandFailed
+	default:
+		return CommandSucceeded
+	}
+}
 
 func (s CommandStatus) Active() bool { return s == CommandRunning || s == CommandStopping }
 

@@ -210,15 +210,11 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 	}
 	result, err := executor.Execute(commandCtx, request)
-	status := publictool.CommandSucceeded
-	if err != nil || result.ExitCode != nil && *result.ExitCode != 0 {
-		status = publictool.CommandFailed
-	}
+	ctxErr := commandCtx.Err()
+	status := publictool.TerminalCommandStatus(ctxErr, err, result.ExitCode)
 	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output, Truncated: result.OutputTruncated}}
-	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
-		details.Command.Command.Status = publictool.CommandTimedOut
-	} else if commandCtx.Err() != nil {
-		details.Command.Command.Status = publictool.CommandCancelled
+	if status == publictool.CommandInterrupted {
+		return Result{Details: details, Err: errors.Join(publictool.ErrOutcomeUnknown, err)}
 	}
 	// An exited process has a complete structured outcome. Keep launch,
 	// authorization and capture errors on the tool failure path.
@@ -227,7 +223,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if errors.As(err, &blocker) {
 		return Result{Err: blocker}
 	}
-	if commandCtx.Err() == nil && result.ExitCode != nil && *result.ExitCode != 0 && errors.As(err, &exit) {
+	if ctxErr == nil && result.ExitCode != nil && *result.ExitCode != 0 && errors.As(err, &exit) {
 		details.Command.Error = err.Error()
 		err = nil
 	}
@@ -237,8 +233,8 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if truncated {
 		details.OriginalBytes = len(result.Output)
 	}
-	if commandCtx.Err() != nil {
-		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", commandCtx.Err())}
+	if ctxErr != nil {
+		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", ctxErr)}
 	}
 	if err != nil {
 		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("run sandboxed command: %w", err)}

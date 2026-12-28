@@ -141,3 +141,23 @@ func TestUnverifiedSnapshotRequiresLeaseLoss(t *testing.T) {
 		t.Fatal("lease loss not reconciled", err)
 	}
 }
+
+func TestWorkerMissingExit(t *testing.T) {
+	h, err := Open(t.TempDir(), hex.EncodeToString(make([]byte, 16)), "inv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(h.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Directory: h.dir, ID: h.id, Command: tool.CommandRequest{InvocationID: h.inv}, Deadline: time.Now().Add(time.Second)}
+	if err = Serve(req, io.Discard, runner(func(context.Context, tool.CommandRequest) (tool.CommandResult, error) {
+		return tool.CommandResult{}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.Read()
+	if err != nil || got.Status != tool.CommandInterrupted || got.ExitCode != nil {
+		t.Fatal(got.Status, err)
+	}
+}

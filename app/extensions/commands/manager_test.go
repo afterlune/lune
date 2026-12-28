@@ -339,7 +339,7 @@ func TestManagerCloseStopsBackgroundCommands(t *testing.T) {
 func TestCommandOutputCursorAndTruncation(t *testing.T) {
 	text := strings.Repeat("a", OutputLimit) + "tail"
 	m, _ := managerForTest(t, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
-		return publictool.CommandResult{Output: text}, nil
+		return publictool.CommandResult{Output: text, ExitCode: new(0)}, nil
 	}), publictool.CommandOptions{})
 	result, err := m.Start(identityContext(), publictool.CommandRequest{Command: "output"}, 0, time.Second)
 	if err != nil || !result.Truncated || result.Cursor != 4 || len(result.Output) != ReadLimit || result.EndCursor != int64(len(text)) {
@@ -473,7 +473,7 @@ func TestCommandRejectsOutputAfterCompletion(t *testing.T) {
 	var callback func([]byte) error
 	m, _ := managerForTest(t, executorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 		callback = request.OnOutput
-		return publictool.CommandResult{}, nil
+		return publictool.CommandResult{ExitCode: new(0)}, nil
 	}), publictool.CommandOptions{})
 	if _, err := m.Start(identityContext(), publictool.CommandRequest{Command: "short"}, 0, time.Second); err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func (w immediateWorker) LaunchWorker(_ context.Context, req worker.Request) err
 func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	root := t.TempDir()
 	w := immediateWorker{func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
-		return publictool.CommandResult{Output: "done"}, nil
+		return publictool.CommandResult{Output: "done", ExitCode: new(0)}, nil
 	}}
 	m, store := managerForTest(t, w, publictool.CommandOptions{WorkerRoot: root})
 	ctx := identityContext()
@@ -581,4 +581,14 @@ func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject(r)
+}
+
+func TestCommandMissingExitNeedsRecovery(t *testing.T) {
+	m, _ := managerForTest(t, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		return publictool.CommandResult{}, nil
+	}), publictool.CommandOptions{})
+	r, err := m.Start(identityContext(), publictool.CommandRequest{Command: "probe"}, 0, time.Second)
+	if !errors.Is(err, publictool.ErrOutcomeUnknown) || r.Command.Status != publictool.CommandInterrupted {
+		t.Fatal("missing exit treated as settled", err, r.Command.Status)
+	}
 }

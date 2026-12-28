@@ -103,3 +103,28 @@ func TestCommandStatusAndBlockerError(t *testing.T) {
 		t.Fatalf("structured output = %#v", got)
 	}
 }
+
+func TestTerminalCommandStatus(t *testing.T) {
+	failed := errors.New("executor failure")
+	for _, tc := range []struct {
+		name           string
+		ctxErr, runErr error
+		exit           *int
+		want           CommandStatus
+	}{
+		{"timeout", context.DeadlineExceeded, failed, new(0), CommandTimedOut},
+		{"cancel", context.Canceled, failed, new(1), CommandCancelled},
+		{"launch", nil, failed, nil, CommandFailed},
+		{"capture", nil, failed, new(0), CommandFailed},
+		{"exit", nil, nil, new(7), CommandFailed},
+		{"zero", nil, nil, new(0), CommandSucceeded},
+		{"missing", nil, nil, nil, CommandInterrupted},
+		{"unknown", nil, errors.Join(ErrOutcomeUnknown, failed), nil, CommandInterrupted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TerminalCommandStatus(tc.ctxErr, tc.runErr, tc.exit); got != tc.want {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
+	}
+}

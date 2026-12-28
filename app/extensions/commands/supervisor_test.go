@@ -153,7 +153,7 @@ func TestLostLaunchAcknowledgement(t *testing.T) {
 		var calls int
 		w := lostLaunchAcknowledgement{immediateWorker: immediateWorker{func(context.Context, tool.CommandRequest) (tool.CommandResult, error) {
 			calls++
-			return tool.CommandResult{Output: "confirmed"}, nil
+			return tool.CommandResult{Output: "confirmed", ExitCode: new(0)}, nil
 		}}, ran: ran}
 		m, _ := managerForTest(t, w, tool.CommandOptions{WorkerRoot: t.TempDir()})
 		out, err := m.Start(identityContext(), tool.CommandRequest{InvocationID: "invocation", Command: "fixture"}, 0, time.Second)
