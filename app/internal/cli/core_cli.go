@@ -574,6 +574,31 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			if err := printCoreTaskResult(stdout, stderr, res.Response, callErr, interrupt); err != nil {
 				return err
 			}
+		case line == "/apply":
+			app, ok := client.(coreCLIApplication)
+			if !ok {
+				fmt.Fprintln(stderr, "Analysis requires the local runtime.")
+				continue
+			}
+			svc := analysis.Service{Core: app.Core, Commands: app.commands, NoInteractive: watchKeys == nil, Limit: opts.PermissionMode}
+			sub, err := svc.Apply(ctx, sessionID, rand.Text())
+			if err != nil {
+				fmt.Fprintln(stderr, "Report not applied:", err)
+				continue
+			}
+			target, err := app.SessionMetadata(ctx, sub.SessionID)
+			if err == nil {
+				err = bindAnalysis(target)
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, "Report accepted in", sub.SessionID, "but unable to open it:", err)
+				continue
+			}
+			permissions.plan, planMode = backPlan, backPlan
+			res, callErr, interrupt := runCLIExecution(ctx, runtime, workspace, watchKeys, stderr, func(bool) (core.TurnSubmission, error) { return sub, nil })
+			if err := printCoreTaskResult(stdout, stderr, res.Response, callErr, interrupt); err != nil {
+				return err
+			}
 		case line == "/back":
 			saved, err := client.GetSession(ctx, sessionID)
 			if err != nil || saved.Analysis == nil {

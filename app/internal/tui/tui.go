@@ -159,6 +159,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 
 	model := newTUIModel(client, runtime, sessionID)
 	model.pendingDir = pendingDir
+	model.launchLimit = opts.PermissionMode
 	model.sandboxDisabled = opts.NoSandbox
 	if sessionID == "" {
 		model.permissionMode, model.planPermission = settings.PermissionPresets(core.SessionSettings{})

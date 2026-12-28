@@ -17,6 +17,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/prompt"
 	"github.com/afterlune/lune/app/extensions/subagent"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
@@ -400,6 +401,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
 	}, plan.Contributor{})
 	goalMgr.Install(&coreCfg, plan.IsActive)
+	coreCfg.TurnScopes = append(coreCfg.TurnScopes, analysis.Scope(coreCfg.Workspace, &Runtime{Commands: cmdMgr}))
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}

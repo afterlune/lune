@@ -439,6 +439,7 @@
   "Reference in prompt": "引用到输入框",
   "Refresh": "刷新",
   "Refresh sessions": "刷新会话",
+  "Return to source without running": "仅返回原会话，不执行",
   "Check freshness": "检查证据是否变化",
   "Checking…": "正在检查…",
   "Review": "审查",

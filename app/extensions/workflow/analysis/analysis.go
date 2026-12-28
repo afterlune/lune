@@ -6,23 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	"strings"
 
 	"github.com/afterlune/lune/app/extensions/workspacereview"
 	core "github.com/afterlune/lune/app/internal/host"
 	coremodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // Service shares the review and diagnosis workflow across interactive hosts.
 type Service struct {
 	NoInteractive bool
+	Default       core.PermissionMode
 	Core          *core.Core
-	Commands      interface {
-		ListCommands(context.Context, string) ([]core.CommandInfo, error)
-		ReadCommand(context.Context, string, string, core.CommandReadOptions) (core.CommandOutput, error)
-	}
-	Limit core.PermissionMode
+	Commands      Commands
+	Limit         core.PermissionMode
 }
 
 type Request struct {
@@ -175,6 +173,7 @@ type Inspection struct {
 	Source                core.Session
 	CurrentDigest, Report string
 	Stale                 bool
+	commandDigest         string
 }
 
 func (s Service) Inspect(ctx context.Context, id string) (Inspection, error) {
@@ -202,6 +201,13 @@ func (s Service) Inspect(ctx context.Context, id string) (Inspection, error) {
 		out.Source, data, err = s.CollectDiagnosis(ctx, a.SourceSessionID, a.SourceExecutionID)
 		if err == nil {
 			out.CurrentDigest = fmt.Sprintf("%x", sha256.Sum256(data))
+			var evidence struct {
+				CommandLogs json.RawMessage `json:"commandLogs"`
+			}
+			if err := json.Unmarshal(data, &evidence); err != nil {
+				return Inspection{}, err
+			}
+			out.commandDigest = fmt.Sprintf("%x", sha256.Sum256(evidence.CommandLogs))
 		}
 	default:
 		return Inspection{}, errors.New("unknown analysis kind")

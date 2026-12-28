@@ -2240,60 +2240,26 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     return result.stale
   }
 
-  const applyTaskDiagnosis = async () => {
-    if (streamBlocked) return
-    const target = diagnosisContext
-    if (!client || !target || target.diagnosisSessionId !== activeSessionId) throw new Error('Open a task diagnosis session before handing off its next steps.')
+  const returnFromAnalysis = async () => {
+    const source = activeSession?.analysis?.sourceSessionId
+    if (!client || !source) return
     await sessionAction(async () => {
-      const diagnosis = await client.request<{ stale: boolean; evidenceVerified?: boolean; report?: string; turnResult?: { status: string } | null }>('diagnosis.get', { sessionId: target.diagnosisSessionId })
-      setDiagnosisContext((current) => current?.diagnosisSessionId === target.diagnosisSessionId ? { ...current, stale: diagnosis.stale, evidenceVerified: diagnosis.evidenceVerified, status: diagnosis.turnResult?.status } : current)
-      if (diagnosis.stale) throw new Error(t(diagnosis.evidenceVerified === false
-        ? 'This diagnosis’s evidence link cannot be verified. Run a fresh diagnosis before using its next steps.'
-        : 'Task evidence changed after this diagnosis started. Run a fresh diagnosis before handing off its next steps.'))
-      if (diagnosis.turnResult?.status !== 'completed') throw new Error(t('Wait for the diagnosis to finish before sending its next steps.'))
-      const report = diagnosis.report?.trim()
-      if (!report) throw new Error(t('The diagnosis has not produced a report yet.'))
-      const sourceRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: target.sourceSessionId }))
-      if (sourceRuntime.task.status === 'paused') throw new Error(t('Resume the source task before sending it diagnosis next steps.'))
-      const mode = runtimeHasPendingWork(sourceRuntime) ? 'queue_input' : 'start_if_idle'
-      requireLiveSession()
-      await client.request('turn.submit', {
-        sessionId: target.sourceSessionId,
-        submissionId: crypto.randomUUID(),
-        input: `Independent diagnosis from session ${target.diagnosisSessionId}:\n\n${report}\n\nUse the observed facts and useful next steps that still apply to this task. Continue the work, verify any changes, and report what you did. Treat unresolved hypotheses as questions, not established facts.`,
-        mode,
-      })
-      setActiveSessionId(target.sourceSessionId)
-      setInfo(t(mode === 'queue_input' ? 'Diagnosis next steps were queued in the source session.' : 'Diagnosis next steps were sent to the source session.'))
+      await client.request('session.get', { sessionId: source })
+      if (clientRef.current === client && activeSessionIdRef.current === activeSessionId) setActiveSessionId(source)
     })
   }
 
-  const applyReviewFindings = async () => {
-    if (streamBlocked) return
-    const target = reviewContext
-    if (!client || !target || target.reviewSessionId !== activeSessionId) throw new Error('Open a review session before handing off findings.')
+  const applyAnalysis = async () => {
+    const link = activeSession?.analysis
+    if (!client || streamBlocked || !link?.sourceSessionId || activeSession?.id !== activeSessionId) return
     await sessionAction(async () => {
-      const review = await client.request<{ stale: boolean; evidenceVerified?: boolean; report?: string; turnResult?: { status: string } | null }>('review.get', { sessionId: target.reviewSessionId })
-      setReviewContext((current) => current?.reviewSessionId === target.reviewSessionId ? { ...current, stale: review.stale, evidenceVerified: review.evidenceVerified, status: review.turnResult?.status } : current)
-      if (review.stale) throw new Error(t(review.evidenceVerified === false
-        ? 'This review’s evidence link cannot be verified. Run a fresh review before using its findings.'
-        : 'Workspace evidence changed after this review started. Run a fresh review before handing off these findings.'))
-      if (review.turnResult?.status !== 'completed') throw new Error(t('Wait for the review to finish before sending its findings.'))
-      const report = review.report?.trim()
-      if (!report) throw new Error(t('The review has not produced a report yet.'))
-
-      const sourceRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: target.sourceSessionId }))
-      if (sourceRuntime.task.status === 'paused') throw new Error(t('Resume the source task before sending it review findings.'))
-      const mode = runtimeHasPendingWork(sourceRuntime) ? 'queue_input' : 'start_if_idle'
       requireLiveSession()
-      await client.request('turn.submit', {
-        sessionId: target.sourceSessionId,
-        submissionId: crypto.randomUUID(),
-        input: `Review findings from independent session ${target.reviewSessionId}:\n\n${report}\n\nAddress the confirmed findings that still apply. Recheck the relevant code and report the changes and validation results. Treat unverified items as questions, not defects.`,
-        mode,
-      })
-      setActiveSessionId(target.sourceSessionId)
-      setInfo(t(mode === 'queue_input' ? 'Review findings were queued in the source session.' : 'Review findings were sent to the source session.'))
+      const result = await drafts.submit(scope, link.sourceSessionId, 'analysis.apply', link.executionId, activeSessionId, submissionId =>
+        client.request<{ sessionId: string; executionId: string }>('analysis.apply', { sessionId: activeSessionId, submissionId }))
+      if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+      if (result.sessionId !== link.sourceSessionId) throw new Error('Unexpected analysis destination')
+      setActiveSessionId(result.sessionId)
+      setInfo(t(link.kind === 'review' ? 'Review findings were sent to the source session.' : 'Diagnosis next steps were sent to the source session.'))
     })
   }
 
@@ -4970,12 +4936,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           onSelectAgent={setSelectedAgentId}
           onStartReview={startWorkspaceReview}
           onStartDiagnosis={startTaskDiagnosis}
-          onApplyReviewFindings={applyReviewFindings}
+          onReturnFromAnalysis={returnFromAnalysis}
+          onApplyAnalysis={applyAnalysis}
           reviewContext={reviewContext?.reviewSessionId === activeSession?.id ? reviewContext ?? undefined : undefined}
           onCheckReviewFreshness={checkWorkspaceReview}
           diagnosisContext={diagnosisContext?.diagnosisSessionId === activeSession?.id ? diagnosisContext ?? undefined : undefined}
           onCheckDiagnosisFreshness={checkTaskDiagnosis}
-          onApplyDiagnosis={applyTaskDiagnosis}
           onRefreshState={async () => {
             if (client && activeSessionId) await refreshSessionData(client, activeSessionId)
           }}

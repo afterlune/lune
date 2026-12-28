@@ -20,6 +20,7 @@ import (
 // text, not expanded files, resolved credentials, or execution permissions.
 type pendingSubmission struct {
 	ID, Source    string
+	Origin        string `json:",omitempty"`
 	Digest        []byte
 	Text          string
 	Planning      bool
@@ -141,7 +142,7 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 			problem = errors.New("could not read pending submission")
 			continue
 		}
-		if selected != "" && selected != p.Source {
+		if selected != "" && selected != p.Source && selected != p.Origin {
 			p.release()
 			continue
 		}
@@ -152,7 +153,11 @@ func recoverSubmission(ctx context.Context, c *core.Core, dir, selected string) 
 			continue
 		}
 		target := p.Source
+		if p.Origin != "" {
+			target = p.Origin
+		}
 		if found {
+			target = p.Source
 			if sub.SessionID != "" {
 				target = sub.SessionID
 			}

@@ -153,6 +153,21 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m.handleTaskDiff(msg)
 	case diffLoadedMsg:
 		return m.handleDiffLoaded(msg)
+	case analysisAppliedMsg:
+		if !m.matchesBinding(msg.generation) {
+			return m, nil
+		}
+		m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
+		if msg.err != nil {
+			if !errors.Is(msg.err, context.Canceled) {
+				msg.pending.acknowledged()
+			}
+			m.addSystemEntry("Report not applied: " + msg.err.Error())
+			return m, nil
+		}
+		msg.pending.acknowledged()
+		m.addSystemEntry("Report submitted to " + msg.submission.SessionID)
+		return m.returnFromAnalysis()
 	case analysisStartedMsg:
 		return m.analysisStarted(msg)
 	case tea.BackgroundColorMsg:

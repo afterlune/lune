@@ -101,13 +101,13 @@ export function HarnessPanel({
   selectedAgentId,
   onSelectAgent,
   onStartReview,
-  onApplyReviewFindings,
+  onApplyAnalysis,
+  onReturnFromAnalysis,
   reviewContext,
   onCheckReviewFreshness,
   onStartDiagnosis,
   diagnosisContext,
   onCheckDiagnosisFreshness,
-  onApplyDiagnosis,
 }: {
   client: RuntimeClient
   streamBlocked: boolean
@@ -139,13 +139,13 @@ export function HarnessPanel({
   selectedAgentId?: string
   onSelectAgent?: (id: string) => void
   onStartReview?: (path: string) => Promise<void>
-  onApplyReviewFindings?: () => Promise<void>
+  onApplyAnalysis?: () => Promise<void>
+  onReturnFromAnalysis?: () => Promise<void>
   reviewContext?: ReviewContext
   onCheckReviewFreshness?: () => Promise<boolean>
   onStartDiagnosis?: () => Promise<void>
   diagnosisContext?: TaskDiagnosisContext
   onCheckDiagnosisFreshness?: () => Promise<boolean>
-  onApplyDiagnosis?: () => Promise<void>
 }) {
   const { t } = useTranslation()
   const has = (cap: string) => capabilities.includes(cap)
@@ -361,14 +361,14 @@ export function HarnessPanel({
             canDiagnose={has('task.diagnose')}
             taskStatus={runtime.task.status}
             onStartReview={onStartReview ?? (async () => undefined)}
-            onApplyFindings={onApplyReviewFindings ?? (async () => undefined)}
+            onApply={has('analysis.apply') ? onApplyAnalysis : undefined}
+            onReturn={onReturnFromAnalysis}
             reviewComplete={reviewContext?.status === 'completed'}
             diagnosisComplete={diagnosisContext?.status === 'completed'}
             onCheckFreshness={onCheckReviewFreshness ?? (async () => false)}
             onStartDiagnosis={onStartDiagnosis ?? (async () => undefined)}
             diagnosisContext={diagnosisContext}
             onCheckDiagnosisFreshness={onCheckDiagnosisFreshness ?? (async () => false)}
-            onApplyDiagnosis={onApplyDiagnosis ?? (async () => undefined)}
           />
         )}
         {visible && effectiveTab === 'agents' && (
@@ -440,14 +440,14 @@ function WorkspaceReviewPanel({
   canDiagnose,
   taskStatus,
   onStartReview,
-  onApplyFindings,
+  onApply,
+  onReturn,
   reviewComplete,
   diagnosisComplete,
   onCheckFreshness,
   onStartDiagnosis,
   diagnosisContext,
   onCheckDiagnosisFreshness,
-  onApplyDiagnosis,
 }: {
   streamBlocked: boolean
   activeSession: SessionSummary
@@ -456,14 +456,14 @@ function WorkspaceReviewPanel({
   canDiagnose: boolean
   taskStatus: string
   onStartReview: (path: string) => Promise<void>
-  onApplyFindings: () => Promise<void>
+  onApply?: () => Promise<void>
+  onReturn?: () => Promise<void>
   reviewComplete: boolean
   diagnosisComplete: boolean
   onCheckFreshness: () => Promise<boolean>
   onStartDiagnosis: () => Promise<void>
   diagnosisContext?: TaskDiagnosisContext
   onCheckDiagnosisFreshness: () => Promise<boolean>
-  onApplyDiagnosis: () => Promise<void>
 }) {
   const { t } = useTranslation()
   const [path, setPath] = useState('')
@@ -472,7 +472,6 @@ function WorkspaceReviewPanel({
   const [checking, setChecking] = useState(false)
   const [applying, setApplying] = useState(false)
   const [checkingDiagnosis, setCheckingDiagnosis] = useState(false)
-  const [applyingDiagnosis, setApplyingDiagnosis] = useState(false)
   const [stale, setStale] = useState<boolean | undefined>(reviewContext?.stale)
   const [diagnosisStale, setDiagnosisStale] = useState<boolean | undefined>(diagnosisContext?.stale)
   const [error, setError] = useState('')
@@ -511,7 +510,7 @@ function WorkspaceReviewPanel({
     setApplying(true)
     setError('')
     try {
-      await onApplyFindings()
+      await onApply?.()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -537,17 +536,11 @@ function WorkspaceReviewPanel({
     finally { setCheckingDiagnosis(false) }
   }
 
-  const applyDiagnosis = async () => {
-    if (applyingDiagnosis) return
-    setApplyingDiagnosis(true)
-    setError('')
-    try { await onApplyDiagnosis() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setApplyingDiagnosis(false) }
-  }
-
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4" aria-busy={starting}>
+      {activeSession.analysis?.sourceSessionId && onReturn && (
+        <button type="button" className={btnPlain} onClick={() => void onReturn()}>{t('Return to source without running')}</button>
+      )}
       {canReview && <>
         <div>
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t('Review workspace changes')}</h3>
@@ -580,7 +573,7 @@ function WorkspaceReviewPanel({
             </button>
           </div>
           <div>
-            <button type="button" className={btnSecondary} disabled={streamBlocked || applying || !reviewComplete || stale === true} onClick={() => void applyFindings()}>
+            <button type="button" className={btnSecondary} disabled={!onApply || streamBlocked || !reviewContext.sourceSessionId || applying || !reviewComplete || stale === true} onClick={() => void applyFindings()}>
               {applying ? t('Sending findings…') : t('Ask source session to address findings')}
             </button>
             {!reviewComplete && <p className="mb-0 mt-1.5 text-[11.5px] text-ink-muted">{t('Wait for the review to finish before sending its findings.')}</p>}
@@ -620,8 +613,8 @@ function WorkspaceReviewPanel({
             </button>
           </div>
           <div>
-            <button type="button" className={btnSecondary} disabled={streamBlocked || applyingDiagnosis || !diagnosisComplete || diagnosisStale === true} onClick={() => void applyDiagnosis()}>
-              {applyingDiagnosis ? t('Sending next steps…') : t('Send next steps to source session')}
+            <button type="button" className={btnSecondary} disabled={!onApply || streamBlocked || applying || !diagnosisComplete || diagnosisStale === true} onClick={() => void applyFindings()}>
+              {applying ? t('Sending next steps…') : t('Send next steps to source session')}
             </button>
           </div>
         </div>

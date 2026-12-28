@@ -79,14 +79,6 @@ func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID st
 	if err != nil {
 		return core.Session{}, nil, err
 	}
-	var commands []core.CommandInfo
-	if s.Commands != nil {
-		commands, err = s.Commands.ListCommands(ctx, sessionID)
-		if err != nil {
-			return core.Session{}, nil, err
-		}
-	}
-
 	filteredEvents := make([]diagnosisEvent, 0, len(events))
 	for _, event := range events {
 		if event.Cursor > view.Cursor || executionID != "" && event.ExecutionID != executionID {
@@ -115,32 +107,10 @@ func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID st
 		filteredEvents = append(filteredEvents, row)
 	}
 
-	selectedCommands := commands
-	if executionID != "" {
-		matched := make([]core.CommandInfo, 0, len(commands))
-		for _, command := range commands {
-			if command.ExecutionID == executionID {
-				matched = append(matched, command)
-			}
-		}
-		selectedCommands = matched
+	logs, err := s.commandLogs(ctx, sessionID, executionID)
+	if err != nil {
+		return core.Session{}, nil, err
 	}
-	if len(selectedCommands) > 10 {
-		selectedCommands = selectedCommands[len(selectedCommands)-10:]
-	}
-	logs := make([]diagnosisCommandLog, 0, len(selectedCommands))
-	for _, command := range selectedCommands {
-		output, readErr := s.Commands.ReadCommand(ctx, sessionID, command.ID, core.CommandReadOptions{})
-		row := diagnosisCommandLog{Command: command.Command, Status: string(command.Status), ExitCode: command.ExitCode}
-		if readErr != nil {
-			row.Error = truncateRunes(readErr.Error(), 800)
-		} else {
-			row.Output = truncateRunes(output.Output, 8000)
-			row.Truncated = output.Truncated || len([]rune(output.Output)) > 8000
-		}
-		logs = append(logs, row)
-	}
-
 	conversation := make([]diagnosisTranscriptItem, 0, 12)
 	for _, item := range assistanttext.Transcript(history) {
 		if item.Type != "message" || (item.Role != "user" && item.Role != "assistant") {
@@ -192,4 +162,43 @@ func truncateRunes(value string, limit int) string {
 	}
 	runes := []rune(value)
 	return string(runes[:limit]) + "…[truncated]"
+}
+
+func (s Service) commandLogs(ctx context.Context, sessionID, executionID string) ([]diagnosisCommandLog, error) {
+	var err error
+	var commands []core.CommandInfo
+	if s.Commands != nil {
+		commands, err = s.Commands.ListCommands(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	selectedCommands := commands
+	if executionID != "" {
+		matched := make([]core.CommandInfo, 0, len(commands))
+		for _, command := range commands {
+			if command.ExecutionID == executionID {
+				matched = append(matched, command)
+			}
+		}
+		selectedCommands = matched
+	}
+	if len(selectedCommands) > 10 {
+		selectedCommands = selectedCommands[len(selectedCommands)-10:]
+	}
+	logs := make([]diagnosisCommandLog, 0, len(selectedCommands))
+	for _, command := range selectedCommands {
+		output, readErr := s.Commands.ReadCommand(ctx, sessionID, command.ID, core.CommandReadOptions{})
+		row := diagnosisCommandLog{Command: command.Command, Status: string(command.Status), ExitCode: command.ExitCode}
+		if readErr != nil {
+			row.Error = truncateRunes(readErr.Error(), 800)
+		} else {
+			row.Output = truncateRunes(output.Output, 8000)
+			row.Truncated = output.Truncated || len([]rune(output.Output)) > 8000
+		}
+		logs = append(logs, row)
+	}
+
+	return logs, nil
 }

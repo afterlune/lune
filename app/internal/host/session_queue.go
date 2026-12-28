@@ -34,7 +34,15 @@ func (c *Core) IdleTurnSource(ctx context.Context, id string) (Session, string, 
 
 // DerivedTurn starts work from a versioned source session. A new session
 // inherits settings only, never grants, history, or approval decisions.
+// StartCondition selects a registered scope for a one-time check on the
+// initial claim. A recovered checkpoint has already passed this check.
+type StartCondition struct {
+	Scope string          `json:"scope"`
+	Data  json.RawMessage `json:"data"`
+}
+
 type DerivedTurn struct {
+	Check      *StartCondition
 	NewSession bool
 	Title      string
 	Analysis   *AnalysisMetadata
@@ -47,6 +55,12 @@ func (c *Core) SubmitDerivedTurn(ctx context.Context, source Session, request Tu
 		return TurnSubmission{}, errors.New("source and submission identity required")
 	}
 	admission := submitOptions{mode: StartIfIdle, source: &storage.TurnSource{SessionID: source.ID, Workspace: c.workspace, UpdatedAt: source.UpdatedAt, RequireIdle: opts.Analysis == nil}}
+	if opts.Check != nil {
+		if opts.NewSession || !json.Valid(opts.Check.Data) || c.startScope(opts.Check.Scope) == nil {
+			return TurnSubmission{}, errors.New("unavailable start condition")
+		}
+		admission.check = opts.Check
+	}
 	if source.ID == "" {
 		if !opts.NewSession || opts.Analysis == nil || opts.Analysis.Kind != "review" || opts.Analysis.SourceSessionID != "" || opts.Analysis.SourceExecutionID != "" {
 			return TurnSubmission{}, errors.New("a source session is required")
@@ -93,6 +107,7 @@ type submitOptions struct {
 	mode                  SubmissionMode
 	wait                  bool
 	source                *storage.TurnSource
+	check                 *StartCondition
 	target                *DerivedTurn
 	draft                 *SessionSettings
 	replacementHistory    json.RawMessage
@@ -234,6 +249,10 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	stored, err := c.prepareSessionTurn(saved, request)
 	if err != nil {
 		return TurnSubmission{}, nil, err
+	}
+	if opts.check != nil {
+		stored.Check = opts.check
+		stored.SourceVersion = saved.UpdatedAt.UnixNano()
 	}
 	request.PermissionMode = PermissionMode(stored.PermissionOverride)
 	executionID, err := newID()

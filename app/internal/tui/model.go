@@ -30,6 +30,7 @@ const (
 type tuiModel struct {
 	pendingDir       string
 	analysisReturn   *analysisReturn
+	launchLimit      core.PermissionMode
 	sandboxDisabled  bool
 	switchRequest    *resume.Switch
 	spinner          spinnerState

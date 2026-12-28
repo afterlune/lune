@@ -18,7 +18,7 @@ const rendererFileURL = pathToFileURL(resolve(currentDirectory, '../renderer/ind
 const allowedRuntimeMethods = new Set([
   'runtime.hello', 'runtime.subscribe', 'runtime.unsubscribe', 'runtime.state', 'runtime.pending',
   'workspace.info', 'workspace.listDirectory', 'workspace.readFile',
-  'review.start', 'review.get',
+  'review.start', 'review.get', 'analysis.apply',
   'diagnosis.start', 'diagnosis.get',
   'session.create', 'session.get', 'session.view', 'session.history', 'session.historyPage', 'session.list', 'session.search',
   'session.setSettings', 'session.setTitle', 'session.setArchived', 'session.delete', 'session.fork', 'session.rebind',

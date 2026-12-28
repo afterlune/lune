@@ -134,6 +134,8 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
+	Check                  *StartCondition            `json:"start_check,omitempty"`
+	SourceVersion          int64                      `json:"source_version,omitempty"`
 	Settings               SessionSettings            `json:"settings,omitzero"`
 	EnforceBudget          bool                       `json:"enforce_budget,omitempty"`
 	ModelBinding           string                     `json:"model_binding,omitempty"`

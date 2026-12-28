@@ -38,7 +38,7 @@ func diagnosisStarted(s sessionSummary) taskDiagnosisStartResult {
 }
 
 func (c *connection) analysisService() analysis.Service {
-	return analysis.Service{Core: c.server.core, Commands: c.server.commands, Limit: c.server.maxPermissionMode}
+	return analysis.Service{Default: c.server.initialPermissionMode, Core: c.server.core, Commands: c.server.commands, Limit: c.server.maxPermissionMode}
 }
 func (c *connection) startAnalysis(raw json.RawMessage, kind string) (any, *rpcError) {
 	var a analysis.Request

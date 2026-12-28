@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"io"
 	"net/http"
 	"os"
@@ -766,6 +767,8 @@ func applicationError(err error) *rpcError {
 		code = "queued_turn_started"
 	case errors.Is(err, plan.ErrPlanUnavailable):
 		code = "plan_unavailable"
+	case errors.Is(err, analysis.ErrStale), errors.Is(err, storage.ErrSourceChanged):
+		code = "source_changed"
 	case errors.Is(err, plan.ErrPlanOutdated):
 		code = "plan_outdated"
 	case errors.Is(err, mcp.ErrServerLifecycleChanged):

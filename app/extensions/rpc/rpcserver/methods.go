@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"strings"
 	"time"
 
@@ -124,6 +125,22 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	switch method {
 	case "workspace.info", "workspace.listDirectory", "workspace.readFile":
 		return c.workspaceFiles(method, raw)
+	case "analysis.apply":
+		var p struct {
+			SessionID    string `json:"sessionId"`
+			SubmissionID string `json:"submissionId"`
+		}
+		if err := c.readParams(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.SessionID == "" || strings.TrimSpace(p.SubmissionID) == "" || len(p.SubmissionID) > 128 {
+			return nil, &rpcError{Code: -32602, Message: "sessionId and valid submissionId required"}
+		}
+		sub, err := c.analysisService().Apply(c.ctx, p.SessionID, p.SubmissionID)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		return sub, nil
 	case "review.start":
 		return c.startAnalysis(raw, "review")
 	case "review.get":
@@ -222,21 +239,25 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
+		caps := []string{
+			"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
+			"turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
+			"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
+			"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
+			"permission.manage", "session.permission",
+			"review.workspace",
+			"task.diagnose", "turn.changes", "session.draft",
+		}
+		if c.server.core.HasTurnScope(analysis.ApplyCapability) {
+			caps = append(caps, analysis.ApplyCapability)
+		}
 		return map[string]any{
 			"protocolVersion": "1", "workspaceKey": fmt.Sprintf("%x", sha256.Sum256([]byte(c.server.core.Workspace()))),
 			"client":          map[string]string{"name": params.ClientName, "version": params.ClientVersion},
 			"transports":      []string{"stdio", "wss"},
 			"maxMessageBytes": MaxMessageBytes,
 			"permissionMode":  string(c.server.initialPermissionMode),
-			"capabilities": []string{
-				"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
-				"turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
-				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
-				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
-				"permission.manage", "session.permission",
-				"review.workspace",
-				"task.diagnose", "turn.changes", "session.draft",
-			},
+			"capabilities":    caps,
 		}, nil
 	case "session.create":
 		var params struct {

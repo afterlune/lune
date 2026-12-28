@@ -52,6 +52,19 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 
+// HasTurnScope reports whether the host installed the named workflow checks.
+func (c *Core) HasTurnScope(key string) bool { return c.startScope(key) != nil }
+
+func (c *Core) startScope(key string) *ext.TurnScope {
+	for i := range c.extensions.turnScopes {
+		scope := &c.extensions.turnScopes[i]
+		if scope.Key == key {
+			return scope
+		}
+	}
+	return nil
+}
+
 func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request storedTurnRequest, input *model.ResponseInput) (outcome runOutcome) {
 	sessionID, executionID, resume := queued.SessionID, queued.ExecutionID, request.Resume
 	// A failure before resuming the loop is not a terminal outcome. Keep the
@@ -100,6 +113,18 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		return reject(err)
 	}
 	saved, taskOptions := setup.saved, setup.taskOptions
+	if check := request.Check; !resume && check != nil {
+		scope := c.startScope(check.Scope)
+		if scope == nil {
+			return reject(errors.New("required start condition unavailable"))
+		}
+		if saved.UpdatedAt.UnixNano() != request.SourceVersion {
+			return reject(storage.ErrSourceChanged)
+		}
+		if err := scope.Check(ctx, sessionID, check.Data); err != nil {
+			return reject(err)
+		}
+	}
 	if err := c.extensions.checkTurn(ctx, sessionID, taskOptions.Extensions); err != nil {
 		// A rejected resume must retain the checkpoint and outstanding tool receipts.
 		status := TaskCancelled

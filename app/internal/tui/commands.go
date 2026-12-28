@@ -234,6 +234,12 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.startAnalysis("review", strings.Join(parts[1:], " "))
 	case "/diagnose":
 		return m.startAnalysis("diagnosis", strings.Join(parts[1:], " "))
+	case "/apply":
+		if len(parts) != 1 {
+			m.addSystemEntry("Usage: /apply")
+			return m, nil
+		}
+		return m.applyAnalysis()
 	case "/back":
 		return m.returnFromAnalysis()
 	case "/mcp":

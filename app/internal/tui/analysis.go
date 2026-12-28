@@ -92,7 +92,11 @@ func (m *tuiModel) analysisStarted(msg analysisStartedMsg) (tea.Model, tea.Cmd) 
 	m.planMode = false
 	m.pendingTitle = ""
 	m.input.composer.Reset()
-	m.addSystemEntry("Independent read-only analysis · /back to return")
+	message := "Independent read-only analysis · /back to return without executing"
+	if msg.target.Analysis.SourceSessionID != "" {
+		message += " · /apply to send the verified report for execution"
+	}
+	m.addSystemEntry(message)
 	return m, m.subscribeRuntimeEvents()
 }
 
@@ -133,4 +137,36 @@ func (m *tuiModel) returnFromAnalysis() (tea.Model, tea.Cmd) {
 	m.analysisReturn = nil
 	m.updateLayout()
 	return m, cmd
+}
+
+type analysisAppliedMsg struct {
+	generation uint64
+	pending    *pendingSubmission
+	submission core.TurnSubmission
+	err        error
+}
+
+func (m *tuiModel) applyAnalysis() (tea.Model, tea.Cmd) {
+	if m.client == nil || m.run.streamOffline || m.taskBusy() {
+		return m, nil
+	}
+	saved, err := m.client.SessionMetadata(m.boundContext, m.sessionID)
+	if err != nil || saved.Analysis == nil || saved.Analysis.SourceSessionID == "" {
+		m.addSystemEntry("No source session to receive a report.")
+		return m, nil
+	}
+	a := saved.Analysis
+	p := &pendingSubmission{Source: a.SourceSessionID, Origin: saved.ID, Text: "/apply", Digest: analysis.ApplyDigest(saved.ID, *a)}
+	if err := m.stageSubmission(p); err != nil {
+		m.addSystemEntry(err.Error())
+		return m, nil
+	}
+	service := analysis.Service{Core: m.client, Commands: m.commands, Limit: m.launchLimit}
+	ctx, generation := m.boundContext, m.bindingGeneration
+	m.run.submissionsInFlight++
+	return m, func() tea.Msg {
+		defer p.release()
+		sub, err := service.Apply(ctx, saved.ID, p.ID)
+		return analysisAppliedMsg{generation, p, sub, err}
+	}
 }

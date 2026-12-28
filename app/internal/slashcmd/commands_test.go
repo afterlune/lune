@@ -50,7 +50,7 @@ func TestTargetDifferenceMatchesFrontends(t *testing.T) {
 
 func TestNeedsSessionSetIsStable(t *testing.T) {
 	want := []string{
-		"/agents", "/back", "/compact", "/detail", "/diagnose", "/effort", "/export", "/fast",
+		"/agents", "/apply", "/back", "/compact", "/detail", "/diagnose", "/effort", "/export", "/fast",
 		"/fork", "/logs", "/model", "/ps", "/rewind", "/stop", "/task-diff", "/title",
 	}
 	var got []string
@@ -74,7 +74,7 @@ func TestPausedTaskCommandsAreNotRegistered(t *testing.T) {
 }
 
 func TestDraftCommandsMatchTUIDraftGate(t *testing.T) {
-	want := []string{"/agents", "/back", "/compact", "/diagnose", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop", "/task-diff"}
+	want := []string{"/agents", "/apply", "/back", "/compact", "/diagnose", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop", "/task-diff"}
 	var got []string
 	for _, command := range All() {
 		if command.NeedsSession && !command.DraftOK {
