@@ -98,7 +98,7 @@ func TestEffortPickerPersistsWithoutSwitchingModelProfile(t *testing.T) {
 	defer client.Close(context.Background())
 
 	ctx := context.Background()
-	sess, err := client.CreateSession(ctx, json.RawMessage("null"))
+	sess, err := client.CreateSessionWithSettings(ctx, json.RawMessage("null"), core.SessionSettings{ReasoningEffort: "max"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +174,8 @@ func TestFooterShowsReasoningEffortBesideModel(t *testing.T) {
 
 	m.reasoningEffort = ""
 	footer = ansi.Strip(renderFooter(m, 140))
-	if !strings.Contains(footer, "deepseek-flash . max") {
-		t.Fatalf("expected max effort label, got:\n%s", footer)
+	if !strings.Contains(footer, "deepseek-flash . Auto") {
+		t.Fatalf("expected Auto effort label, got:\n%s", footer)
 	}
 }
 
@@ -250,8 +250,9 @@ func TestEffortPickerHorizontalKeysClampAtEnds(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
 	m.effortPicker = &ActiveEffortPicker{Selected: 0}
 	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyLeft})
-	if m.effortPicker.Selected != 0 {
-		t.Fatalf("left at first level moved to %d", m.effortPicker.Selected)
+	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if m.effortPicker.Selected != -1 {
+		t.Fatalf("left did not stop at Auto: %d", m.effortPicker.Selected)
 	}
 	m.effortPicker.Selected = len(reasoningEffortOptions()) - 1
 	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyRight})
@@ -306,5 +307,17 @@ func TestCacheCoverageDistinguishesUnknownFromZero(t *testing.T) {
 	m.usage.applyTotals(core.UsageTotals{Input: 500, CacheInput: 100})
 	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: — session") {
 		t.Fatal("restored mixed coverage")
+	}
+}
+
+func TestEffortPickerAuto(t *testing.T) {
+	m := newTUIModel(nil, nil, "")
+	m.handleSlashCommand("/effort auto")
+	if m.currentReasoningEffort() != "" || m.currentReasoningEffortLabel() != "Auto" {
+		t.Fatal("Auto was not selected")
+	}
+	m.handleSlashCommand("/effort")
+	if m.effortPicker == nil || m.effortPicker.Selected != -1 {
+		t.Fatal("Auto was not restored")
 	}
 }

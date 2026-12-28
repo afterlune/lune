@@ -25,7 +25,7 @@ func (m *tuiModel) applyLastSessionDefaults() {
 		}
 	}
 	m.orchestrator = last.Orchestrator
-	if last.ReasoningEffort != "" && m.reasoningEffort == settings.DefaultReasoningEffort {
+	if (last.ReasoningEffort != "" || m.client != nil) && m.reasoningEffort == settings.DefaultReasoningEffort {
 		m.reasoningEffort = last.ReasoningEffort
 	}
 	if last.FastMode && (last.ModelProfile == m.currentModelProfile || m.client == nil) {

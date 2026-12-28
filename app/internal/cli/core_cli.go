@@ -161,9 +161,9 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 
 	// A draft session is created with the first prompt so launching the CLI never
 	// persists an empty session.
-	var pendingModelProfile, pendingEffort string
+	var pending settings.LastSessionSettings
 	loadDraft := func() {
-		pendingModelProfile, pendingEffort = "", settings.DefaultReasoningEffort
+		pending = settings.LastSessionSettings{ReasoningEffort: settings.DefaultReasoningEffort}
 		if opts.preferences == nil {
 			return
 		}
@@ -176,7 +176,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if notice != "" {
 			fmt.Fprintln(stderr, notice)
 		}
-		pendingModelProfile, pendingEffort = choice.ModelProfile, choice.ReasoningEffort
+		pending = choice
 	}
 	if sessionID == "" {
 		loadDraft()
@@ -187,14 +187,13 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			return fmt.Errorf("unknown model profile %q", opts.ModelProfile)
 		}
 		if sessionID == "" {
-			pendingModelProfile = option.Profile
+			if pending.ModelProfile != option.Profile {
+				pending.FastMode = false
+			}
+			pending.ModelProfile = option.Profile
+			pending.Orchestrator.Enabled = false
 		} else if _, err := settings.ApplyModelProfile(ctx, client, sessionID, option.Profile); err != nil {
 			return fmt.Errorf("set model profile: %w", err)
-		}
-	}
-	if sessionID != "" {
-		if err := settings.ApplyTerminalDefaults(ctx, client, sessionID); err != nil {
-			return fmt.Errorf("set default reasoning effort: %w", err)
 		}
 	}
 
@@ -245,9 +244,12 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if sessionID != "" {
 			return nil
 		}
-		draft := core.SessionSettings{ModelProfile: pendingModelProfile, ReasoningEffort: pendingEffort}
+		draft, err := pending.Draft()
+		if err != nil {
+			return err
+		}
 		if permissions.pendingPlan {
-			extensions, err := workflowplan.SetPreferredPermissionMode(nil, permissions.planMode)
+			extensions, err := workflowplan.SetPreferredPermissionMode(draft.Extensions, permissions.planMode)
 			if err != nil {
 				return err
 			}
@@ -269,7 +271,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 		permissions.id, permissions.pending = created.ID, false
 		sessionID, sessionTitle, workspace, runtime = created.ID, created.Title, created.Workspace, opened
-		pendingModelProfile, pendingEffort = "", ""
+		pending = settings.LastSessionSettings{}
 
 		return nil
 	}
@@ -373,7 +375,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					fmt.Fprintln(stderr, "error: read current session settings:", err)
 					continue
 				}
-				pendingModelProfile, pendingEffort = saved.Settings.ModelProfile, saved.Settings.ReasoningEffort
+				pending = settings.LastSessionSettings{ModelProfile: saved.Settings.ModelProfile, ReasoningEffort: saved.Settings.ReasoningEffort}
 				if opts.preferences != nil {
 					loadDraft()
 				}
@@ -435,7 +437,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			handleCoreCLIDetail(client, runtime, sessionID, line, stdout, stderr)
 		case line == "/effort" || strings.HasPrefix(line, "/effort "):
 			if choice := handleCoreCLIEffort(client, sessionID, line, stdout, stderr); choice != nil {
-				remember(*choice)
+				remember(core.SessionSettings{ReasoningEffort: choice.ReasoningEffort})
 			}
 		case line == "/agents" || strings.HasPrefix(line, "/agents "):
 			handleCoreCLIAgents(client, runtime, sessionID, line, stdout, stderr)

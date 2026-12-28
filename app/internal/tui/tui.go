@@ -122,11 +122,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 			}
 		}
 	}
-	if sessionID != "" {
-		if err := settings.ApplyTerminalDefaults(ctx, client, sessionID); err != nil {
-			return fmt.Errorf("set default reasoning effort: %w", err)
-		}
-	}
 
 	// Keep launch overrides local to the initially opened session.
 	if opts.PermissionMode != "" && indexOfPermissionMode(opts.PermissionMode) < 0 {

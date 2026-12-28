@@ -197,7 +197,7 @@ func startTestLocalService(t *testing.T, store *settings.Store, idle time.Durati
 	if err = os.WriteFile(filepath.Join(dir, "access"), []byte(key), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spaces := &webWorkspaces{sharedState: true, token: key, store: store, accounts: modelauth.New(store), diagnostics: io.Discard}
+	spaces := &webWorkspaces{sharedState: true, terminalPreferences: true, token: key, store: store, accounts: modelauth.New(store), diagnostics: io.Discard}
 	svc := &localService{spaces: spaces}
 	listener, err := listenLocal(dir)
 	if err != nil {
@@ -216,5 +216,71 @@ func startTestLocalService(t *testing.T, store *settings.Store, idle time.Durati
 		case <-time.After(2*idle + 5*time.Second):
 			t.Fatal("service did not exit when idle")
 		}
+	}
+}
+
+func TestIndependentWebPreferences(t *testing.T) {
+	home, ws := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	store, err := settings.OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var doc map[string]any
+	if err = json.Unmarshal([]byte(`{"models":{"providers":{"p":{"protocol":"responses","baseURL":"https://example.invalid"}},"profiles":{"a":{"provider":"p","model":"A"},"b":{"provider":"p","model":"B"}},"defaultProfile":"a"}}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SaveWebConfig("", doc, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SaveModelChoice(ws, "a", "high"); err != nil {
+		t.Fatal(err)
+	}
+	spaces := &webWorkspaces{store: store, token: rand.Text(), diagnostics: io.Discard}
+	defer spaces.shutdown(context.Background())
+	opened, err := spaces.open(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, in := io.Pipe()
+	out, writer := io.Pipe()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	defer in.Close()
+	defer out.Close()
+	go spaces.entries[opened.ID].host.ServeStdio(ctx, reader, writer)
+	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
+	call := func(method string, params any) json.RawMessage {
+		t.Helper()
+		if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}); err != nil {
+			t.Fatal(err)
+		}
+		var r struct{ Result, Error json.RawMessage }
+		if err := dec.Decode(&r); err != nil || len(r.Error) > 0 {
+			t.Fatal("RPC", method, err)
+		}
+		return r.Result
+	}
+	create := func() string {
+		var s struct {
+			ID       string
+			Settings struct{ ModelProfile, ReasoningEffort string }
+		}
+		if err := json.Unmarshal(call("session.create", map[string]bool{"interactive": true}), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	id := create()
+	call("session.setSettings", map[string]any{"sessionId": id, "settings": map[string]string{"modelProfile": "b", "reasoningEffort": "low"}, "rememberModel": true})
+	next, err := spaces.entries[opened.ID].core.GetSession(ctx, create())
+	if err != nil || next.Settings.ModelProfile != "b" || next.Settings.ReasoningEffort != "low" {
+		t.Error("independent workspace forgot its model", err)
+	}
+	local, err := store.LastSessionSettings(ws)
+	if err != nil || local.ModelProfile != "a" || local.ReasoningEffort != "high" {
+		t.Error("overwrote terminal preference", err)
 	}
 }

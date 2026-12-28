@@ -282,13 +282,11 @@ func renderEffortPicker(m *tuiModel, width int) string {
 	return renderEffortSlider("Reasoning effort", m.reasoningEffort, m.effortPicker.Selected, false, width)
 }
 
-func renderEffortSlider(heading, current string, selected int, withDefault bool, width int) string {
+func renderEffortSlider(heading, current string, selected int, rolePicker bool, width int) string {
 	title := styleTextPrimary().Bold(true).Render(sanitizeAndTruncateLine(heading, max(10, width-6)))
 	options := reasoningEffortOptions()
-	if withDefault {
-		options = append([]ReasoningEffortOption{{Label: "Default", Description: "Use the model's default reasoning effort"}}, options...)
-		selected++
-	}
+	options = append([]ReasoningEffortOption{{Label: "Auto", Description: "Use the model's default reasoning effort"}}, options...)
+	selected++
 	selected = max(0, min(selected, len(options)-1))
 	th := activeTheme()
 	trackColor := effortPickerTrackColor(selected, len(options), th)
@@ -316,12 +314,12 @@ func renderEffortSlider(heading, current string, selected int, withDefault bool,
 	level := activeTrack.Render(selectedOption.Label)
 	if selectedOption.Value == current {
 		level += styleTextMuted().Render(" · current")
-	} else if current != "" || withDefault {
+	} else {
 		level += styleTextMuted().Render(" · current " + effortLabel(current))
 	}
-	hint := "←→ adjust · 1–7 apply · Enter apply · Esc cancel"
-	if withDefault {
-		hint = "←→ adjust · 0 default · 1–7 select · Enter next · ⌫ back · Esc cancel"
+	hint := "←→ adjust · 0 Auto · 1–7 apply · Enter apply · Esc cancel"
+	if rolePicker {
+		hint = "←→ adjust · 0 Auto · 1–7 select · Enter next · ⌫ back · Esc cancel"
 	}
 	footer := styleTextMuted().Render(ansi.Wrap(hint, innerWidth, " "))
 	description := styleTextMuted().Render(ansi.Wrap(selectedOption.Description, innerWidth, " "))

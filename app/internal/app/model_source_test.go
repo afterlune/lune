@@ -222,6 +222,22 @@ func TestDraftModelSourceAndCompactionDefaults(t *testing.T) {
 	if err != nil || explicit.Runtime.AutoCompact {
 		t.Fatal("explicit opt-out ignored", err)
 	}
+	last := settings.LastSessionSettings{ModelProfile: "main", ReasoningEffort: "low"}
+	last.Orchestrator.Enabled = true
+	last.Orchestrator.Execution.Profile = "other"
+	last.Orchestrator.Planning.Profile = "main"
+	last.Orchestrator.Subagent.Profile = "main"
+	if err := store.SaveLastSessionSettings(ws, last); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := printModelSource(ws, "", &b); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]string
+	if json.Unmarshal(b.Bytes(), &fields) != nil || fields["mode"] != "orchestrator" || fields["profile"] != "other" || fields["reasoningEffort"] != "auto" {
+		t.Fatal("diagnostic did not use the execution role")
+	}
 	for _, tc := range []struct{ saved, flag, want, source string }{{"other", "", "other", "workspace"}, {"other", "main", "main", "explicit"}, {"deleted", "", "main", "project"}} {
 		if err := store.SaveModelChoice(ws, tc.saved, "low"); err != nil {
 			t.Fatal(err)

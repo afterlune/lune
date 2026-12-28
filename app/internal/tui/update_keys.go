@@ -404,7 +404,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		p := m.effortPicker
-		if effort, apply := adjustEffort(keyStr, &p.Selected, false); apply {
+		if effort, apply := adjustEffort(keyStr, &p.Selected); apply {
 			m.effortPicker = nil
 			return m.applyReasoningEffort(effort)
 		}

@@ -9,6 +9,7 @@ import { WorkspaceTree, type WorkspaceTreeItem } from './workspace-tree'
 import { lastLoopbackSession, rememberLoopbackSession } from './loopback'
 import {
   loadLastSessionSettings,
+  remotePreferenceScope,
   saveLastSessionSettings,
 } from './session-defaults'
 import {
@@ -432,9 +433,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   managedRef.current = managed
   const workspacePathRef = useRef(workspaceInfo?.path ?? '')
   workspacePathRef.current = workspaceInfo?.path ?? ''
+  const remoteWorkspace = useRef('')
   const remotePreferenceKey = useCallback(() => {
     const conn = connectionRef.current
-    return conn?.mode === 'remote' ? conn.url : undefined
+    return conn?.mode === 'remote' ? remotePreferenceScope(conn.url, remoteWorkspace.current) : undefined
   }, [])
   const createSessionWithDefaults = useCallback(async (
     targetClient: RuntimeClient,
@@ -670,8 +672,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [mentionIndex, mentionMatches.length, activeMention])
   const displayedMessages = useMemo(() => [...history, ...optimistic.filter((message) => message.sessionId === activeSessionId)], [history, optimistic, activeSessionId])
   const sessionModelProfile = activeSession?.settings.modelProfile || ''
-  const sessionModelMissing = Boolean(sessionModelProfile) && !models.some((option) => option.profile === sessionModelProfile)
-  const selectedModel = sessionModelProfile
+  const sessionModelMissing = [sessionModelProfile, ...Object.values(activeSession?.roles ?? {}).map(role => role.profile)]
+    .some(profile => profile && !models.some(option => option.profile === profile))
+  const activeRole = planMode ? activeSession?.roles?.planning : activeSession?.roles?.execution
+  const selectedModel = activeRole?.profile || sessionModelProfile
   const taskIsRunning = runtime.task.status === 'running'
   const taskIsQueued = runtime.task.status === 'queued'
   const taskIsPaused = runtime.task.status === 'paused'
@@ -780,7 +784,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       if (superseded()) return
       candidate = await connectRuntime(options, retry)
-      const hello = await candidate.request<{ protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
+      const hello = await candidate.request<{ workspaceKey?: string; protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
         clientName: desktop ? 'Lune Desktop' : 'Lune Web',
         clientVersion: '0.1.0',
       })
@@ -789,6 +793,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (!desktop || !superseded()) await candidate.close()
         return
       }
+      remoteWorkspace.current = hello.workspaceKey ?? ''
       capabilitiesRef.current = hello.capabilities ?? []
       setCapabilities(capabilitiesRef.current)
       if (hello.permissionMode && PERMISSION_MODES.includes(hello.permissionMode)) {
@@ -2089,7 +2094,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const targetSessionId = currentId
     const previousSettings = latestSession.settings
     const nextSettings = { ...previousSettings, ...settings }
-    const optimisticSession: SessionSummary = { ...latestSession, settings: nextSettings }
+    const selecting = settings.modelProfile !== undefined
+    const optimisticSession: SessionSummary = { ...latestSession, settings: nextSettings, roles: selecting ? undefined : latestSession.roles }
     activeSessionRef.current = optimisticSession
     setActiveSession((prev) => (prev && prev.id === targetSessionId ? optimisticSession : prev))
     setSessions((items) => {
@@ -2099,19 +2105,20 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     })
     try {
       const remote = remotePreferenceKey()
-      const remember = settings.modelProfile !== undefined || settings.reasoningEffort !== undefined
+      const effortOnly = !selecting && settings.reasoningEffort !== undefined
       const result = await client.request<{ notice?: string }>('session.setSettings', {
-        sessionId: targetSessionId, settings: nextSettings, rememberModel: !remote && remember,
+        sessionId: targetSessionId, settings: nextSettings, selectModel: selecting,
+        rememberModel: !remote && selecting, rememberEffort: !remote && effortOnly,
       })
       if (result?.notice && clientRef.current === client) setActionError(result.notice)
-      if (remote && remember) {
-        saveLastSessionSettings(remote, { modelProfile: nextSettings.modelProfile, reasoningEffort: nextSettings.reasoningEffort })
+      if (remote && (selecting || effortOnly)) {
+        saveLastSessionSettings(remote, { modelProfile: selecting ? nextSettings.modelProfile : undefined, reasoningEffort: nextSettings.reasoningEffort })
       }
     } catch (error) {
       if (activeSessionRef.current?.id === targetSessionId && activeSessionRef.current.settings === nextSettings) {
-        activeSessionRef.current = { ...activeSessionRef.current, settings: previousSettings }
+        activeSessionRef.current = { ...activeSessionRef.current, settings: previousSettings, roles: latestSession.roles }
       }
-      setActiveSession((prev) => (prev && prev.id === targetSessionId && prev.settings === nextSettings ? { ...prev, settings: previousSettings } : prev))
+      setActiveSession((prev) => (prev && prev.id === targetSessionId && prev.settings === nextSettings ? { ...prev, settings: previousSettings, roles: latestSession.roles } : prev))
       setSessions((items) => {
         const next = items.map((item) => (item.id === targetSessionId && item.settings === nextSettings ? { ...item, settings: previousSettings } : item))
         sessionsRef.current = next
@@ -4384,7 +4391,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           </div>
           <div className="composer-actions flex min-w-0 items-center gap-[5px] sm:gap-1.5">
             {(() => {
-              const currentEffort = activeSession?.settings.reasoningEffort || ''
+              const currentEffort = (activeRole ? activeRole.effort : activeSession?.settings.reasoningEffort) || ''
               const effortInfo = effortDisplayInfo(currentEffort)
               const isMaxEffort = models.length > 0 && Boolean(selectedModel) && effortInfo.isMax
               return (
@@ -4411,6 +4418,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                       }}
                     >
                       <span className="composer-picker-label min-w-0 truncate">
+                        {activeRole ? 'Orchestrator · ' : ''}
                         {models.length > 0
                           ? (modelOption?.displayName || modelOption?.model || t('Select model'))
                           : t('Configure models')}
@@ -4453,7 +4461,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                           <EffortSlider
                             label={t('Reasoning effort')}
                             value={currentEffort}
-                            disabled={!activeSession || sessionBusy}
+                            disabled={!activeSession || sessionBusy || Boolean(activeRole)}
                             onCommit={(next) => void changeSettings({ reasoningEffort: next })}
                           />
                         )}

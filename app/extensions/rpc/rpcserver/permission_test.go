@@ -357,7 +357,9 @@ func TestInteractiveWorkspacePreference(t *testing.T) {
 	defer client.Close(context.Background())
 	saved := make(chan string, 2)
 	service, err := NewWithOptions(client, "fixture", ServerOptions{MaxPermissionMode: core.PermissionReadOnly, Preferences: &SessionPreferences{
-		Load: func() (string, string, string, error) { return "other", "low", "", nil },
+		Load: func() (core.SessionSettings, string, error) {
+			return core.SessionSettings{ModelProfile: "other", ReasoningEffort: "low", PermissionMode: "full-access"}, "", nil
+		},
 		Save: func(profile, effort string) error { saved <- profile + "/" + effort; return nil },
 	}})
 	if err != nil {

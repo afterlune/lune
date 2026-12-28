@@ -130,7 +130,7 @@ func (d defaultGoalController) ClearGoal(ctx context.Context, sessionID string) 
 // SessionPreferences is installed by a local interactive host only. No
 // permission, credential or remote workspace preference crosses this boundary.
 type SessionPreferences struct {
-	Load func() (profile, effort, notice string, err error)
+	Load func() (core.SessionSettings, string, error)
 	Save func(profile, effort string) error
 }
 

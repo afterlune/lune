@@ -179,7 +179,7 @@ func (m *tuiModel) handleOrchestratorKey(key string) (tea.Model, tea.Cmd) {
 			m.updateLayout()
 			return m, nil
 		}
-		if value, apply := adjustEffort(key, &p.effort, true); apply {
+		if value, apply := adjustEffort(key, &p.effort); apply {
 			if role := p.role(); role != nil {
 				role.Effort = value
 			}

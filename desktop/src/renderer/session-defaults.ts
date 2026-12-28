@@ -118,3 +118,7 @@ export function loadLastSessionSettings(url: string): LastSessionSettings | null
 export function saveLastSessionSettings(url: string, patch: SessionDefaultsPatch): LastSessionSettings | null {
   return mergeScopeRecord(url, patch, Date.now())
 }
+
+export function remotePreferenceScope(url: string, workspaceKey: string): string {
+  return JSON.stringify([url, workspaceKey])
+}

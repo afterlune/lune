@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -24,20 +25,21 @@ type helloParams struct {
 }
 
 type sessionSummary struct {
-	Notice             string                      `json:"notice,omitempty"`
-	ID                 string                      `json:"id"`
-	UpdatedAt          time.Time                   `json:"updatedAt"`
-	DataVersion        int                         `json:"dataVersion"`
-	Title              string                      `json:"title"`
-	Archived           bool                        `json:"archived"`
-	RequiresRebind     bool                        `json:"requiresRebind,omitempty"`
-	Settings           sessionSettings             `json:"settings"`
-	Analysis           *core.AnalysisMetadata      `json:"analysis,omitempty"`
-	UsageRequests      []core.UsageRecord          `json:"usageRequests,omitempty"`
-	AgentUsage         map[string]core.UsageTotals `json:"agentUsage,omitempty"`
-	AgentUsageComplete bool                        `json:"agentUsageComplete"`
-	TaskUsage          core.UsageTotals            `json:"taskUsage"`
-	SessionUsage       core.UsageTotals            `json:"sessionUsage"`
+	Roles              *subagent.OrchestratorSettings `json:"roles,omitempty"`
+	Notice             string                         `json:"notice,omitempty"`
+	ID                 string                         `json:"id"`
+	UpdatedAt          time.Time                      `json:"updatedAt"`
+	DataVersion        int                            `json:"dataVersion"`
+	Title              string                         `json:"title"`
+	Archived           bool                           `json:"archived"`
+	RequiresRebind     bool                           `json:"requiresRebind,omitempty"`
+	Settings           sessionSettings                `json:"settings"`
+	Analysis           *core.AnalysisMetadata         `json:"analysis,omitempty"`
+	UsageRequests      []core.UsageRecord             `json:"usageRequests,omitempty"`
+	AgentUsage         map[string]core.UsageTotals    `json:"agentUsage,omitempty"`
+	AgentUsageComplete bool                           `json:"agentUsageComplete"`
+	TaskUsage          core.UsageTotals               `json:"taskUsage"`
+	SessionUsage       core.UsageTotals               `json:"sessionUsage"`
 }
 
 type sessionSettings struct {
@@ -60,7 +62,11 @@ func (s sessionSettings) coreSettings() core.SessionSettings {
 }
 
 func summarizeSession(session core.Session) sessionSummary {
-	return sessionSummary{
+	var roles *subagent.OrchestratorSettings
+	if o, err := subagent.OrchestratorFromSession(session.Settings); err == nil && o.Enabled {
+		roles = &o
+	}
+	return sessionSummary{Roles: roles,
 		ID: session.ID, UpdatedAt: session.UpdatedAt, DataVersion: session.DataVersion,
 		Title: session.Title, Archived: session.Archived, RequiresRebind: session.RequiresRebind,
 		Analysis: session.Analysis,
@@ -179,7 +185,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return map[string]any{
-			"protocolVersion": "1",
+			"protocolVersion": "1", "workspaceKey": fmt.Sprintf("%x", sha256.Sum256([]byte(c.server.core.Workspace()))),
 			"client":          map[string]string{"name": params.ClientName, "version": params.ClientVersion},
 			"transports":      []string{"stdio", "wss"},
 			"maxMessageBytes": MaxMessageBytes,
@@ -207,9 +213,15 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		draft := core.SessionSettings{ModelProfile: params.ModelProfile, ReasoningEffort: params.ReasoningEffort, PermissionMode: string(c.server.initialPermissionMode)}
 		var notice string
 		if p := c.server.preferences; params.Interactive && p != nil {
-			var err error
-			draft.ModelProfile, draft.ReasoningEffort, notice, err = p.Load()
+			choice, note, err := p.Load()
 			if err != nil {
+				return nil, applicationError(err)
+			}
+			notice = note
+			draft.ModelProfile, draft.ReasoningEffort, draft.FastMode = choice.ModelProfile, choice.ReasoningEffort, choice.FastMode
+			if o, err := subagent.OrchestratorFromSession(choice); err != nil {
+				return nil, applicationError(err)
+			} else if err = subagent.SetOrchestratorOnSession(&draft, o); err != nil {
 				return nil, applicationError(err)
 			}
 		}
@@ -282,9 +294,11 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return map[string]bool{"updated": true}, nil
 	case "session.setSettings":
 		var params struct {
-			RememberModel bool            `json:"rememberModel"`
-			SessionID     string          `json:"sessionId"`
-			Settings      sessionSettings `json:"settings"`
+			SelectModel    bool            `json:"selectModel"`
+			RememberEffort bool            `json:"rememberEffort"`
+			RememberModel  bool            `json:"rememberModel"`
+			SessionID      string          `json:"sessionId"`
+			Settings       sessionSettings `json:"settings"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
@@ -296,10 +310,16 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		settings.Extensions = current.Settings.Extensions
 		settings.FastMode = current.Settings.FastMode && settings.ModelProfile == current.Settings.ModelProfile
-		if settings.ModelProfile != "" && settings.ModelProfile != current.Settings.ModelProfile {
-			if orch, orchErr := subagent.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
+		if settings.ModelProfile != "" && (params.SelectModel || params.RememberModel || settings.ModelProfile != current.Settings.ModelProfile) {
+			orch, err := subagent.OrchestratorFromSession(settings)
+			if err != nil {
+				return nil, applicationError(err)
+			}
+			if orch.Enabled {
 				orch.Enabled = false
-				_ = subagent.SetOrchestratorOnSession(&settings, orch)
+				if err := subagent.SetOrchestratorOnSession(&settings, orch); err != nil {
+					return nil, applicationError(err)
+				}
 			}
 		}
 		if params.Settings.PermissionMode == nil {
@@ -315,8 +335,12 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.server.core.SetSessionSettings(c.ctx, params.SessionID, settings); err != nil {
 			return nil, applicationError(err)
 		}
-		if p := c.server.preferences; params.RememberModel && p != nil {
-			if err := p.Save(settings.ModelProfile, settings.ReasoningEffort); err != nil {
+		if p := c.server.preferences; (params.RememberModel || params.RememberEffort) && p != nil {
+			profile := ""
+			if params.RememberModel {
+				profile = settings.ModelProfile
+			}
+			if err := p.Save(profile, settings.ReasoningEffort); err != nil {
 				// Session and workspace preferences have separate stores. Never undo
 				// a committed session change when saving the future default fails.
 				return map[string]any{"updated": true, "notice": "Session updated, but the workspace preference could not be saved."}, nil

@@ -11,32 +11,8 @@ import (
 const DefaultReasoningEffort = "max"
 
 type sessionSettingsClient interface {
-	ListModelProfiles() []core.ModelOption
 	GetSession(context.Context, string) (core.Session, error)
 	SetSessionSettings(context.Context, string, core.SessionSettings) error
-}
-
-// ApplyTerminalDefaults stores a reasoning default only when the user has not set one.
-func ApplyTerminalDefaults(ctx context.Context, client sessionSettingsClient, sessionID string) error {
-	if client == nil || sessionID == "" {
-		return nil
-	}
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if saved.Settings.ReasoningEffort != "" {
-		return nil
-	}
-	// A removed profile must remain inspectable so the user can replace it.
-	if id := saved.Settings.ModelProfile; id != "" {
-		if _, ok := FindProfile(client.ListModelProfiles(), id); !ok {
-			return nil
-		}
-	}
-	settings := saved.Settings
-	settings.ReasoningEffort = DefaultReasoningEffort
-	return client.SetSessionSettings(ctx, sessionID, settings)
 }
 
 // FindProfile resolves an exact profile ID first. Model names alone cannot

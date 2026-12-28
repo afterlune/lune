@@ -15,7 +15,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/resume"
 	"github.com/afterlune/lune/app/internal/rewind"
-	"github.com/afterlune/lune/app/internal/settings"
+
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 
@@ -466,10 +466,6 @@ func handleCoreCLIResume(client cliCore, currentSessionID, line string, stdout, 
 	}
 	if targetID == currentSessionID {
 		fmt.Fprintf(stdout, "Already in session %s.\n", targetID)
-		return currentSessionID, nil, nil
-	}
-	if err := settings.ApplyTerminalDefaults(ctx, client, targetID); err != nil {
-		fmt.Fprintf(stderr, "error: set default reasoning effort: %v\n", err)
 		return currentSessionID, nil, nil
 	}
 	rt, err := client.OpenSessionRuntime(ctx, targetID)

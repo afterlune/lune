@@ -1970,6 +1970,10 @@ func TestCLIWorkspaceModelDefaultsAcrossLaunches(t *testing.T) {
 	if s := launch("one", "primary", "hello"); s.ModelProfile != "primary" || s.ReasoningEffort != "low" {
 		t.Fatal(s)
 	}
+	launch("one", "", "hello\n/effort auto")
+	if s := launch("one", "", "hello"); s.ReasoningEffort != "" || s.ModelProfile != "fast" {
+		t.Fatal("explicit Auto lost across launches", s)
+	}
 }
 
 func (f *fakeCLICore) TaskChanges(_ context.Context, session, id, after string, _ int) (taskdiff.Page, error) {

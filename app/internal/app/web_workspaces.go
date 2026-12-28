@@ -64,13 +64,14 @@ type webWorkspaceRecovery struct {
 }
 
 type webWorkspaces struct {
-	accounts    *modelauth.Manager
-	token       string
-	diagnostics io.Writer
-	initial     string
-	store       *settings.Store
-	sharedState bool
-	newCore     func(core.Config) (*core.Core, error)
+	terminalPreferences bool
+	accounts            *modelauth.Manager
+	token               string
+	diagnostics         io.Writer
+	initial             string
+	store               *settings.Store
+	sharedState         bool
+	newCore             func(core.Config) (*core.Core, error)
 
 	lifecycleMu     sync.Mutex
 	mu              sync.Mutex
@@ -318,18 +319,22 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return webWorkspace{}, nil, err
 	}
 	var mcpCtrl runtimehost.Options
-	if s.accounts != nil {
-		mcpCtrl.Preferences = &runtimehost.SessionPreferences{
-			Load: func() (string, string, string, error) {
-				last, err := s.store.LastSessionSettings(canonical)
-				if err != nil {
-					return "", "", "", err
-				}
-				choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
-				return choice.ModelProfile, choice.ReasoningEffort, notice, nil
-			},
-			Save: func(profile, effort string) error { return s.store.SaveModelChoice(canonical, profile, effort) },
-		}
+	prefs, err := s.store.WorkspaceDefaults(canonical, !s.terminalPreferences)
+	if err != nil {
+		_ = client.Close(context.Background())
+		return webWorkspace{}, nil, err
+	}
+	mcpCtrl.Preferences = &runtimehost.SessionPreferences{
+		Load: func() (core.SessionSettings, string, error) {
+			last, err := prefs.Load()
+			if err != nil {
+				return core.SessionSettings{}, "", err
+			}
+			choice, notice := settings.ResolveDraft(last, client.ListModelProfiles())
+			draft, err := choice.Draft()
+			return draft, notice, err
+		},
+		Save: prefs.Save,
 	}
 	if mcpRT != nil {
 		mcpCtrl.MCP = mcpRT

@@ -209,9 +209,7 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 	m.reasoningEffort = saved.Settings.ReasoningEffort
 	m.fastMode = saved.Settings.FastMode
 	m.orchestrator, _ = subagent.OrchestratorFromSession(saved.Settings)
-	if m.reasoningEffort == "" {
-		m.reasoningEffort = settings.DefaultReasoningEffort
-	}
+
 	m.usage.applyTotals(saved.SessionUsage)
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
@@ -386,19 +384,7 @@ func (m *tuiModel) restoreRuntimeState(ctx context.Context) {
 }
 
 // currentReasoningEffort returns the configured reasoning effort for the current session.
-func (m *tuiModel) currentReasoningEffort() string {
-	if m.reasoningEffort != "" {
-		return m.reasoningEffort
-	}
-	if m.client != nil && m.sessionID != "" {
-		if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil {
-			if saved.Settings.ReasoningEffort != "" {
-				return saved.Settings.ReasoningEffort
-			}
-		}
-	}
-	return settings.DefaultReasoningEffort
-}
+func (m *tuiModel) currentReasoningEffort() string { return m.reasoningEffort }
 
 // maxParallelAgents returns the maximum configured parallel subagent count.
 func (m *tuiModel) maxParallelAgents() int {
@@ -491,7 +477,10 @@ func (m *tuiModel) currentReasoningEffortLabel() string {
 	if m.orchestrator.Enabled {
 		return effortLabel(m.orchestrator.Lead(m.planMode).Effort)
 	}
-	return strings.TrimSpace(m.currentReasoningEffort())
+	if m.reasoningEffort == "" {
+		return "Auto"
+	}
+	return m.reasoningEffort
 }
 
 // desiredTerminalTitle computes the expected window/tab title as

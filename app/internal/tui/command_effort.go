@@ -25,6 +25,8 @@ func reasoningEffortOptions() []ReasoningEffortOption {
 // normalizeReasoningEffort accepts only explicit reasoning levels.
 func normalizeReasoningEffort(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "auto":
+		return "", true
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		return strings.ToLower(strings.TrimSpace(raw)), true
 	}
@@ -38,8 +40,7 @@ func (m *tuiModel) openEffortPicker() {
 		return
 	}
 	current := m.currentReasoningEffort()
-	m.reasoningEffort = current
-	selected := 0
+	selected := -1
 	for i, opt := range reasoningEffortOptions() {
 		if opt.Value == current {
 			selected = i
@@ -79,8 +80,12 @@ func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.reasoningEffort = value
-	m.saveLastSessionDefaults()
-	m.addSystemEntry(fmt.Sprintf("Effort · `%s`", value))
+	if m.settingsStore != nil {
+		if err := m.settingsStore.SaveModelChoice(m.workspace, "", value); err != nil {
+			m.addSystemEntry("Could not remember workspace settings: " + err.Error())
+		}
+	}
+	m.addSystemEntry(fmt.Sprintf("Effort · `%s`", m.currentReasoningEffortLabel()))
 	m.updateLayout()
 	return m, nil
 }
@@ -98,18 +103,15 @@ func (m *tuiModel) handleEffortCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 	value, ok := normalizeReasoningEffort(parts[1])
 	if !ok {
-		m.addSystemEntry(fmt.Sprintf("Invalid reasoning effort `%s`. Valid levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.", parts[1]))
+		m.addSystemEntry(fmt.Sprintf("Invalid reasoning effort `%s`. Valid levels: `auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.", parts[1]))
 		return m, nil
 	}
 	return m.applyReasoningEffort(value)
 }
 
-// The provider default sits before level 1 and is only offered by Orchestrator.
-func adjustEffort(key string, selected *int, withDefault bool) (string, bool) {
-	lo := 0
-	if withDefault {
-		lo = -1
-	}
+// The provider default sits before level 1.
+func adjustEffort(key string, selected *int) (string, bool) {
+	const lo = -1
 	options := reasoningEffortOptions()
 	switch key {
 	case "left", "down", "h", "j":

@@ -13,6 +13,7 @@ import {
 } from '../src/renderer/usage-metrics.ts'
 import {
   loadLastSessionSettings,
+  remotePreferenceScope,
   saveLastSessionSettings,
 } from '../src/renderer/session-defaults.ts'
 import { deriveAgentSnapshots, parseSubagentHistory } from '../src/renderer/agent-state.ts'
@@ -184,13 +185,14 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
 })
 
 test('remote model preferences are isolated and preserve explicit Auto', () => {
-  const a = 'wss://one.invalid'
+  const a = remotePreferenceScope('wss://one.invalid', 'ws1')
   saveLastSessionSettings(a, { modelProfile: 'beta', reasoningEffort: 'high' })
   assert.equal(loadLastSessionSettings(a)?.reasoningEffort, 'high')
   saveLastSessionSettings(a, { reasoningEffort: '' })
   assert.equal(loadLastSessionSettings(a)?.modelProfile, 'beta')
   assert.equal(loadLastSessionSettings(a)?.reasoningEffort, '')
-  assert.equal(loadLastSessionSettings('wss://two.invalid'), null)
+  assert.equal(loadLastSessionSettings(remotePreferenceScope('wss://one.invalid','ws2')), null)
+  assert.equal(loadLastSessionSettings(remotePreferenceScope('wss://two.invalid','ws1')), null)
 })
 
 test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical subagents and usage', () => {

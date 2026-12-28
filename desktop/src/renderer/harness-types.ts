@@ -94,7 +94,9 @@ export interface UsageRecord {
   model?: string
 }
 
+type RoleChoice = { profile: string; effort?: string }
 export interface SessionSummary {
+  roles?: { planning: RoleChoice; execution: RoleChoice; subagent: RoleChoice }
   id: string
   updatedAt: string
   dataVersion?: number

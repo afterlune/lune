@@ -11,7 +11,6 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/settings"
 )
 
 // bindSessionRuntime loads a complete replacement snapshot before switching session state.
@@ -21,9 +20,6 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 	}
 	if m.client == nil {
 		return fmt.Errorf("core client is unavailable")
-	}
-	if err := settings.ApplyTerminalDefaults(ctx, m.client, sessionID); err != nil {
-		return fmt.Errorf("set default reasoning effort: %w", err)
 	}
 	if err := m.flushQuestionDraft(ctx); err != nil {
 		return fmt.Errorf("save question draft before switching sessions: %w", err)

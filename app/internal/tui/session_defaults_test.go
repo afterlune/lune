@@ -160,3 +160,38 @@ func TestNewSessionCarriesBoundModelAndEffortWithoutPermissions(t *testing.T) {
 		t.Fatalf("restart model=%q effort=%q", fresh.activeProfile(), fresh.currentReasoningEffort())
 	}
 }
+
+func TestAutoSurvivesDraftAndReopen(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c := newLazySessionTestCore(t)
+	s, err := settings.Open(filepath.Join(t.TempDir(), "prefs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := newTUIModel(c, nil, "")
+	m.settingsStore = s
+	m.handleSlashCommand("/effort auto")
+	next := newTUIModel(c, nil, "")
+	next.settingsStore = s
+	next.applyLastSessionDefaults()
+	if next.reasoningEffort != "" {
+		t.Fatal("draft lost Auto")
+	}
+	if err := next.ensureSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := next.sessionID
+	if err := next.runtime.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current := newTUIModel(c, nil, "")
+	if err := current.bindSessionRuntime(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	defer current.runtime.Close(context.Background())
+	saved, err := c.GetSession(t.Context(), id)
+	if err != nil || saved.Settings.ReasoningEffort != "" || current.currentReasoningEffortLabel() != "Auto" {
+		t.Fatal("reopen overwrote Auto", err)
+	}
+}

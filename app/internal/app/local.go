@@ -65,7 +65,7 @@ func ServeLocal() error {
 	}
 	defer store.Close()
 	token := rand.Text()
-	spaces := &webWorkspaces{token: token, store: store, sharedState: true, diagnostics: io.Discard, accounts: modelauth.New(store)}
+	spaces := &webWorkspaces{token: token, store: store, sharedState: true, terminalPreferences: true, diagnostics: io.Discard, accounts: modelauth.New(store)}
 	key := filepath.Join(dir, "access")
 	if err := os.Remove(key); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

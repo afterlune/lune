@@ -95,6 +95,12 @@ func printModelSource(workspace, id string, w io.Writer) error {
 			id, selection = project.Models.DefaultProfile, "project"
 		}
 	}
+	effort := choice.ReasoningEffort
+	mode := "single"
+	if choice.Orchestrator.Enabled && selection != "explicit" {
+		lead := choice.Orchestrator.Lead(false)
+		mode, selection, id, effort = "orchestrator", "execution role", lead.Profile, lead.Effort
+	}
 	profile, ok := project.Models.Profiles[id]
 	if !ok {
 		return errors.New("no matching model profile is configured")
@@ -118,7 +124,7 @@ func printModelSource(workspace, id string, w io.Writer) error {
 		source.Credential = "missing environment variable"
 	}
 	return json.NewEncoder(w).Encode(map[string]string{
-		"projectDefault": project.Models.DefaultProfile, "workspacePreference": last.ModelProfile, "selection": selection, "notice": notice,
+		"mode": mode, "reasoningEffort": settings.StoredEffort(effort), "projectDefault": project.Models.DefaultProfile, "workspacePreference": last.ModelProfile, "selection": selection, "notice": notice,
 		"profile": id, "profileSource": profileSource, "provider": profile.Provider, "providerSource": source.Scope,
 		"model": profile.Model, "protocol": provider.Protocol, "origin": origin, "credentialSource": source.Credential,
 	})

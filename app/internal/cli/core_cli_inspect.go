@@ -158,6 +158,10 @@ func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMod
 	fmt.Fprintf(stdout, "Workspace:   %s\n", workspace)
 	fmt.Fprintf(stdout, "Permissions: %s (Plan mode: %v)\n", mode, planMode)
 	if saved, err := client.GetSession(ctx, sessionID); err == nil {
+		if o, err := subagent.OrchestratorFromSession(saved.Settings); err == nil && o.Enabled {
+			lead := o.Lead(planMode)
+			fmt.Fprintf(stdout, "Orchestrator: %s (%s)\n", cleanCLIInlineText(lead.Profile), settings.StoredEffort(lead.Effort))
+		}
 		usage := saved.SessionUsage
 		fmt.Fprintf(stdout, "Session tokens: %d input (%s cached), %d output; %d model requests\n", usage.Input, cacheCountLabel(usage), usage.Output, usage.Requests)
 	}
@@ -402,10 +406,12 @@ func promptCacheBreakdown(inputTokens, cachedTokens int64) (int64, int64, float6
 	return cachedTokens, inputTokens - cachedTokens, float64(cachedTokens) * 100 / float64(inputTokens)
 }
 
-var validCLIEffortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+var validCLIEffortLevels = []string{"auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 func normalizeCLIEffort(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "auto":
+		return "", true
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		return strings.ToLower(strings.TrimSpace(raw)), true
 	}
@@ -422,7 +428,7 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 	}
 	current := saved.Settings.ReasoningEffort
 	if current == "" {
-		current = settings.DefaultReasoningEffort
+		current = "auto"
 	}
 	if len(fields) == 1 {
 		fmt.Fprintf(stdout, "Current reasoning effort: %s\nAvailable levels: %s\n", current, strings.Join(validCLIEffortLevels, ", "))
@@ -438,6 +444,9 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 	if err := client.SetSessionSettings(ctx, sessionID, settings); err != nil {
 		fmt.Fprintf(stderr, "error: set reasoning effort: %v\n", err)
 		return nil
+	}
+	if target == "" {
+		target = "auto"
 	}
 	fmt.Fprintf(stdout, "Effort · %s\n", target)
 	return &settings

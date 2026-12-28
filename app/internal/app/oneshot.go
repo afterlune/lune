@@ -34,9 +34,6 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 			return fmt.Errorf("set model profile: %w", err)
 		}
 	}
-	if err := settings.ApplyTerminalDefaults(ctx, client, sessionID); err != nil {
-		return fmt.Errorf("set default reasoning effort: %w", err)
-	}
 
 	// A launch override applies to one new execution. Never let an old
 	// full-access preference elevate an unattended run by default.
