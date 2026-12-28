@@ -25,6 +25,8 @@ export async function exerciseWorkbench(browser, serveAssets) {
   const sockets = {}
   const subscriptions = []
   const submissions = []
+  let held
+  const lookups = []
   const writes = []
   let acknowledgeModel
   const edits = []
@@ -49,7 +51,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
       let result = {}
       switch (method) {
         case 'runtime.hello':
-          result = { protocolVersion: '1', capabilities: ['permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
+          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
           break
         case 'model.list':
           result = ['test', 'alternate'].map(profile => ({ id: profile, profile, model: profile, provider: 'mock', supportsInputImages: true }))
@@ -92,8 +94,18 @@ export async function exerciseWorkbench(browser, serveAssets) {
           subscriptions.push(p.sessionId)
           result = { subscriptionId: p.subscriptionId }
           break
+        case 'turn.lookupSubmission':
+          lookups.push({ w, ...p })
+          result = held && p.submissionId === held.submissionId
+            ? { status: 'accepted', sessionId: held.sessionId, executionId: 'restored' }
+            : { status: 'unknown' }
+          break
         case 'turn.submit':
           submissions.push(p)
+          if (p.input === 'pending fixture body') {
+            held = p
+            return
+          }
           result = { executionId: 'e-' + id, mode: p.mode, permissionMode: 'workspace' }
           if (p.sessionId === 'A-1') {
             if (!reject) {
@@ -223,6 +235,20 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await choose('A-1')
   await failure.waitFor({ state: 'detached' })
   await reconnect('A', 'A-1')
+  await choose('A-2')
+  await composer.fill('pending fixture body')
+  await composer.press('Enter')
+  await until(() => held, 'submission before lost acknowledgement')
+  const pending = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('lune:pending:')).map(k => JSON.parse(localStorage.getItem(k))))
+  assert.deepEqual(await pending(), [{ id: held.submissionId, source: 'A-2', action: 'turn.submit' }])
+  const count = submissions.length
+  await page.reload()
+  await until(() => lookups.some(p => p.submissionId === held.submissionId), 'receipt lookup after reload')
+  assert.ok(lookups.filter(p => p.submissionId === held.submissionId).every(p => p.w === 'A' && p.sourceSessionId === 'A-2'))
+  await page.getByRole('button', { name: 'Open task' }).click()
+  await until(() => composer.isEnabled(), 'restored task')
+  assert.deepEqual(await pending(), [])
+  assert.equal(submissions.length, count)
   assert.deepEqual(errors, [])
   await page.close()
 }

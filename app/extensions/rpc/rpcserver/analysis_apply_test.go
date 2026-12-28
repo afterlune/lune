@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
@@ -20,6 +22,11 @@ import (
 )
 
 func TestAnalysisApply(t *testing.T) {
+	for _, backend := range []string{"sqlite", "memory"} {
+		t.Run(backend, func(t *testing.T) { testAnalysisApply(t, backend) })
+	}
+}
+func testAnalysisApply(t *testing.T, backend string) {
 	for _, scenario := range []string{"review", "diagnosis", "stale", "dispatch", "busy", "deleted", "draft"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -35,7 +42,16 @@ func TestAnalysisApply(t *testing.T) {
 			provider := &scriptedRPCProvider{responses: []*model.ModelResponse{rpcTextResponseWithText("ORIGINAL REPORT"), rpcTextResponseWithText("FOLLOWUP"), rpcTextResponseWithText("finished")}}
 			cfg := workspaceFixtureConfig(provider)
 			cfg.Workspace = workspace
-			store := memory.NewSessionStore()
+			var store storage.SessionStore = memory.NewSessionStore()
+			if backend == "sqlite" {
+				db, err := sqlite.Open(ctx, t.TempDir(), sqlite.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				store = db.Session()
+				cfg.LeaseGuard = db
+			}
 			cfg.SessionStore = store
 			guard := analysis.Scope(workspace, nil)
 			if scenario == "dispatch" {
@@ -124,6 +140,11 @@ func TestAnalysisApply(t *testing.T) {
 				t.Fatal(rpcErr)
 			}
 			accepted := got.(core.TurnSubmission)
+			query, _ := json.Marshal(map[string]string{"sourceSessionId": source.ID, "submissionId": "send"})
+			lookup, e := conn.dispatch("turn.lookupSubmission", query)
+			if e != nil || lookup.(core.SubmissionStatusView).ExecutionID != accepted.ExecutionID {
+				t.Fatal("apply acknowledgement", lookup, e)
+			}
 			if accepted.PermissionMode != core.PermissionReadOnly || accepted.SessionID != source.ID {
 				t.Fatal("wrong destination or permission", accepted)
 			}
@@ -156,5 +177,67 @@ func TestAnalysisApply(t *testing.T) {
 				t.Fatal("wrong report sent")
 			}
 		})
+	}
+}
+
+func TestReceiptLookupIsReadOnly(t *testing.T) {
+	ctx := t.Context()
+	provider := &scriptedRPCProvider{}
+	cfg := workspaceFixtureConfig(provider)
+	store := memory.NewSessionStore()
+	cfg.Workspace = t.TempDir()
+	cfg.SessionStore = store
+	client, err := core.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Shutdown(context.Background())
+	session, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(client, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connection{server: srv, ctx: ctx}
+	lookup := func(id, key string) core.SubmissionStatusView {
+		raw, _ := json.Marshal(map[string]string{"sourceSessionId": id, "submissionId": key})
+		result, rpcErr := c.dispatch("turn.lookupSubmission", raw)
+		if rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		return result.(core.SubmissionStatusView)
+	}
+	if v := lookup(session.ID, "id"); v.Status != "unknown" || v.SessionID != "" {
+		t.Fatal(v)
+	}
+	if err := store.Create(ctx, storage.Snapshot{ID: "foreign", Workspace: "another", Data: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	if v := lookup("foreign", "id"); v.Status != "unavailable" || v.ExecutionID != "" {
+		t.Fatal(v)
+	}
+	_, _, _, _, err = store.EnqueueTurnIdempotent(ctx, storage.QueuedTurn{SessionID: session.ID, ExecutionID: "e", QueueID: "q", Request: json.RawMessage(`{"input":"private"}`)}, json.RawMessage("{}"), "id", []byte("binding"), func(storage.QueuedTurn) ([]byte, error) {
+		return json.Marshal(core.TurnSubmission{QueueID: "q", ExecutionID: "e", PermissionMode: core.PermissionFullAccess})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := store.LatestRuntimeEventCursor(ctx, session.ID)
+	for range 3 {
+		v := lookup(session.ID, "id")
+		raw, _ := json.Marshal(v)
+		if v.Status != "accepted" || v.SessionID != session.ID || v.ExecutionID != "e" || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "permission") {
+			t.Fatal(v)
+		}
+	}
+	after, _ := store.LatestRuntimeEventCursor(ctx, session.ID)
+	q, err := client.QueuedTurns(ctx, session.ID)
+	if err != nil || len(q) != 1 || q[0].Status != storage.QueuedTurnQueued || before != after {
+		t.Fatal("receipt lookup ran work", err)
+	}
+	if _, _, err := client.LookupSubmission(ctx, session.ID, "id", []byte("other")); !errors.Is(err, storage.ErrSubmissionConflict) {
+		t.Fatal("replay digest check weakened", err)
 	}
 }

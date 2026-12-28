@@ -48,7 +48,7 @@ func TestReplaceHistoryAndEnqueueTurnRejectsStalePreview(t *testing.T) {
 	if err != nil || len(events) != 0 {
 		t.Fatalf("stale preview appended events: %v, %v", events, err)
 	}
-	if _, found, err := s.TurnSubmission(ctx, "s1", "sub1", []byte("submission-digest")); err != nil || found {
+	if _, found, err := s.SubmissionReceipt(ctx, "s1", "sub1"); err != nil || found {
 		t.Fatalf("stale preview recorded a submission: found=%v error=%v", found, err)
 	}
 }
@@ -171,7 +171,7 @@ func TestReplaceHistoryAndEnqueueTurnIsAtomicOnFailure(t *testing.T) {
 			if len(events) != 0 {
 				t.Fatalf("failed replacement appended events: %+v", events)
 			}
-			if _, found, _ := s.TurnSubmission(ctx, "s1", "sub1", []byte("submission-digest")); found {
+			if _, found, _ := s.SubmissionReceipt(ctx, "s1", "sub1"); found {
 				t.Fatal("failed replacement recorded a submission")
 			}
 		})

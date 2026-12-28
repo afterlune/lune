@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -260,6 +260,11 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 	t.Cleanup(server.Close)
 	reopenedClient := dialTestRPC(t, server.URL, "test-token", server.Certificate())
 	t.Cleanup(reopenedClient.close)
+	var confirmation core.SubmissionStatusView
+	decodeResult(t, reopenedClient.call(t, "turn.lookupSubmission", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &confirmation)
+	if confirmation.Status != "accepted" || confirmation.SessionID != review.Session.ID || confirmation.ExecutionID != review.ExecutionID {
+		t.Fatal("incorrect review acknowledgement", confirmation)
+	}
 	var replayed workspaceReviewStartResult
 	decodeResult(t, reopenedClient.call(t, "review.start", map[string]any{"sourceSessionId": source.ID, "submissionId": "start-review"}), &replayed)
 	if replayed.Session.ID != review.Session.ID || replayed.ExecutionID != review.ExecutionID {
@@ -432,6 +437,11 @@ func TestTurnReplaceHistoryIsAtomicAndIdempotent(t *testing.T) {
 	decodeResult(t, client.call(t, "turn.wait", map[string]any{"sessionId": source.ID, "executionId": first.ExecutionID}), &turn)
 	if turn.Status != core.TaskCompleted {
 		t.Fatalf("replacement task status = %q", turn.Status)
+	}
+	var replacementReceipt core.SubmissionStatusView
+	decodeResult(t, client.call(t, "turn.lookupSubmission", map[string]any{"sourceSessionId": source.ID, "submissionId": "replace-once"}), &replacementReceipt)
+	if replacementReceipt.SessionID != source.ID || replacementReceipt.ExecutionID != first.ExecutionID {
+		t.Fatal(replacementReceipt)
 	}
 	var retry core.TurnSubmission
 	decodeResult(t, client.call(t, "turn.replaceHistory", request), &retry)

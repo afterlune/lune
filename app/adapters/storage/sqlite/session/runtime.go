@@ -28,22 +28,19 @@ func (s *Store) EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 
 var ErrSubmissionConflict = storage.ErrSubmissionConflict
 
-func (s *Store) TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error) {
-	if s == nil || s.db == nil || sessionID == "" || submissionID == "" || len(digest) == 0 {
-		return nil, false, errors.New("store, session id, submission id, and digest are required")
+func (s *Store) SubmissionReceipt(ctx context.Context, sessionID, submissionID string) (storage.SubmissionReceipt, bool, error) {
+	var rec storage.SubmissionReceipt
+	if s == nil || s.db == nil || sessionID == "" || submissionID == "" {
+		return rec, false, errors.New("store, session id, and submission id are required")
 	}
-	var savedDigest, result []byte
-	err := s.db.QueryRowContext(ctx, `SELECT request_digest, result FROM turn_submission_dedup WHERE session_id = ? AND submission_id = ?`, sessionID, submissionID).Scan(&savedDigest, &result)
+	err := s.db.QueryRowContext(ctx, `SELECT request_digest,result FROM turn_submission_dedup WHERE session_id=? AND submission_id=?`, sessionID, submissionID).Scan(&rec.Digest, &rec.Result)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return rec, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("load turn submission: %w", err)
+		return rec, false, fmt.Errorf("load turn submission: %w", err)
 	}
-	if !bytes.Equal(savedDigest, digest) {
-		return nil, false, ErrSubmissionConflict
-	}
-	return append([]byte(nil), result...), true, nil
+	return rec, true, nil
 }
 
 // EnqueueTurnIdempotent stores a turn and its replayable submission result in

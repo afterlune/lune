@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
+import { SubmissionRecovery, recoveryScope } from './submission-recovery'
 import { SessionDrafts, draftScope, type QueuedInput } from './session-drafts'
 import { AnswerScroll } from './answer-scroll'
 import { createDesktopSettingsAPI, createRemoteOnlySettingsAPI } from './settings-api'
@@ -339,6 +340,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [localDrafts] = useState(() => new SessionDrafts())
   const drafts = managed?.drafts ?? localDrafts
   const scope = draftScope(connection, managed?.workspace.id ?? '')
+  const [receiptScope, setReceiptScope] = useState('')
+  const receipts = useMemo(() => new SubmissionRecovery(client, receiptScope, id => drafts.acknowledge(id)), [client, receiptScope, drafts])
+  const recovered = useSyncExternalStore(receipts.subscribe, receipts.snapshot)
+  useEffect(() => { void receipts.scan() }, [receipts])
+  const submitAction = <T,>(source: string, action: string, execution: string, option: string, send: (id: string) => Promise<T>) =>
+    drafts.submit(scope, source, action, execution, option, id => receipts.track(source, action, id, () => send(id)))
   const composer = useMemo(() => drafts.forSession(scope, activeSessionId), [drafts, scope, activeSessionId])
   const draftState = useSyncExternalStore(composer.subscribe, composer.snapshot)
   const { text: draft, attachments, edit: queueEdit } = draftState
@@ -795,6 +802,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (!desktop || !superseded()) await candidate.close()
         return
       }
+      const pendingScope = hello.capabilities?.includes('turn.lookupSubmission') ? await recoveryScope(options, hello.workspaceKey ?? '') : ''
+      if (superseded()) {
+        if (!desktop) await candidate.close()
+        return
+      }
+      setReceiptScope(pendingScope)
       remoteWorkspace.current = hello.workspaceKey ?? ''
       capabilitiesRef.current = hello.capabilities ?? []
       setCapabilities(capabilitiesRef.current)
@@ -1857,10 +1870,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         }
       }
       requireLiveSession()
-      const submitted = await client.request<{ executionId: string; mode: string; permissionMode: PermissionMode }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
+      const submitted = await receipts.track(activeSessionId, 'turn.submit', submissionId, () => client.request<{ executionId: string; mode: string; permissionMode: PermissionMode }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
         ...(plan ? { planMode: true } : {}),
         ...(attachments.length ? { attachments: attachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
-      })
+      }))
       setOptimistic((items) => items.map((item) => item.id === submissionId ? { ...item, executionId: submitted.executionId } : item))
       composer.update({ retry: undefined })
       if (clientRef.current === client && activeSessionIdRef.current === activeSessionId) {
@@ -1915,7 +1928,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const retryKey = JSON.stringify([targetSessionId, turns, trimmed, nextAttachments, plan])
       const previousRetry = editResendRetry.current
       const retrySubmissionId = previousRetry?.key === retryKey ? previousRetry.id : ''
-      const submitReplacement = (submissionId: string, historyDigest: string) => client.request<{ executionId: string }>('turn.replaceHistory', {
+      const submitReplacement = (submissionId: string, historyDigest: string) => receipts.track(targetSessionId, 'turn.replaceHistory', submissionId, () => client.request<{ executionId: string }>('turn.replaceHistory', {
         sessionId: targetSessionId,
         submissionId,
         turns,
@@ -1924,7 +1937,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         mode: 'start_if_idle',
         ...(plan ? { planMode: true } : {}),
         ...(nextAttachments.length ? { attachments: nextAttachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
-      })
+      }))
       if (retrySubmissionId && previousRetry) {
         submittedOptimisticId = retrySubmissionId
         setOptimistic([{
@@ -2147,7 +2160,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await drafts.submit(scope, sourceSessionId, 'review.start', sourceExecutionId, path.trim(), submissionId => client.request<{
+      const result = await submitAction(sourceSessionId, 'review.start', sourceExecutionId, path.trim(), submissionId => client.request<{
         changed: boolean
         session?: SessionSummary
         executionId?: string
@@ -2188,7 +2201,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await drafts.submit(scope, sourceSessionId, 'diagnosis.start', sourceExecutionId, '', submissionId => client.request<{
+      const result = await submitAction(sourceSessionId, 'diagnosis.start', sourceExecutionId, '', submissionId => client.request<{
         session: SessionSummary
         executionId: string
         sourceSessionId: string
@@ -2254,7 +2267,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (!client || streamBlocked || !link?.sourceSessionId || activeSession?.id !== activeSessionId) return
     await sessionAction(async () => {
       requireLiveSession()
-      const result = await drafts.submit(scope, link.sourceSessionId, 'analysis.apply', link.executionId, activeSessionId, submissionId =>
+      const result = await submitAction(link.sourceSessionId, 'analysis.apply', link.executionId, activeSessionId, submissionId =>
         client.request<{ sessionId: string; executionId: string }>('analysis.apply', { sessionId: activeSessionId, submissionId }))
       if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
       if (result.sessionId !== link.sourceSessionId) throw new Error('Unexpected analysis destination')
@@ -2439,7 +2452,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const implementPlan = (sourceExecutionId: string, planModeChoice: 'same_context' | 'new_context') => void sessionAction(async () => {
     if (streamBlocked) return
     if (!client || !activeSessionId) return
-    const result = await drafts.submit(scope, activeSessionId, 'turn.implementPlan', sourceExecutionId, planModeChoice, submissionId => client.request<{ sessionId: string }>('turn.implementPlan', {
+    const result = await submitAction(activeSessionId, 'turn.implementPlan', sourceExecutionId, planModeChoice, submissionId => client.request<{ sessionId: string }>('turn.implementPlan', {
       submissionId,
       sessionId: activeSessionId,
       sourceExecutionId,
@@ -3901,6 +3914,23 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         </button>
       )}
       {connectionNotice && <div className={cn('form-status mb-2', bannerStatus)} role="status">{connectionNotice}</div>}
+      {receipts.storageUnavailable && <div className={bannerStatus} role="status">{t('Local storage unavailable. Keep this window open until the submission is confirmed.')}</div>}
+      {recovered.map(item => (
+        <div key={item.id} role="status" className={cn('flex flex-wrap items-center gap-2 mb-2', bannerStatus)}>
+          <span className="flex-1">
+            {item.status === 'accepted' ? t('Submission accepted') : item.status === 'unavailable' ? t('Original session unavailable') : t('Submission unconfirmed. Nothing was resent.')}
+            {' · '}{item.action}{' · '}{item.source.slice(0, 8)}
+          </span>
+          {item.status === 'accepted'
+            ? <button type="button" className={btnPlain} onClick={() => {
+                setActiveSessionId(item.sessionId)
+                setListRevision(revision => revision + 1)
+                receipts.dismiss(item.id)
+              }}>{t('Open task')}</button>
+            : <button type="button" className={btnPlain} onClick={() => void receipts.check(item)}>{t('Check again')}</button>}
+          <button type="button" className={btnSubtleIcon} onClick={() => receipts.dismiss(item.id)} aria-label={t('Dismiss')}><X size={14} /></button>
+        </div>
+      ))}
       {info && <div className={cn('form-status mb-2', bannerStatus)} role="status">{info}</div>}
       {slashNotice && (
         <div className="slash-notice mb-2 flex items-start justify-between gap-2 rounded-[12px] border border-line bg-subtle px-3.5 py-2.5" role="status">

@@ -125,6 +125,22 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	switch method {
 	case "workspace.info", "workspace.listDirectory", "workspace.readFile":
 		return c.workspaceFiles(method, raw)
+	case "turn.lookupSubmission":
+		var p struct {
+			SourceSessionID string `json:"sourceSessionId"`
+			SubmissionID    string `json:"submissionId"`
+		}
+		if err := c.readParams(raw, &p); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(p.SourceSessionID) == "" || strings.TrimSpace(p.SubmissionID) == "" || len(p.SubmissionID) > 128 {
+			return nil, &rpcError{Code: -32602, Message: "sourceSessionId and valid submissionId required"}
+		}
+		out, err := c.server.core.InspectSubmission(c.ctx, p.SourceSessionID, p.SubmissionID)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		return out, nil
 	case "analysis.apply":
 		var p struct {
 			SessionID    string `json:"sessionId"`
@@ -242,7 +258,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		caps := []string{
 			"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 			"turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
-			"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
+			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
 			"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
 			"permission.manage", "session.permission",
 			"review.workspace",

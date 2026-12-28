@@ -12,10 +12,10 @@ import (
 )
 
 type analysisReturn struct {
-	target, text, title  string
-	draft                core.SessionSettings
-	mode, planPermission core.PermissionMode
-	planning             bool
+	target, text, title                         string
+	draft                                       core.SessionSettings
+	mode, planPermission, pendingPlanPermission core.PermissionMode
+	planning                                    bool
 }
 
 type analysisStartedMsg struct {
@@ -79,7 +79,7 @@ func (m *tuiModel) analysisStarted(msg analysisStartedMsg) (tea.Model, tea.Cmd) 
 		m.addSystemEntry("No text changes to review. Git-ignored and binary files are excluded.")
 		return m, nil
 	}
-	back := &analysisReturn{target: msg.target.ID, text: m.input.composer.Value(), title: m.pendingTitle, mode: m.permissionMode, planPermission: m.planPermission, planning: m.planMode}
+	back := &analysisReturn{target: msg.target.ID, text: m.input.composer.Value(), title: m.pendingTitle, mode: m.permissionMode, planPermission: m.planPermission, pendingPlanPermission: m.pendingPlanPermission, planning: m.planMode}
 	if m.sessionID == "" {
 		back.draft, _ = m.draftSettings()
 	}
@@ -130,6 +130,7 @@ func (m *tuiModel) returnFromAnalysis() (tea.Model, tea.Cmd) {
 			m.pendingTitle = b.title
 			m.permissionMode, m.planPermission = b.mode, b.planPermission
 			m.pendingPermission = core.PermissionMode(b.draft.PermissionMode)
+			m.pendingPlanPermission = b.pendingPlanPermission
 		}
 		m.input.composer.SetValue(b.text)
 		m.planMode = b.planning

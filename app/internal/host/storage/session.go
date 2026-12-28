@@ -389,6 +389,10 @@ func (s TurnSource) Validate(q QueuedTurn) error {
 	return nil
 }
 
+// SubmissionReceipt is private store evidence. Only the host checks the
+// digest on replay or projects an acknowledgement for a client.
+type SubmissionReceipt struct{ Digest, Result []byte }
+
 // TurnStore owns queue transitions and their atomic events and results.
 type TurnStore interface {
 	RecoverySnapshot(ctx context.Context, sessionID string) (RecoverySnapshot, error)
@@ -397,7 +401,7 @@ type TurnStore interface {
 	ForkPausedTask(ctx context.Context, fork PausedFork) error
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, event json.RawMessage, update DocumentMutation) (QueuedTurn, int64, error)
-	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
+	SubmissionReceipt(ctx context.Context, sessionID, submissionID string) (SubmissionReceipt, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
 	EnqueueDerivedTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), source TurnSource) (QueuedTurn, int64, []byte, bool, error)
 	ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedTurn, workspace string, event json.RawMessage, submissionID string, submissionDigest []byte, expectedHistoryDigest string, history json.RawMessage, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)

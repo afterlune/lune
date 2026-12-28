@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { SubmissionRecovery, recoveryScope } from '../src/renderer/submission-recovery.ts'
 import assert from 'node:assert/strict'
 import { draftScope, SessionDrafts } from '../src/renderer/session-drafts.ts'
 import { AnswerScroll } from '../src/renderer/answer-scroll.ts'
@@ -905,4 +906,58 @@ test('workflow submission retains a lost acknowledgement, isolates sources and a
   assert.notEqual(await submit('two', async id => id), lost)
   assert.equal(await submit('one', async id => id), lost)
   assert.notEqual(await submit('one', async id => id), lost)
+})
+
+test('submission recovery stores identities only and never resends requests', async () => {
+  const values = new Map()
+  const storage = {
+    key: i => [...values.keys()][i],
+    get length() { return values.size },
+    getItem: k => values.get(k),
+    setItem: (k, v) => values.set(k, v),
+    removeItem: k => values.delete(k),
+  }
+  const prefix = await recoveryScope({ mode: 'remote', url: 'wss://one.invalid/runtime?private', token: 'fixture' }, 'w')
+  assert.notEqual(prefix, await recoveryScope({ mode: 'remote', url: 'wss://two.invalid/runtime' }, 'w'))
+  assert.notEqual(prefix, await recoveryScope({ mode: 'remote', url: 'wss://one.invalid/runtime' }, 'b'))
+  assert.equal(prefix, await recoveryScope({ mode: 'remote', url: 'wss://one.invalid/runtime' }, 'w'))
+  const lookups = []
+  let status = 'unknown'
+  const client = { request: async (method, params) => {
+    assert.equal(method, 'turn.lookupSubmission')
+    lookups.push(params)
+    return { status, sessionId: 'target', executionId: 'exec', report: 'not for display' }
+  } }
+  const create = () => new SubmissionRecovery(client, prefix, () => {}, storage)
+  const first = create()
+  const actions = ['turn.submit', 'turn.replaceHistory', 'review.start', 'diagnosis.start', 'analysis.apply', 'turn.implementPlan']
+  await Promise.all(actions.map((a, i) => assert.rejects(first.track('src', a, String(i), async () => {
+    throw new Error('lost ack')
+  }))))
+  assert.equal(values.size, actions.length)
+  for (const entry of values.values()) assert.deepEqual(Object.keys(JSON.parse(entry)).sort(), ['action','id','source'])
+  const other = create()
+  await other.scan()
+  assert.equal(other.snapshot().length, actions.length)
+  assert.ok(other.snapshot().every(item => item.status === 'unknown'))
+  status = 'accepted'
+  await other.scan()
+  assert.equal(values.size, 0)
+  assert.ok(other.snapshot().every(item => item.status === 'accepted' && item.sessionId === 'target' && !('report' in item)))
+  assert.ok(lookups.every(p => Object.keys(p).length === 2 && p.sourceSessionId === 'src'))
+  storage.setItem = () => { throw new Error('quota') }
+  assert.equal(await first.track('src', 'turn.submit', 'new', async () => 'sent'), 'sent')
+  assert.equal(first.storageUnavailable, true)
+})
+
+test('a late lookup cannot undo confirmation from a retry', async () => {
+  let resolve
+  const storage = { setItem() {}, removeItem() {} }
+  const client = { request: () => new Promise(done => { resolve = done }) }
+  const recovery = new SubmissionRecovery(client, 'scope', () => {}, storage)
+  const pending = recovery.check({ id: 'one', source: 's', action: 'turn.submit' })
+  await recovery.track('s', 'turn.submit', 'one', async () => 'confirmed')
+  resolve({ status: 'unknown' })
+  await pending
+  assert.deepEqual(recovery.snapshot(), [])
 })

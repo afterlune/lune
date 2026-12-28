@@ -88,7 +88,7 @@ func TestDerivedTurnCommit(t *testing.T) {
 			if _, err := s.Get(ctx, "abort", "w"); !errors.Is(err, storage.ErrNotFound) {
 				t.Fatal(err)
 			}
-			if _, ok, err := s.TurnSubmission(ctx, "s", "action", []byte("a")); ok || err != nil {
+			if _, ok, err := s.SubmissionReceipt(ctx, "s", "action"); ok || err != nil {
 				t.Fatal(ok, err)
 			}
 			if _, err := submit("stale", source.UpdatedAt.Add(time.Second), "action", "a", false); !errors.Is(err, storage.ErrSourceChanged) {

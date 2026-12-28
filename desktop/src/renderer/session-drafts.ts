@@ -57,6 +57,10 @@ export class SessionDrafts {
     return result
   }
 
+  acknowledge(id: string) {
+    for (const [key, value] of this.actions) if (value === id) this.actions.delete(key)
+  }
+
   private byScope = new Map<string, Map<string, SessionDraft>>()
 
   forSession(scope: string, session: string): SessionDraft {

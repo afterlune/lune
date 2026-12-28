@@ -841,17 +841,14 @@ func (s *SessionStore) EnqueueTurnWithDocument(ctx context.Context, queued stora
 	return q, c, nil
 }
 
-func (s *SessionStore) TurnSubmission(_ context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error) {
+func (s *SessionStore) SubmissionReceipt(ctx context.Context, sessionID, submissionID string) (storage.SubmissionReceipt, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return storage.SubmissionReceipt{}, false, err
+	}
 	e, ok := s.submissions[submissionKey{sessionID, submissionID}]
-	if !ok {
-		return nil, false, nil
-	}
-	if !bytes.Equal(e.digest, digest) {
-		return nil, false, storage.ErrSubmissionConflict
-	}
-	return cloneBytes(e.result), true, nil
+	return storage.SubmissionReceipt{Digest: cloneBytes(e.digest), Result: cloneBytes(e.result)}, ok, nil
 }
 
 func (s *SessionStore) EnqueueTurnIdempotent(ctx context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error)) (storage.QueuedTurn, int64, []byte, bool, error) {

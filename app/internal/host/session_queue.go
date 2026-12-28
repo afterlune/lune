@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,11 +86,14 @@ func (c *Core) LookupSubmission(ctx context.Context, source, id string, digest [
 	if c == nil || ctx == nil || source == "" || id == "" || len(digest) == 0 {
 		return sub, false, errors.New("source and submission identity required")
 	}
-	data, found, err := c.queue.store.TurnSubmission(ctx, source, id, digest)
+	rec, found, err := c.queue.store.SubmissionReceipt(ctx, source, id)
 	if err != nil || !found {
 		return sub, false, err
 	}
-	if err := json.Unmarshal(data, &sub); err != nil {
+	if !bytes.Equal(rec.Digest, digest) {
+		return sub, false, storage.ErrSubmissionConflict
+	}
+	if err := json.Unmarshal(rec.Result, &sub); err != nil {
 		return TurnSubmission{}, false, fmt.Errorf("decode saved turn submission: %w", err)
 	}
 	if sub.ExecutionID == "" || sub.QueueID == "" {
@@ -101,6 +105,55 @@ func (c *Core) LookupSubmission(ctx context.Context, source, id string, digest [
 		}
 	}
 	return sub, true, nil
+}
+
+// SubmissionStatusView contains no request data, history or authorization.
+type SubmissionStatusView struct {
+	Status      string `json:"status"`
+	SessionID   string `json:"sessionId,omitempty"`
+	ExecutionID string `json:"executionId,omitempty"`
+}
+
+// InspectSubmission never opens a runtime. Absence of a receipt does not
+// prove that a request still in flight was rejected.
+func (c *Core) InspectSubmission(ctx context.Context, source, id string) (SubmissionStatusView, error) {
+	var out SubmissionStatusView
+	if c == nil || ctx == nil || strings.TrimSpace(source) == "" || strings.TrimSpace(id) == "" || len(id) > 128 {
+		return out, errors.New("source session and submission ID required")
+	}
+	visible := func(sessionID string) (bool, error) {
+		saved, err := c.sessionHeader(ctx, sessionID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return saved.Delegation == nil && !saved.RequiresRebind, nil
+	}
+	if ok, err := visible(source); err != nil || !ok {
+		return SubmissionStatusView{Status: "unavailable"}, err
+	}
+	rec, found, err := c.queue.store.SubmissionReceipt(ctx, source, id)
+	if err != nil {
+		return out, err
+	}
+	if !found {
+		return SubmissionStatusView{Status: "unknown"}, nil
+	}
+	var sub TurnSubmission
+	if err := json.Unmarshal(rec.Result, &sub); err != nil || sub.ExecutionID == "" || sub.QueueID == "" || len(rec.Digest) == 0 {
+		return out, errors.New("invalid submission receipt")
+	}
+	if sub.SessionID == "" {
+		sub.SessionID = source
+	}
+	if sub.SessionID != source {
+		if ok, err := visible(sub.SessionID); err != nil || !ok {
+			return SubmissionStatusView{Status: "unavailable"}, err
+		}
+	}
+	return SubmissionStatusView{Status: "accepted", SessionID: sub.SessionID, ExecutionID: sub.ExecutionID}, nil
 }
 
 type submitOptions struct {

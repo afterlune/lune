@@ -320,14 +320,8 @@ func (r *SessionRuntime) ReplaceHistoryAndSubmitTurnWithID(ctx context.Context, 
 	}
 	defer leave()
 
-	if savedResult, found, err := c.queue.store.TurnSubmission(ctx, r.sessionID, submissionID, digest); err != nil {
-		return TurnSubmission{}, err
-	} else if found {
-		var submission TurnSubmission
-		if err := json.Unmarshal(savedResult, &submission); err != nil {
-			return TurnSubmission{}, fmt.Errorf("decode saved history replacement: %w", err)
-		}
-		return submission, nil
+	if sub, found, err := c.LookupSubmission(ctx, r.sessionID, submissionID, digest); err != nil || found {
+		return sub, err
 	}
 	saved, err := c.GetSession(ctx, r.sessionID)
 	if err != nil {
