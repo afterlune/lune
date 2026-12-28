@@ -195,6 +195,30 @@ test('remote model preferences are isolated and preserve explicit Auto', () => {
   assert.equal(loadLastSessionSettings(remotePreferenceScope('wss://two.invalid','ws1')), null)
 })
 
+test('remote preference writes never re-publish an unrelated field', () => {
+  const scope = remotePreferenceScope('wss://model.invalid', 'project')
+  const storage = new Map()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: name => storage.get(name) ?? null,
+    setItem: (name, value) => storage.set(name, value),
+  } })
+  try {
+    assert.ok(saveLastSessionSettings(scope, { modelProfile: 'first' }))
+    const modelKey = [...storage.keys()][0]
+    storage.set(modelKey, 'second')
+    assert.ok(saveLastSessionSettings(scope, { reasoningEffort: '' }))
+    assert.equal(storage.size, 2)
+    assert.deepEqual(loadLastSessionSettings(scope), { modelProfile: 'second', reasoningEffort: '' })
+    globalThis.localStorage.setItem = () => { throw new Error('quota') }
+    assert.equal(saveLastSessionSettings(scope, { reasoningEffort: 'high' }), false)
+    assert.equal(loadLastSessionSettings(scope).modelProfile, 'second')
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  }
+})
+
 test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical subagents and usage', () => {
   const timeline = [
     { kind: 'message', id: 'u1', role: 'user', text: 'Inspect codebase in parallel' },

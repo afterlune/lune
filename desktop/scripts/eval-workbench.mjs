@@ -25,6 +25,8 @@ export async function exerciseWorkbench(browser, serveAssets) {
   const sockets = {}
   const subscriptions = []
   const submissions = []
+  const writes = []
+  let acknowledgeModel
   const edits = []
   const errors = []
   let reject
@@ -47,11 +49,22 @@ export async function exerciseWorkbench(browser, serveAssets) {
       let result = {}
       switch (method) {
         case 'runtime.hello':
-          result = { protocolVersion: '1', capabilities: ['turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
+          result = { protocolVersion: '1', capabilities: ['permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
           break
         case 'model.list':
-          result = [{ id: 'test', profile: 'test', model: 'test', provider: 'mock', supportsInputImages: true }]
+          result = ['test', 'alternate'].map(profile => ({ id: profile, profile, model: profile, provider: 'mock', supportsInputImages: true }))
           break
+        case 'session.setSettings': {
+          writes.push(p)
+          const target = find()
+          target.settings = { ...target.settings, ...p.settings }
+          result = { updated: true, settings: target.settings }
+          if (p.settings.modelProfile) {
+            acknowledgeModel = () => send({ result })
+            return
+          }
+          break
+        }
         case 'session.list':
           result = sessions[w]
           break
@@ -144,6 +157,21 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await page.evaluate(() => window.finishFile())
   assert.equal(await composer.inputValue(), '')
   assert.equal(await files.count(), 0)
+  const picker = page.locator('.composer-picker-btn:visible')
+  const permission = page.locator('.composer-perm-btn:visible')
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'alternate' }).click()
+  await until(() => acknowledgeModel, 'model request')
+  await permission.click()
+  await page.getByRole('option').filter({ hasText: 'read-only' }).click()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0].settings, { modelProfile: 'alternate' })
+  acknowledgeModel()
+  await until(() => writes.length === 2, 'queued permission request')
+  assert.deepEqual(writes[1].settings, { permissionMode: 'read-only' })
+  assert.ok(writes.every(p => p.sessionId === 'A-2'))
+  await until(async () => (await permission.getAttribute('data-perm')) === 'read-only', 'committed permission')
+  assert.match(await picker.innerText(), /alternate/)
   await composer.fill('message B')
   await composer.press('Enter')
   await until(() => submissions.length === 1, 'unrelated submission')

@@ -376,7 +376,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [harnessOverlay, setHarnessOverlay] = useState(() => window.innerWidth < 1100)
   const [searchOpen, setSearchOpen] = useState(false)
   const [composerMenu, setComposerMenu] = useState<'permission' | 'model' | null>(null)
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('workspace')
   const [defaultPermissionMode, setDefaultPermissionMode] = useState<PermissionMode>('workspace')
   const [allowedPermissionModes, setAllowedPermissionModes] = useState<PermissionMode[]>([...PERMISSION_MODES])
   const [draggingColumn, setDraggingColumn] = useState<'sidebar' | 'harness' | null>(null)
@@ -388,7 +387,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [configReloadPending, setConfigReloadPending] = useState(false)
   const [busy, setBusy] = useState(false)
   const [working, setWorking] = useState(false)
-  const composerBusy = Boolean(working || draftState.sending || draftState.reading)
+  const settingWrites = useRef<Promise<boolean> | null>(null)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const composerBusy = Boolean(working || savingSettings || draftState.sending || draftState.reading)
   const [actionError, setActionError] = useState('')
   const actionErrorRef = useRef(actionError)
   actionErrorRef.current = actionError
@@ -442,6 +443,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     targetClient: RuntimeClient,
     availableModels: ModelOption[],
   ): Promise<SessionSummary> => {
+    if (settingWrites.current) await settingWrites.current
     const remote = remotePreferenceKey()
     const saved = remote ? loadLastSessionSettings(remote) : null
     const available = saved?.modelProfile && availableModels.some(m => m.profile === saved.modelProfile)
@@ -798,14 +800,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setCapabilities(capabilitiesRef.current)
       if (hello.permissionMode && PERMISSION_MODES.includes(hello.permissionMode)) {
         setDefaultPermissionMode(hello.permissionMode)
-        setPermissionMode(hello.permissionMode)
       }
       if (capabilitiesRef.current.includes('permission.manage')) {
         void candidate.request<{ mode?: PermissionMode; modes?: PermissionMode[] }>('permission.get').then((res) => {
           if (clientRef.current !== candidate) return
           if (!capabilitiesRef.current.includes('session.permission') && res.mode && PERMISSION_MODES.includes(res.mode)) {
             setDefaultPermissionMode(res.mode)
-            setPermissionMode(res.mode)
           }
           if (res.modes?.length) {
             const valid = res.modes.filter((m): m is PermissionMode => PERMISSION_MODES.includes(m))
@@ -2082,35 +2082,44 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const changeModel = async (profile: string) => changeSettings({ modelProfile: profile })
-  const settingWrites = useRef(Promise.resolve())
-  const changeSettings = (settings: Pick<Partial<SessionSummary['settings']>, 'modelProfile' | 'reasoningEffort'>) => {
+  const changeSettings = (settings: Pick<Partial<SessionSummary['settings']>, 'modelProfile' | 'reasoningEffort' | 'permissionMode'>) => {
     const id = activeSessionIdRef.current || activeSessionId
-    if (!client || !id) return
+    if (!client || !id || activeSessionRef.current?.id !== id) return false
     const remote = remotePreferenceKey()
     const write = async () => {
-      if (clientRef.current !== client) return
+      if (clientRef.current !== client) return false
       const selecting = settings.modelProfile !== undefined
       const effort = settings.reasoningEffort !== undefined
       const result = await client.request<Pick<SessionSummary, 'settings' | 'roles'> & { notice?: string }>('session.setSettings', {
         sessionId: id, settings, rememberModel: !remote && selecting, rememberEffort: !remote && effort,
       })
-      if (remote) saveLastSessionSettings(remote, {
+      const persisted = !remote || saveLastSessionSettings(remote, {
         modelProfile: selecting ? result.settings.modelProfile : undefined,
         reasoningEffort: effort ? result.settings.reasoningEffort ?? '' : undefined,
       })
-      if (clientRef.current !== client) return
+      if (clientRef.current !== client) return false
       const apply = (s: SessionSummary) => s.id === id ? { ...s, settings: result.settings, roles: result.roles } : s
       if (activeSessionRef.current?.id === id) {
         activeSessionRef.current = apply(activeSessionRef.current)
         setActiveSession(prev => prev && apply(prev))
         if (result.notice) setActionError(result.notice)
+        else if (!persisted) setActionError('Session updated, but the remote preference could not be saved.')
       }
       setSessions(items => items.map(apply))
+      return activeSessionIdRef.current === id
     }
-    settingWrites.current = settingWrites.current.then(write).catch(error => {
+    setSavingSettings(true)
+    const pending = (settingWrites.current ?? Promise.resolve()).then(write).catch(error => {
       if (clientRef.current === client && activeSessionIdRef.current === id) setActionError(errorMessage(error))
+      return false
+    }).finally(() => {
+      if (settingWrites.current === pending) {
+        settingWrites.current = null
+        setSavingSettings(false)
+      }
     })
-    return settingWrites.current
+    settingWrites.current = pending
+    return pending
   }
   useEffect(() => {
     if (!webConfigReconnectPending) return
@@ -2119,37 +2128,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }, 4000)
     return () => window.clearTimeout(timer)
   }, [webConfigReconnectPending])
-  useEffect(() => {
-    if (!activeSession) return
-    const savedMode = activeSession.settings.permissionMode
-    const nextMode = savedMode && PERMISSION_MODES.includes(savedMode as PermissionMode)
-      ? savedMode as PermissionMode
-      : defaultPermissionMode
-    setPermissionMode(nextMode)
-  }, [activeSession?.id, activeSession?.settings.permissionMode, defaultPermissionMode])
-  const changePermissionMode = async (mode: PermissionMode) => {
-    if (!client || !activeSessionId) return
-    try {
-      const method = capabilitiesRef.current.includes('session.permission') ? 'session.permission.set' : 'permission.set'
-      const res = await client.request<{ mode?: PermissionMode }>(method, {
-        ...(method === 'session.permission.set' ? { sessionId: activeSessionId } : {}), mode,
-      })
-      const applied = res.mode && PERMISSION_MODES.includes(res.mode) ? res.mode : mode
-      setPermissionMode(applied)
-      const update = (session: SessionSummary | null) => session?.id === activeSessionId
-        ? { ...session, settings: { ...session.settings, permissionMode: applied } }
-        : session
-      activeSessionRef.current = update(activeSessionRef.current)
-      setActiveSession(update)
-      setSessions((items) => {
-        const next = items.map((item) => update(item) ?? item)
-        sessionsRef.current = next
-        return next
-      })
-    } catch (error) {
-      setActionError(errorMessage(error))
-    }
-  }
+  const savedMode = activeSession?.settings.permissionMode as PermissionMode | undefined
+  const permissionMode = savedMode && PERMISSION_MODES.includes(savedMode) ? savedMode : defaultPermissionMode
+  const changePermissionMode = (mode: PermissionMode) => changeSettings({ permissionMode: mode })
 
   const sessionAction = async (action: () => Promise<void>) => {
     setWorking(true)
@@ -2721,8 +2702,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           setSlashNotice(`**Models**\n\n${models.map((m) => `- \`${m.profile}\` — ${m.displayName || m.model}`).join('\n')}`)
           return
         }
-        await changeModel(args)
-        setInfo(`Model set to ${args}.`)
+        if (await changeModel(args)) setInfo(`Model set to ${args}.`)
         return
       case '/effort': {
         const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -2735,8 +2715,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           setActionError(`Invalid reasoning effort: ${args}`)
           return
         }
-        await changeSettings({ reasoningEffort: normalized === 'default' ? '' : normalized })
-        setInfo(`Reasoning effort set to ${normalized}.`)
+        if (await changeSettings({ reasoningEffort: normalized === 'default' ? '' : normalized })) setInfo(`Reasoning effort set to ${normalized}.`)
         return
       }
       case '/permissions': {
@@ -2749,8 +2728,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           setActionError(`Invalid permission mode: ${args}`)
           return
         }
-        await changePermissionMode(normalized)
-        setInfo(`${t('Permission mode set to')} ${t(PERM_LABEL[normalized])}.`)
+        if (await changePermissionMode(normalized)) setInfo(`${t('Permission mode set to')} ${t(PERM_LABEL[normalized])}.`)
         return
       }
       case '/compact':

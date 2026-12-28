@@ -9,114 +9,49 @@ export const VALID_REASONING_EFFORTS = new Set([
   'max',
 ])
 
-export interface LastSessionSettings {
-  modelProfile?: string
-  reasoningEffort?: string
-  updatedAt: number
-}
-
-export type SessionDefaultsPatch = {
+interface LastSessionSettings {
   modelProfile?: string
   reasoningEffort?: string
 }
 
-const STORAGE_KEY_PREFIX = 'lune:last-session-settings:v1:'
+// Each remote preference is a separate storage key. A tab writing effort
+// cannot replace a model selected concurrently in another window.
+const memory = new Map<string, string>()
+const key = (scope: string, field: keyof LastSessionSettings) => 'lune:remote:' + field + ':' + scope
 
-
-const memoryStore = new Map<string, LastSessionSettings>()
-
-export function sanitizeLastSessionSettings(raw: unknown): LastSessionSettings | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  const next: LastSessionSettings = {
-    updatedAt: typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt) ? record.updatedAt : Date.now(),
-  }
-  let hasField = false
-
-  if (typeof record.modelProfile === 'string') {
-    const trimmed = record.modelProfile.trim()
-    if (trimmed) {
-      next.modelProfile = trimmed
-      hasField = true
-    }
-  }
-
-  if (Object.prototype.hasOwnProperty.call(record, 'reasoningEffort') && typeof record.reasoningEffort === 'string') {
-    if (VALID_REASONING_EFFORTS.has(record.reasoningEffort)) {
-      next.reasoningEffort = record.reasoningEffort
-      hasField = true
-    }
-  }
-
-  return hasField ? next : null
-}
-
-function readScopeRecord(scopeKey: string): LastSessionSettings | null {
+function read(name: string): string | undefined {
   try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${scopeKey}`)
-      if (raw) {
-        const parsed = sanitizeLastSessionSettings(JSON.parse(raw))
-        if (parsed) {
-          memoryStore.set(scopeKey, parsed)
-          return parsed
-        }
-      }
-    }
-  } catch {
-    // Ignore storage read errors and fall back to memoryStore.
-  }
-  return memoryStore.get(scopeKey) ?? null
+    if (typeof localStorage !== 'undefined') return localStorage.getItem(name) ?? undefined
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  return memory.get(name)
 }
 
-function writeScopeRecord(scopeKey: string, value: LastSessionSettings): void {
-  memoryStore.set(scopeKey, value)
+function write(name: string, value: string): boolean {
+  memory.set(name, value)
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}${scopeKey}`, JSON.stringify(value))
-    }
+    if (typeof localStorage === 'undefined') return false
+    localStorage.setItem(name, value)
+    return true
   } catch {
-    // Ignore storage write errors (e.g. private browsing quota).
+    return false
   }
 }
 
-function mergeScopeRecord(scopeKey: string, patch: SessionDefaultsPatch, updatedAt: number): LastSessionSettings | null {
-  const existing = readScopeRecord(scopeKey)
-  const merged: LastSessionSettings = {
-    ...(existing?.modelProfile ? { modelProfile: existing.modelProfile } : {}),
-    ...(existing && Object.prototype.hasOwnProperty.call(existing, 'reasoningEffort') && existing.reasoningEffort !== undefined
-      ? { reasoningEffort: existing.reasoningEffort }
-      : {}),
-    updatedAt,
-  }
-
-  if (typeof patch.modelProfile === 'string') {
-    const trimmed = patch.modelProfile.trim()
-    if (trimmed) {
-      merged.modelProfile = trimmed
-    }
-  }
-
-  if (Object.prototype.hasOwnProperty.call(patch, 'reasoningEffort') && typeof patch.reasoningEffort === 'string') {
-    if (VALID_REASONING_EFFORTS.has(patch.reasoningEffort)) {
-      merged.reasoningEffort = patch.reasoningEffort
-    }
-  }
-
-  const sanitized = sanitizeLastSessionSettings(merged)
-  if (!sanitized) return null
-  writeScopeRecord(scopeKey, sanitized)
-  return sanitized
+export function loadLastSessionSettings(scope: string): LastSessionSettings | null {
+  const modelProfile = read(key(scope, 'modelProfile'))?.trim() || undefined
+  const effort = read(key(scope, 'reasoningEffort'))
+  const reasoningEffort = effort !== undefined && VALID_REASONING_EFFORTS.has(effort) ? effort : undefined
+  return modelProfile || reasoningEffort !== undefined ? { modelProfile, reasoningEffort } : null
 }
 
-// Local clients use the service's workspace settings. Remote connections
-// keep their own choices and never inherit another endpoint's profile.
-export function loadLastSessionSettings(url: string): LastSessionSettings | null {
-  return readScopeRecord(url)
-}
-
-export function saveLastSessionSettings(url: string, patch: SessionDefaultsPatch): LastSessionSettings | null {
-  return mergeScopeRecord(url, patch, Date.now())
+export function saveLastSessionSettings(scope: string, patch: LastSessionSettings): boolean {
+  let persisted = true
+  const profile = patch.modelProfile?.trim()
+  if (profile) persisted = write(key(scope, 'modelProfile'), profile)
+  if (patch.reasoningEffort !== undefined && VALID_REASONING_EFFORTS.has(patch.reasoningEffort)) {
+    persisted = write(key(scope, 'reasoningEffort'), patch.reasoningEffort) && persisted
+  }
+  return persisted
 }
 
 export function remotePreferenceScope(url: string, workspaceKey: string): string {
