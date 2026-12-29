@@ -32,7 +32,7 @@ func TestEnvironmentScope(t *testing.T) {
 	if err := set.SetCommandToolchainPaths([]string{root}); err != nil {
 		t.Fatal(err)
 	}
-	if got := set.tools["command"].(CommandTool).currentToolchainPaths(); len(got) != 1 || got[0] != set.CommandToolchainPaths()[0] {
+	if got, err := set.tools["command"].(CommandTool).currentToolchainPaths(); err != nil || len(got) != 1 || got[0] != set.CommandToolchainPaths()[0] {
 		t.Fatal("registered command has stale toolchain paths")
 	}
 	before := snapshot()

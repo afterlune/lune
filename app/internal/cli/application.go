@@ -27,18 +27,12 @@ type CommandController interface {
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)
 }
 
-// ToolchainController exposes command sandbox toolchain configuration to the CLI.
-type ToolchainController interface {
-	CommandToolchainPaths() []string
-	SetCommandToolchainPaths([]string) error
-}
-
 // LaunchOptions configures initial CLI session settings.
 type LaunchOptions struct {
 	preferences    *settings.Store
 	MCP            MCPController
 	Commands       CommandController
-	Toolchains     ToolchainController
+	Toolchains     settings.ToolchainController
 	SessionID      string
 	ModelProfile   string
 	PermissionMode core.PermissionMode
@@ -69,5 +63,5 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		defer store.Close()
 		opts.preferences = store
 	}
-	return runCoreChatLoopWithOptions(coreCLIApplication{Core: client, mcp: opts.MCP, commands: opts.Commands, toolchains: opts.Toolchains}, bufio.NewReader(stdin), stdout, stderr, startKeyboardInputWatcher, opts)
+	return runCoreChatLoopWithOptions(coreCLIApplication{Core: client, mcp: opts.MCP, commands: opts.Commands}, bufio.NewReader(stdin), stdout, stderr, startKeyboardInputWatcher, opts)
 }

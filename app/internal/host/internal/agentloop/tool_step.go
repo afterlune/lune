@@ -563,7 +563,7 @@ func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *External
 		}
 		raw = model.NewToolOutputText(text)
 	}
-	budgeted, _ := runtimepermission.BudgetModelToolOutput(budgetCtx, raw)
+	budgeted, _ := publictool.BudgetModelToolOutput(budgetCtx, raw)
 	return budgeted
 }
 

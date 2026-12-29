@@ -15,7 +15,7 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const editFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string","description":"Replacement, empty to delete"}},"required":["old_text","new_text"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}`
+const editFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute."},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string","description":"Empty deletes the match."}},"required":["old_text","new_text"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}`
 
 type textEdit struct {
 	Old string  `json:"old_text"`
@@ -31,7 +31,7 @@ type EditFileTool struct {
 }
 
 func (EditFileTool) Definition() model.FunctionTool {
-	return functionDefinition("edit_file", "Apply non-overlapping edits together. Each old_text must be a unique exact text match in the original file. LF and CRLF are equivalent if no exact match exists.", editFileSchema)
+	return functionDefinition("edit_file", "Apply non-overlapping edits together. Each old_text needs a unique exact text match in the original file, with LF/CRLF fallback.", editFileSchema)
 }
 
 func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {

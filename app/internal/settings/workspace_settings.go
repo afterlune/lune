@@ -10,7 +10,33 @@ import (
 	"time"
 
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/internal/toolchains"
 )
+
+// ToolchainController exposes the grants currently used by the command sandbox.
+type ToolchainController interface {
+	CommandToolchainPaths() []string
+	SetCommandToolchainPaths([]string) error
+}
+
+// RefreshToolchains commits the workspace grants before making them available
+// to running clients. A failed activation leaves the saved choice for next launch.
+func (s *Store) RefreshToolchains(workspace string, active ToolchainController) ([]string, error) {
+	if active == nil {
+		return nil, errors.New("command toolchain configuration is unavailable")
+	}
+	roots, err := toolchains.AutoDetectRoots()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.SaveWorkspaceCommandToolchainPaths(workspace, roots); err != nil {
+		return nil, fmt.Errorf("Failed to save toolchains. Active grants unchanged: %w", err)
+	}
+	if err := active.SetCommandToolchainPaths(roots); err != nil {
+		return nil, fmt.Errorf("Saved toolchains, but could not activate them: %w", err)
+	}
+	return roots, nil
+}
 
 // LoadWorkspaceCommandToolchainPaths returns the explicitly authorized host
 // toolchain roots for a workspace.

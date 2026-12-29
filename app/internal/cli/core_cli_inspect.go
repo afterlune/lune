@@ -87,7 +87,7 @@ func handleCoreCLIPermissions(client cliCore, line string, stdout, stderr io.Wri
 	fmt.Fprintf(stdout, "Permissions · %s\n", mode)
 }
 
-func handleCoreCLIToolchains(client cliCore, line string, stdout, stderr io.Writer) {
+func handleCoreCLIToolchains(workspace string, opts LaunchOptions, line string, stdout, stderr io.Writer) {
 	fields := strings.Fields(line)
 	subcmd := ""
 	if len(fields) > 1 {
@@ -95,7 +95,11 @@ func handleCoreCLIToolchains(client cliCore, line string, stdout, stderr io.Writ
 	}
 	switch subcmd {
 	case "", "list":
-		current := client.CommandToolchainPaths()
+		if opts.Toolchains == nil {
+			fmt.Fprintln(stderr, "Command toolchain configuration is unavailable.")
+			return
+		}
+		current := opts.Toolchains.CommandToolchainPaths()
 		if len(current) == 0 {
 			fmt.Fprintln(stdout, "No command toolchains configured. Use '/toolchains detect' or '/toolchains refresh'.")
 			return
@@ -112,21 +116,13 @@ func handleCoreCLIToolchains(client cliCore, line string, stdout, stderr io.Writ
 		}
 		fmt.Fprintf(stdout, "Detected host toolchains (%d):\n", len(candidates))
 		for _, c := range candidates {
-			rootInfo := c.Root
-			if rootInfo == "" {
-				rootInfo = "(skipped: " + c.Note + ")"
-			}
-			fmt.Fprintf(stdout, "  - %s: %s (root: %s)\n", c.Name, c.Executable, rootInfo)
+			fmt.Fprintf(stdout, "  - %s: %s (root: %s)\n", c.Name, c.Executable, c.RootInfo())
 		}
 	case "refresh":
-		roots := toolchains.AutoDetectRoots()
-		if err := client.SetCommandToolchainPaths(roots); err != nil {
-			fmt.Fprintf(stderr, "error: update toolchains: %v\n", err)
+		roots, err := opts.preferences.RefreshToolchains(workspace, opts.Toolchains)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
 			return
-		}
-		if userStore, err := settings.OpenUser(); err == nil {
-			_ = userStore.SaveWorkspaceCommandToolchainPaths(client.Workspace(), roots)
-			_ = userStore.Close()
 		}
 		fmt.Fprintf(stdout, "Refreshed toolchains (%d):\n", len(roots))
 		for _, p := range roots {

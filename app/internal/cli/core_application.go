@@ -10,9 +10,8 @@ import (
 
 type coreCLIApplication struct {
 	*core.Core
-	mcp        MCPController
-	commands   CommandController
-	toolchains ToolchainController
+	mcp      MCPController
+	commands CommandController
 }
 
 func (a coreCLIApplication) OpenSessionRuntime(ctx context.Context, sessionID string) (cliRuntime, error) {
@@ -48,20 +47,6 @@ func (r cliSessionRuntime) StopCommand(ctx context.Context, id string) (core.Com
 		return core.CommandOutput{}, errors.New("command manager is unavailable")
 	}
 	return r.commands.StopCommand(ctx, r.sessionID, id)
-}
-
-func (a coreCLIApplication) CommandToolchainPaths() []string {
-	if a.toolchains == nil {
-		return nil
-	}
-	return a.toolchains.CommandToolchainPaths()
-}
-
-func (a coreCLIApplication) SetCommandToolchainPaths(paths []string) error {
-	if a.toolchains == nil {
-		return errors.New("toolchain configuration is unavailable")
-	}
-	return a.toolchains.SetCommandToolchainPaths(paths)
 }
 
 func (a coreCLIApplication) MCPServers() []mcp.ServerStatus {

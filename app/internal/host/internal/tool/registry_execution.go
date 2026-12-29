@@ -158,7 +158,7 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Context, error) {
 	ctx := p.ctx
 	if p.pathGrant != nil {
-		ctx = WithApprovedPathGrant(ctx, *p.pathGrant)
+		ctx = publictool.WithApprovedPathGrant(ctx, *p.pathGrant)
 	}
 	if p.authTool != nil {
 		var err error
@@ -227,15 +227,14 @@ func (r *Registry) contextWithPermissionMode(ctx context.Context, name string) c
 	if ctx == nil {
 		return nil
 	}
-	if _, ok := permissionModeFromContext(ctx); ok {
+	if publictool.PermissionModeFromContext(ctx) != "" {
 		return ctx
 	}
 	_, ok := r.ToolMetadata(name)
 	if !ok {
 		return ctx
 	}
-	mode := permissionModeFromRegistry(ctx, r.permissions)
-	return WithPermissionMode(ctx, string(mode))
+	return publictool.WithPermissionMode(ctx, string(r.permissions.modeValue()))
 }
 
 // ExecuteCall runs a function call from a Responses API result and returns the
@@ -531,7 +530,7 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 		if skipBudget {
 			toolOutput = *result.ModelOutput
 			if result.Err != nil {
-				errText, errTruncated, errOrig := budgetTextWithError(ctx, "", result.Err, defaultOutputLimit)
+				errText, errTruncated, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{})
 				if errTruncated {
 					truncated = true
 					origBytes = errOrig
@@ -546,11 +545,11 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 				}
 			}
 		} else {
-			toolOutput, truncated, origBytes = budgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, defaultOutputLimit)
+			toolOutput, truncated, origBytes = publictool.BudgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, publictool.OutputLimit{})
 		}
 	} else if skipBudget {
 		if result.Err != nil && len(result.Err.Error()) > 4*1024 {
-			budgetedErr, didTruncate, errOrig := budgetTextWithError(ctx, "", result.Err, outputLimit{maxBytes: 4 * 1024})
+			budgetedErr, didTruncate, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{MaxBytes: 4 * 1024})
 			if didTruncate {
 				truncated = true
 				origBytes = errOrig
@@ -567,7 +566,7 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 		}
 	} else {
 		var budgeted string
-		budgeted, truncated, origBytes = budgetTextWithError(ctx, result.Output, result.Err, defaultOutputLimit)
+		budgeted, truncated, origBytes = publictool.BudgetTextWithError(ctx, result.Output, result.Err, publictool.OutputLimit{})
 		toolOutput = model.NewToolOutputText(budgeted)
 	}
 	outcome := model.ToolOutcome{Kind: model.OutcomeSuccess}
@@ -638,7 +637,7 @@ func (r *Registry) RecheckApproval(ctx context.Context, original, mode string, a
 		return "", errors.New("approval permission mode is missing")
 	}
 	prepare := func(profile string) (preparedToolAuth, error) {
-		return r.prepareToolAuthorization(WithPermissionMode(ctx, profile), approval.Tool, approval.Arguments)
+		return r.prepareToolAuthorization(publictool.WithPermissionMode(ctx, profile), approval.Tool, approval.Arguments)
 	}
 	old, err := prepare(original)
 	if err != nil {

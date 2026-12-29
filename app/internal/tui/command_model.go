@@ -155,29 +155,15 @@ func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) 
 		var lines []string
 		lines = append(lines, fmt.Sprintf("**Detected Host Toolchains (%d):**", len(candidates)))
 		for _, c := range candidates {
-			rootInfo := c.Root
-			if rootInfo == "" {
-				rootInfo = "(skipped: " + c.Note + ")"
-			}
-			lines = append(lines, fmt.Sprintf("- **%s**: `%s` (root: `%s`)", c.Name, c.Executable, rootInfo))
+			lines = append(lines, fmt.Sprintf("- **%s**: `%s` (root: `%s`)", c.Name, c.Executable, c.RootInfo()))
 		}
 		m.addSystemEntry(strings.Join(lines, "\n"))
 		return m, nil
 
 	case "refresh":
-		roots := toolchains.AutoDetectRoots()
-		// Persist before Core: a failure must leave the previous authorization in
-		// place instead of granting toolchains that disappear on the next launch.
-		if err := saveUserToolchains(m.client.Workspace(), roots); err != nil {
-			m.addSystemEntry("Failed to save toolchains to user settings: " + err.Error() + "\nCore authorization unchanged. Fix user settings and run `/toolchains refresh` again.")
-			return m, nil
-		}
-		if m.toolchains == nil {
-			m.addSystemEntry("Command toolchain configuration is unavailable.")
-			return m, nil
-		}
-		if err := m.toolchains.SetCommandToolchainPaths(roots); err != nil {
-			m.addSystemEntry("Saved toolchains to user settings, but Core rejected them: " + err.Error())
+		roots, err := m.settingsStore.RefreshToolchains(m.client.Workspace(), m.toolchains)
+		if err != nil {
+			m.addSystemEntry(err.Error())
 			return m, nil
 		}
 		var lines []string
@@ -192,20 +178,6 @@ func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) 
 		m.addSystemEntry("Unknown toolchains subcommand. Usage: `/toolchains [list|detect|refresh]`.")
 		return m, nil
 	}
-}
-
-// saveUserToolchains persists the workspace toolchain grant that Core enforces, so
-// a settings failure is reported instead of silently diverging from Core.
-func saveUserToolchains(workspace string, roots []string) error {
-	store, err := settings.OpenUser()
-	if err != nil {
-		return err
-	}
-	saveErr := store.SaveWorkspaceCommandToolchainPaths(workspace, roots)
-	if closeErr := store.Close(); saveErr == nil {
-		saveErr = closeErr
-	}
-	return saveErr
 }
 
 // handleModelCommand handles the /model command.

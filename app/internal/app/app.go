@@ -457,7 +457,11 @@ func workspaceToolchainRoots(store *settings.Store, workspace string) ([]string,
 	if found {
 		return toolchains.AvailablePaths(stored), nil
 	}
-	roots, err := store.InitializeWorkspaceCommandToolchainPaths(workspace, toolchains.AutoDetectRoots())
+	detected, err := toolchains.AutoDetectRoots()
+	if err != nil {
+		return nil, err
+	}
+	roots, err := store.InitializeWorkspaceCommandToolchainPaths(workspace, detected)
 	if err != nil {
 		return nil, err
 	}

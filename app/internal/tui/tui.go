@@ -31,12 +31,6 @@ type CommandController interface {
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)
 }
 
-// ToolchainController exposes command sandbox toolchain configuration to the TUI.
-type ToolchainController interface {
-	CommandToolchainPaths() []string
-	SetCommandToolchainPaths([]string) error
-}
-
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
 	// CopyToClient forwards user-selected text to the attached terminal client.
@@ -47,7 +41,7 @@ type LaunchOptions struct {
 	ColorProfile          colorprofile.Profile
 	MCP                   MCPController
 	Commands              CommandController
-	Toolchains            ToolchainController
+	Toolchains            settings.ToolchainController
 	SpinnerVerbs          SpinnerVerbs
 	ModelConnections      ModelConnections
 	ModelConnectionNotice string

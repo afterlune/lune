@@ -244,6 +244,96 @@ func TestCommandToolPassesApprovedPathGrantsToSandboxExecutor(t *testing.T) {
 	}
 }
 
+func TestToolchainRootRejectedBeforeActivation(t *testing.T) {
+	ws := canonicalTestDir(t)
+	root := filepath.VolumeName(ws) + string(filepath.Separator)
+	if _, err := NormalizeCommandToolchainPaths([]string{root}); err == nil {
+		t.Fatal("accepted filesystem root as a toolchain")
+	}
+	valid := canonicalTestDir(t)
+	set, err := NewToolset(ToolsetOptions{Workspace: ws, CommandToolchainPaths: []string{valid}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close(t.Context())
+	if err := set.SetCommandToolchainPaths([]string{root}); err == nil {
+		t.Fatal("activated filesystem root")
+	}
+	if got := set.CommandToolchainPaths(); len(got) != 1 || got[0] != valid {
+		t.Fatalf("changed previous grants: %v", got)
+	}
+	cmd := CommandTool{Workspace: ws, CommandToolchainPaths: []string{root},
+		Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			t.Fatal("dispatched command with invalid grants")
+			return publictool.CommandResult{}, nil
+		})}
+	if result := cmd.Run(t.Context(), json.RawMessage(`{"command":"echo ok"}`)); result.Err == nil {
+		t.Fatal("direct command accepted filesystem root")
+	}
+}
+
+func TestToolchainRootReplacedAfterActivation(t *testing.T) {
+	dir := filepath.Join(canonicalTestDir(t), "toolchain")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dispatched := false
+	set, err := NewToolset(ToolsetOptions{Workspace: canonicalTestDir(t), CommandToolchainPaths: []string{dir},
+		CommandExecutor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			dispatched = true
+			return publictool.CommandResult{ExitCode: new(0)}, nil
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close(t.Context())
+	args := json.RawMessage(`{"command":"echo ok"}`)
+	approved, err := set.tools["command"].(CommandTool).FinalizeAuthorization(t.Context(), args, publictool.AuthorizationPrep{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{filepath.VolumeName(dir) + string(filepath.Separator), canonicalTestDir(t)} {
+		if err := os.Symlink(target, dir); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skip(err)
+			}
+			t.Fatal(err)
+		}
+		for _, ctx := range []context.Context{t.Context(), approved} {
+			if r := set.Run(ctx, "command", args); r.Err == nil || dispatched {
+				t.Fatalf("replacement %q reached executor=%v, err=%v", target, dispatched, r.Err)
+			}
+		}
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReadOnlyShellNarrowsFullAccessGrants(t *testing.T) {
+	ctx := WithPermissionMode(t.Context(), string(PermissionModeFullAccess))
+	grant := publictool.PathGrant{Path: canonicalTestDir(t), Access: publictool.PathReadWrite}
+	ctx = publictool.WithApprovedPathGrant(WithReadOnlyShell(ctx, true), grant)
+	policy, err := buildEffectiveCommandSandboxPolicy(ctx, canonicalTestDir(t), "", nil, nil, true)
+	if runtime.GOOS == "windows" {
+		if err == nil {
+			t.Fatal("accepted unsupported read-only sandbox")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant.Access = publictool.PathRead
+	if !policy.ReadOnlyWorkspace || !policy.IsolateHostRuntime || policy.Network || policy.HomeDir != "" ||
+		policy.PermissionMode != "workspace" || len(policy.Grants) != 1 || policy.Grants[0] != grant {
+		t.Fatalf("read-only shell widened authority: %+v", policy)
+	}
+}
+
 func TestHighRiskAndOpaqueCommandsRequireInteractiveExecution(t *testing.T) {
 	commands := []string{
 		"rm -rf ./build",

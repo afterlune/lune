@@ -326,11 +326,7 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		ts.commandOutputMaxLines.Store(int64(opts.CommandOutputMaxLines))
 	}
 
-	webCategory := publictool.Category{Name: "web", Description: "Search the web and fetch pages."}
-	network := publictool.Metadata{Category: webCategory, PermissionClass: publictool.PermissionNetwork, ReadOnly: true, AlwaysVisible: true}
-
-	switch opts.BuiltIns {
-	case BuiltInToolsAll:
+	if opts.BuiltIns == BuiltInToolsAll {
 		rootHandle, err := openWorkspaceRoot(opts.Workspace)
 		if err != nil {
 			return nil, err
@@ -366,15 +362,17 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: cmdTool, Metadata: commandMeta},
-			{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
-			{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 		}
-	case BuiltInToolsWeb:
-		ts.registrations = []publictool.Registration{
-			{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
-			{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
+	}
+	if opts.BuiltIns == BuiltInToolsAll || opts.BuiltIns == BuiltInToolsWeb {
+		network := publictool.Metadata{
+			Category:        publictool.Category{Name: "web", Description: "Search the web and fetch pages."},
+			PermissionClass: publictool.PermissionNetwork, ReadOnly: true, AlwaysVisible: true,
 		}
-	case BuiltInToolsNone:
+		ts.registrations = append(ts.registrations,
+			publictool.Registration{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
+			publictool.Registration{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
+		)
 	}
 
 	for _, reg := range ts.registrations {

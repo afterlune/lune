@@ -1,11 +1,41 @@
 package tools
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 )
+
+func TestBuiltInToolSets(t *testing.T) {
+	for _, tc := range []struct {
+		set   BuiltInToolSet
+		names []string
+	}{
+		{BuiltInToolsAll, []string{"read_file", "write_file", "edit_file", "command", "web_search", "web_fetch"}},
+		{BuiltInToolsWeb, []string{"web_search", "web_fetch"}},
+		{BuiltInToolsNone, nil},
+	} {
+		opts := ToolsetOptions{BuiltIns: tc.set}
+		if tc.set == BuiltInToolsAll {
+			opts.Workspace = t.TempDir()
+		}
+		set, err := NewToolset(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer set.Close(t.Context())
+		var names []string
+		for _, reg := range set.Registrations() {
+			names = append(names, reg.Tool.Definition().Name)
+		}
+		if !slices.Equal(names, tc.names) {
+			t.Fatalf("tool set %q registered %v, want %v", tc.set, names, tc.names)
+		}
+	}
+}
 
 func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 	definitions := map[string]model.FunctionTool{
@@ -19,7 +49,7 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		"web_fetch":  WebFetchTool{}.Definition(),
 	}
 	want := map[string][]string{
-		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov"},
+		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "start_line and limit to null", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov"},
 		"write_file": {"create or replace", "complete contents", "complete untruncated read_file", "external changes"},
 		"edit_file":  {"unique exact text match", "non-overlapping", "original file", "crlf"},
 		"command":    {"partial effects", "workspace command", "64 KB", "background=true", "session", "command_status", "command_stop"},
@@ -34,6 +64,24 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 			if !strings.Contains(description, strings.ToLower(term)) {
 				t.Errorf("%s description %q is missing %q", name, description, term)
 			}
+		}
+	}
+}
+
+func TestCommandSchemasKeepExecutionConstraints(t *testing.T) {
+	for _, schema := range []string{commandSchema, terminalSchema} {
+		if !json.Valid([]byte(schema)) {
+			t.Fatalf("invalid command schema: %s", schema)
+		}
+		for _, text := range []string{"Required with sandbox_permissions=network", "Do not detach", "default 1000", "No default for background commands"} {
+			if !strings.Contains(schema, text) {
+				t.Errorf("command schema missing %q", text)
+			}
+		}
+	}
+	for _, text := range []string{"Foreground only", "read-only workspace", "temporary HOME", "no network", "command_input", "screen revision", "80x24", "9000 cells"} {
+		if !strings.Contains(terminalSchema, text) || strings.Contains(commandSchema, text) {
+			t.Errorf("expected %q only for interactive commands", text)
 		}
 	}
 }

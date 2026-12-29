@@ -16,7 +16,7 @@ import (
 
 const (
 	duckDuckGoLiteURL = "https://lite.duckduckgo.com/lite/"
-	webSearchSchema   = `{"type":"object","properties":{"query":{"type":"string","description":"Search query"},"max_results":{"type":"integer","minimum":1,"maximum":10,"description":"Number of results to return (1-10)"}},"required":["query","max_results"],"additionalProperties":false}`
+	webSearchSchema   = `{"type":"object","properties":{"query":{"type":"string"},"max_results":{"type":"integer","minimum":1,"maximum":10}},"required":["query","max_results"],"additionalProperties":false}`
 )
 
 // WebSearchTool searches DuckDuckGo Lite and returns a JSON array of results.
@@ -26,7 +26,7 @@ type WebSearchTool struct {
 }
 
 func (WebSearchTool) Definition() model.FunctionTool {
-	return functionDefinition("web_search", "Search the web for public online information, documentation, or external resources; returns titles, URLs, and snippets. Do not use for local paths or local files.", webSearchSchema)
+	return functionDefinition("web_search", "Search the public web for titles, URLs and snippets. Do not use for local files.", webSearchSchema)
 }
 
 func (t WebSearchTool) Run(ctx context.Context, raw json.RawMessage) Result {

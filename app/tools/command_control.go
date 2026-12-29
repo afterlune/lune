@@ -97,7 +97,7 @@ func (t CommandControlTool) Run(ctx context.Context, raw json.RawMessage) Result
 	if readErr != nil {
 		snapshot = output
 	}
-	modelOutput, truncated, origBytes := budgetManagedCommandOutput(ctx, output, commandOutputLimit, false)
+	modelOutput, truncated, origBytes := publictool.BudgetManagedCommandOutput(ctx, output, publictool.OutputLimit{}, false)
 	return Result{
 		Output:  string(modelOutput),
 		Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},

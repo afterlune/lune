@@ -16,7 +16,7 @@ func TestAskUserToolContractAndSuspension(t *testing.T) {
 	if def.Name != "ask_user" {
 		t.Fatalf("Name = %q, want ask_user", def.Name)
 	}
-	if def.Description != "Ask the user for clarification or decisions. The turn pauses until the user responds." {
+	if def.Description != "Ask questions and pause until the user answers." {
 		t.Fatalf("unexpected tool description: %q", def.Description)
 	}
 	ctx := publictool.WithInvocationID(context.Background(), "inv-42")

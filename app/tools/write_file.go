@@ -10,7 +10,7 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const writeFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"content":{"type":"string","description":"Complete file contents to write"}},"required":["path","content"],"additionalProperties":false}`
+const writeFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute."},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`
 
 // WriteFileTool creates or replaces a file inside the workspace.
 type WriteFileTool struct {
@@ -21,7 +21,7 @@ type WriteFileTool struct {
 }
 
 func (WriteFileTool) Definition() model.FunctionTool {
-	return functionDefinition("write_file", "Create or replace a file with complete contents. Replacement requires a complete untruncated read_file result or full write in this task, with no intervening external changes.", writeFileSchema)
+	return functionDefinition("write_file", "Create or replace a file with complete contents. Overwrite only after a complete untruncated read_file or full write in this task, with no external changes since.", writeFileSchema)
 }
 
 func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {

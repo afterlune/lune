@@ -709,33 +709,49 @@ func TestCLIPermissionsCommandSupportsWorkspaceMode(t *testing.T) {
 }
 
 func TestCLIToolchainsCommand(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	store, err := settings.Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	client := &fakeCLICore{workspace: t.TempDir()}
+	opts := LaunchOptions{Toolchains: client, preferences: store}
 	var stdout, stderr bytes.Buffer
 
-	handleCoreCLIToolchains(client, "/toolchains", &stdout, &stderr)
+	handleCoreCLIToolchains(client.Workspace(), opts, "/toolchains", &stdout, &stderr)
 	if !strings.Contains(stdout.String(), "No command toolchains configured") {
 		t.Fatalf("unexpected output for /toolchains: %s", stdout.String())
 	}
 
 	stdout.Reset()
-	handleCoreCLIToolchains(client, "/toolchains detect", &stdout, &stderr)
+	handleCoreCLIToolchains(client.Workspace(), opts, "/toolchains detect", &stdout, &stderr)
 	if !strings.Contains(stdout.String(), "Detected") && !strings.Contains(stdout.String(), "No host toolchains") {
 		t.Fatalf("unexpected output for /toolchains detect: %s", stdout.String())
 	}
 
 	stdout.Reset()
-	handleCoreCLIToolchains(client, "/toolchains refresh", &stdout, &stderr)
+	handleCoreCLIToolchains(client.Workspace(), opts, "/toolchains refresh", &stdout, &stderr)
 	if !strings.Contains(stdout.String(), "Refreshed toolchains") {
 		t.Fatalf("unexpected output for /toolchains refresh: %s", stdout.String())
 	}
 
 	stderr.Reset()
-	handleCoreCLIToolchains(client, "/toolchains invalid", &stdout, &stderr)
+	handleCoreCLIToolchains(client.Workspace(), opts, "/toolchains invalid", &stdout, &stderr)
 	if !strings.Contains(stderr.String(), "usage: /toolchains") {
 		t.Fatalf("unexpected error for invalid subcommand: %s", stderr.String())
+	}
+
+	// Closing the actual store fails the write before any activation.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client.toolchainPaths = []string{"unchanged"}
+	stdout.Reset()
+	stderr.Reset()
+	handleCoreCLIToolchains(client.Workspace(), opts, "/toolchains refresh", &stdout, &stderr)
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "Failed to save toolchains") ||
+		len(client.toolchainPaths) != 1 || client.toolchainPaths[0] != "unchanged" {
+		t.Fatalf("refresh changed live grants or hid a write failure: %v %q %q", client.toolchainPaths, stdout.String(), stderr.String())
 	}
 }
 

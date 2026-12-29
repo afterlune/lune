@@ -67,8 +67,6 @@ type cliCore interface {
 	EnableMCPServer(string) error
 	DisableMCPServer(string) error
 	AuthenticateMCPServer(context.Context, string) error
-	CommandToolchainPaths() []string
-	SetCommandToolchainPaths([]string) error
 }
 
 // cliHelpText renders the slash command table from the shared registry. The list
@@ -648,7 +646,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		case line == "/permissions" || strings.HasPrefix(line, "/permissions "):
 			handleCoreCLIPermissions(permissions, line, stdout, stderr)
 		case line == "/toolchains" || strings.HasPrefix(line, "/toolchains "):
-			handleCoreCLIToolchains(client, line, stdout, stderr)
+			handleCoreCLIToolchains(client.Workspace(), opts, line, stdout, stderr)
 		case line == "/compact":
 			fmt.Fprintln(stderr, "Compacting")
 			compactCtx := ctx

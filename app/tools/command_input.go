@@ -32,7 +32,7 @@ func (CommandInputTool) FinalizeAuthorization(ctx context.Context, _ json.RawMes
 }
 
 func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
-	if ctx.Value(ttyAuthorization{}) != true || tool.ReadOnlyShell(ctx) || resolvedMode(ctx) == PermissionModeReadOnly {
+	if ctx.Value(ttyAuthorization{}) != true || ReadOnlyShellFromContext(ctx) {
 		return Result{Err: errors.New("terminal input requires authorization")}
 	}
 	var a struct {
@@ -58,7 +58,7 @@ func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	data, cut, n := budgetManagedCommandOutput(ctx, out, commandOutputLimit, false)
+	data, cut, n := tool.BudgetManagedCommandOutput(ctx, out, tool.OutputLimit{}, false)
 	return Result{Output: string(data), Details: &tool.ExecutionDetails{Command: &out, Truncated: cut, OriginalBytes: n}}
 }
 

@@ -692,6 +692,44 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 
 var _ = tool.Registration{}
 
+func TestDefaultToolDeclarations(t *testing.T) {
+	provider := &planRuntimeProvider{responses: []*model.ModelResponse{completedText("done")}}
+	rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), provider, storageMemory.NewSessionStore())
+	defer rt.Close(t.Context())
+	sess, err := rt.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := core.NewTaskInput("inspect the project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RunTask(t.Context(), core.TaskRequest{SessionID: sess.ID, Input: input}); err != nil {
+		t.Fatal(err)
+	}
+	requests := provider.snapshotRequests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want 1", len(requests))
+	}
+	defs := requests[0].Tools
+	var names []string
+	for _, def := range defs {
+		fn, ok := def.(model.FunctionTool)
+		if !ok || fn.Strict == nil || !*fn.Strict {
+			t.Fatalf("expected a strict function, got %v", def)
+		}
+		names = append(names, fn.Name)
+	}
+	want := []string{"ask_user", "command", "edit_file", "read_file", "web_fetch", "web_search", "write_file", "select_tool_category"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("initial tools = %v, want %v", names, want)
+	}
+	data, err := json.Marshal(defs)
+	if err != nil || len(data) > 5200 {
+		t.Fatalf("initial tools: %d bytes, err=%v", len(data), err)
+	}
+}
+
 func TestBuiltInToolDiscovery(t *testing.T) {
 	ctx := context.Background()
 	project, _ := testProjectWithProvider()

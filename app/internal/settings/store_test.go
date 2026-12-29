@@ -1,9 +1,11 @@
 package settings
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -146,6 +148,68 @@ func TestToolchainInitializationPreservesExplicitGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(want)
+	}
+}
+
+func TestToolchainInitializationRacesExplicitEmptyGrants(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "settings.db")
+	first, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	ws := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		_, err := first.InitializeWorkspaceCommandToolchainPaths(ws, []string{filepath.Join(ws, "detected")})
+		done <- err
+	}()
+	saveErr := second.SaveWorkspaceCommandToolchainPaths(ws, []string{})
+	if err := errors.Join(saveErr, <-done); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := first.LoadWorkspaceCommandToolchainPaths(ws); err != nil || !ok || len(got) != 0 {
+		t.Fatalf("explicit empty grant set lost: %v, %v, %v", got, ok, err)
+	}
+}
+
+type rejectingToolchains struct {
+	check func([]string)
+}
+
+func (rejectingToolchains) CommandToolchainPaths() []string { return nil }
+func (c rejectingToolchains) SetCommandToolchainPaths(paths []string) error {
+	c.check(paths)
+	return errors.New("activation failed")
+}
+
+func TestToolchainRefreshCommitsBeforeActivation(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ws := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	if _, err := store.RefreshToolchains(ws, nil); err == nil {
+		t.Fatal("accepted missing controller")
+	}
+	if _, found, err := store.LoadWorkspaceCommandToolchainPaths(ws); err != nil || found {
+		t.Fatalf("saved grants without a controller: found=%t err=%v", found, err)
+	}
+	ctl := rejectingToolchains{check: func(paths []string) {
+		got, found, err := store.LoadWorkspaceCommandToolchainPaths(ws)
+		if err != nil || !found || !reflect.DeepEqual(paths, got) {
+			t.Fatalf("saved grants at activation = %v, %t, %v, want %v", got, found, err, paths)
+		}
+	}}
+	if _, err := store.RefreshToolchains(ws, ctl); err == nil || !strings.Contains(err.Error(), "Saved toolchains") || !strings.Contains(err.Error(), "activation failed") {
+		t.Fatalf("refresh did not distinguish a failed activation: %v", err)
 	}
 }
 

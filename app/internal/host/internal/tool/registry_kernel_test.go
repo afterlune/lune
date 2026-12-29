@@ -125,7 +125,7 @@ func TestKernelRegistryOverrideAndAtomicRestore(t *testing.T) {
 		if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{Tool: override, Metadata: meta}}); !errors.Is(err, publictool.ErrInvalidTool) {
 			t.Fatalf("incompatible override accepted: %v", err)
 		}
-		if res := reg.Run(WithPermissionMode(t.Context(), "read-only"), "echo", json.RawMessage(`{}`)); res.Err != nil || res.Output != "default echo" {
+		if res := reg.Run(publictool.WithPermissionMode(t.Context(), "read-only"), "echo", json.RawMessage(`{}`)); res.Err != nil || res.Output != "default echo" {
 			t.Fatal("failed override changed read-only dispatch", res)
 		}
 	}

@@ -46,7 +46,7 @@ func TestCategorySelectorOffersOptionalToolNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	parameters := string(definition.Parameters)
-	if !strings.Contains(parameters, "empty array") || strings.Contains(definition.Description, "empty list") || !strings.Contains(definition.Description, "files: Files") {
+	if !strings.Contains(parameters, "empty array") || !strings.Contains(parameters, "Exact names or declared aliases") || !strings.Contains(definition.Description, "files: Files") {
 		t.Fatalf("category selector descriptions: %s %s", definition.Description, parameters)
 	}
 	if !strings.Contains(parameters, `"tools"`) {

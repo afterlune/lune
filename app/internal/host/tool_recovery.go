@@ -329,7 +329,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 			resolution = storage.ToolInvocationResolved
 			text = "Host-supplied result for an unknown tool outcome: " + choice.Output
 		}
-		bounded, _ := tool.BudgetModelToolOutput(ctx, model.NewToolOutputText(text))
+		bounded, _ := publictool.BudgetModelToolOutput(ctx, model.NewToolOutputText(text))
 		outcome := model.ToolOutcome{Kind: model.OutcomeSkipped}
 		if decision == ToolRecoveryResolve {
 			outcome.Kind = model.OutcomeResolved

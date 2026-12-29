@@ -20,7 +20,7 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const readFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file or directory path"},"start_line":{"type":["integer","null"],"minimum":1,"description":"One-based first line or directory entry to read; defaults to 1"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum lines or entries to return; defaults to 200"}},"required":["path","start_line","limit"],"additionalProperties":false}`
+const readFileSchema = `{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":["integer","null"],"minimum":1,"description":"First line or entry, default 1."},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Lines or entries, default 200."}},"required":["path","start_line","limit"],"additionalProperties":false}`
 
 // ReadFileTool reads paginated text, directory entries or one bounded media file.
 type ReadFileTool struct {
@@ -30,7 +30,7 @@ type ReadFileTool struct {
 }
 
 func (ReadFileTool) Definition() model.FunctionTool {
-	return functionDefinition("read_file", "Read a workspace or absolute file or directory. Directories list sorted direct children only, paged with start_line and limit. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support.", readFileSchema)
+	return functionDefinition("read_file", "Read a file or directory by workspace or absolute path. Page sorted direct children or a text line range with line numbers. More content includes the next start_line. For model-supported images (PNG/JPEG/WebP), audio (MP3/WAV, also FLAC/OGG/AAC/AIFF on Gemini) or video (MP4/WebM/MOV), set start_line and limit to null.", readFileSchema)
 }
 
 type readFileArgs struct {

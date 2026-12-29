@@ -39,7 +39,7 @@ type tuiModel struct {
 	client           *core.Core
 	mcp              MCPController
 	commands         CommandController
-	toolchains       ToolchainController
+	toolchains       settings.ToolchainController
 	runtime          *core.SessionRuntime
 	workspace        string
 	sessionID        string

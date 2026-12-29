@@ -2,8 +2,6 @@ package tool
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 	"sync"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -28,7 +26,7 @@ func (s *SessionPathGrantStore) Allows(request publictool.PathGrant) bool {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return PathGrantAllows(s.grants, request)
+	return publictool.PathGrantAllows(s.grants, request)
 }
 
 func (s *SessionPathGrantStore) Add(grant publictool.PathGrant) {
@@ -37,13 +35,13 @@ func (s *SessionPathGrantStore) Add(grant publictool.PathGrant) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if PathGrantAllows(s.grants, grant) {
+	if publictool.PathGrantAllows(s.grants, grant) {
 		return
 	}
 	// Replace a narrower grant when this grant subsumes it.
 	kept := s.grants[:0]
 	for _, existing := range s.grants {
-		if grantCovers(grant, existing) {
+		if grant.Covers(existing) {
 			continue
 		}
 		kept = append(kept, existing)
@@ -73,45 +71,4 @@ func SessionPathGrantStoreFromContext(ctx context.Context) *SessionPathGrantStor
 	}
 	store, _ := ctx.Value(sessionPathGrantStoreKey{}).(*SessionPathGrantStore)
 	return store
-}
-
-func WithApprovedPathGrant(ctx context.Context, grant publictool.PathGrant) context.Context {
-	return publictool.WithApprovedPathGrant(ctx, grant)
-}
-
-func ApprovedPathGrantFromContext(ctx context.Context) (publictool.PathGrant, bool) {
-	return publictool.ApprovedPathGrantFromContext(ctx)
-}
-
-// PathGrantAllows reports whether one grant covers the requested directory and
-// access level. Read-write grants also cover reads.
-func PathGrantAllows(grants []publictool.PathGrant, requested publictool.PathGrant) bool {
-	for _, grant := range grants {
-		if grantCovers(grant, requested) {
-			return true
-		}
-	}
-	return false
-}
-
-func grantCovers(grant, requested publictool.PathGrant) bool {
-	if grant.Access != publictool.PathReadWrite && grant.Access != requested.Access {
-		return false
-	}
-	root := filepath.Clean(grant.Path)
-	candidate := filepath.Clean(requested.Path)
-	if filepath.Separator == '\\' {
-		if !strings.EqualFold(filepath.VolumeName(root), filepath.VolumeName(candidate)) {
-			return false
-		}
-		root = strings.ToLower(root)
-		candidate = strings.ToLower(candidate)
-	} else if filepath.VolumeName(root) != filepath.VolumeName(candidate) {
-		return false
-	}
-	relative, err := filepath.Rel(root, candidate)
-	if err != nil {
-		return false
-	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }

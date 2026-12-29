@@ -12,7 +12,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-const webFetchSchema = `{"type":"object","properties":{"url":{"type":"string","description":"Absolute HTTP or HTTPS URL to fetch"}},"required":["url"],"additionalProperties":false}`
+const webFetchSchema = `{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}`
 
 // WebFetchTool fetches an HTML or text page and returns readable text.
 type WebFetchTool struct {
@@ -20,7 +20,7 @@ type WebFetchTool struct {
 }
 
 func (WebFetchTool) Definition() model.FunctionTool {
-	return functionDefinition("web_fetch", "Fetch an HTTP(S) page and return its title and readable text.", webFetchSchema)
+	return functionDefinition("web_fetch", "Fetch an absolute HTTP(S) URL for its title and readable text.", webFetchSchema)
 }
 
 func (t WebFetchTool) Run(ctx context.Context, raw json.RawMessage) Result {

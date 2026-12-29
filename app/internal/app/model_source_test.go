@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -184,6 +185,19 @@ func TestWorkspaceToolchainGrantsFailClosed(t *testing.T) {
 	}
 	if roots, err := workspaceToolchainRoots(store, ws); err != nil || len(roots) != 0 {
 		t.Fatal("overrode an explicit empty set of grants", err)
+	}
+	root := filepath.VolumeName(ws) + string(filepath.Separator)
+	valid, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, saved := range [][]string{{root}, {root, valid}} {
+		if err := store.SaveWorkspaceCommandToolchainPaths(ws, saved); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := workspaceToolchainRoots(store, ws); err != nil || !slices.Equal(got, saved[1:]) {
+			t.Fatalf("saved %v, got %v, err=%v", saved, got, err)
+		}
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

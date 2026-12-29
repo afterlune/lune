@@ -162,7 +162,7 @@ func callHasPathGrant(ctx context.Context, scope string, access publictool.PathA
 	if !ok {
 		return false
 	}
-	return PathGrantAllows([]publictool.PathGrant{grant}, publictool.PathGrant{Path: scope, Access: access})
+	return grant.Covers(publictool.PathGrant{Path: scope, Access: access})
 }
 
 func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, access publictool.PathAccess) bool {
@@ -172,7 +172,7 @@ func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, acces
 	if resolved.info == nil || !resolved.info.Mode().IsRegular() {
 		return false
 	}
-	dir, _ := toolOutputDirForContext(ctx)
+	dir, _ := publictool.ToolOutputDirForContext(ctx)
 	if dir == "" {
 		return false
 	}

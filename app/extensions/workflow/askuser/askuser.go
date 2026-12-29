@@ -128,12 +128,12 @@ func ToolDefinition() publictool.Definition {
 		"type": "object", "properties": map[string]any{
 			"questions": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
 				"type": "object", "properties": map[string]any{
-					"id":       map[string]any{"type": "string", "description": "Unique stable ID within this batch."},
-					"question": map[string]any{"type": "string", "description": "Question shown to the user."},
-					"options": map[string]any{"type": "array", "description": "The client adds a free-form answer automatically. An empty array requests only free-form input.", "items": map[string]any{"type": "object", "properties": map[string]any{
-						"label":       map[string]any{"type": "string", "description": "User-facing label."},
-						"description": map[string]any{"type": "string", "description": "Explanation shown with this option."},
-						"recommended": map[string]any{"type": "boolean", "description": "The UI preselects the recommended option. At most one option per question can be recommended."},
+					"id":       map[string]any{"type": "string", "description": "Stable ID unique in this batch."},
+					"question": map[string]any{"type": "string"},
+					"options": map[string]any{"type": "array", "description": "Free-form input is automatic. Use [] for free-form only.", "items": map[string]any{"type": "object", "properties": map[string]any{
+						"label":       map[string]any{"type": "string"},
+						"description": map[string]any{"type": "string"},
+						"recommended": map[string]any{"type": "boolean", "description": "At most one per question. Preselected in the UI."},
 					}, "required": []string{"label", "description"}, "additionalProperties": false}},
 				}, "required": []string{"id", "question", "options"}, "additionalProperties": false}},
 		}, "required": []string{"questions"}, "additionalProperties": false,
@@ -141,7 +141,7 @@ func ToolDefinition() publictool.Definition {
 	strict := true
 	return publictool.Definition{
 		Name:        ToolName,
-		Description: "Ask the user for clarification or decisions. The turn pauses until the user responds.",
+		Description: "Ask questions and pause until the user answers.",
 		Parameters:  parameters,
 		Strict:      &strict,
 	}

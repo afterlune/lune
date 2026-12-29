@@ -13,6 +13,30 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
+func TestPathGrantCoverage(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "approved")
+	child := filepath.Join(base, "child")
+	for _, tc := range []struct {
+		path        string
+		grant, want publictool.PathAccess
+		allowed     bool
+	}{
+		{base, publictool.PathRead, publictool.PathRead, true},
+		{child, publictool.PathReadWrite, publictool.PathRead, true},
+		{child, publictool.PathRead, publictool.PathReadWrite, false},
+		{child, publictool.PathReadWrite, publictool.PathReadWrite, true},
+		{filepath.Dir(base), publictool.PathReadWrite, publictool.PathRead, false},
+		{base + "-sibling", publictool.PathReadWrite, publictool.PathRead, false},
+	} {
+		grant := publictool.PathGrant{Path: base, Access: tc.grant}
+		request := publictool.PathGrant{Path: tc.path, Access: tc.want}
+		if PathGrantAllows([]publictool.PathGrant{grant}, request) != tc.allowed ||
+			callHasPathGrant(publictool.WithApprovedPathGrant(t.Context(), grant), tc.path, tc.want) != tc.allowed {
+			t.Errorf("grant %v, request %v: want allowed=%t", grant, request, tc.allowed)
+		}
+	}
+}
+
 func TestExternalFileToolsRequireScopedSessionGrants(t *testing.T) {
 	workspace := canonicalTestDir(t)
 	external := canonicalTestDir(t)

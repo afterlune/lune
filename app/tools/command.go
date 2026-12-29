@@ -20,10 +20,12 @@ import (
 )
 
 const (
-	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"}` + commandOptions
-	terminalSchema   = `{"type":"object","properties":{"command":{"type":"string","description":"Shell command to run in the workspace"},"tty":{"type":"boolean","description":"Interactive, task-scoped terminal with read-only workspace, temporary HOME, no network. Use command_input with the screen revision."},"rows":{"type":"integer","minimum":2,"maximum":100},"cols":{"type":"integer","minimum":8,"maximum":240}` + commandOptions
-	commandOptions   = `,"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Select default permissions or request network access."},"justification":{"type":"string","description":"Reason for requesting network access."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
-	maxCommandOutput = 1 << 20
+	commandDescription = "Run a workspace command (64 KB output). Check for partial effects before retrying. With background=true the session tracks the process across turns. Use command_status or command_stop."
+	commandFields      = `{"type":"object","properties":{"command":{"type":"string"}`
+	commandSchema      = commandFields + commandOptions
+	terminalSchema     = commandFields + `,"tty":{"type":"boolean","description":"Foreground only. Task-scoped terminal, read-only workspace, temporary HOME, no network. Use command_input with screen revision. Default 80x24, max 9000 cells."},"rows":{"type":"integer","minimum":2,"maximum":100},"cols":{"type":"integer","minimum":8,"maximum":240}` + commandOptions
+	commandOptions     = `,"sandbox_permissions":{"type":"string","enum":["default","network"]},"justification":{"type":"string","description":"Required with sandbox_permissions=network."},"background":{"type":"boolean","description":"Keep the service in the foreground. Do not detach with & or nohup."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait, default 1000."},"timeout_ms":{"type":"integer","minimum":1,"description":"Host-capped. No default for background commands."}},"required":["command"],"additionalProperties":false}`
+	maxCommandOutput   = 1 << 20
 )
 
 // CommandTool delegates local execution to a kernel-sandboxed executor.
@@ -43,15 +45,8 @@ type CommandTool struct {
 	toolchainPaths        func() []string
 }
 
-func (t CommandTool) outputLimit() outputLimit {
-	maxLines := t.OutputMaxLines
-	if t.outputMaxLinesRef != nil {
-		maxLines = int(t.outputMaxLinesRef.Load())
-	}
-	if maxLines < 0 {
-		maxLines = 0
-	}
-	return outputLimit{maxLines: maxLines, maxBytes: commandOutputMaxBytes}
+func (t CommandTool) outputLimit() publictool.OutputLimit {
+	return publictool.OutputLimit{MaxLines: t.GetOutputMaxLines()}
 }
 
 type commandArguments struct {
@@ -67,11 +62,12 @@ type commandArguments struct {
 }
 
 func (t CommandTool) interactive() bool { return t.Manager.Interactive() && t.sandboxCapability("pty") }
+
 func (t CommandTool) Definition() model.FunctionTool {
 	if t.interactive() {
-		return functionDefinition("command", "Run a workspace command. Failed commands may have partial effects. Output is limited to 64 KB. With background=true, the session manages the process beyond this task. Use command_status or command_stop. tty requires foreground execution (default 80x24, maximum 9000 cells).", terminalSchema)
+		return functionDefinition("command", commandDescription, terminalSchema)
 	}
-	return functionDefinition("command", "Run a non-interactive workspace command. Failed commands may have partial effects. Check before retrying. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
+	return functionDefinition("command", commandDescription+" Non-interactive.", commandSchema)
 }
 
 // IsConcurrencySafe allows non-background, non-destructive read-only commands to
@@ -149,17 +145,31 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	sandbox, ok := effectiveSandboxPolicyFromContext(ctx)
 	if !ok {
-		var err error
+		roots, err := t.currentToolchainPaths()
+		if err != nil {
+			return Result{Err: err}
+		}
 		sandbox, err = buildEffectiveCommandSandboxPolicy(
 			ctx,
 			workspace,
 			t.StateDir,
 			t.ProtectedPaths,
-			t.currentToolchainPaths(),
+			roots,
 			t.supportsReadOnlySandbox(),
 		)
 		if err != nil {
 			return Result{Err: err}
+		}
+	}
+	// A directory can be replaced after approval. Check the approved snapshot,
+	// never substitute a new target (or a newer workspace grant) at dispatch.
+	if paths := sandbox.CommandToolchainPaths; len(paths) != 0 {
+		resolved, err := NormalizeCommandToolchainPaths(paths)
+		if err != nil {
+			return Result{Err: err}
+		}
+		if !slices.Equal(resolved, paths) {
+			return Result{Err: errors.New("toolchain directory changed after authorization")}
 		}
 	}
 	request := publictool.CommandRequest{Command: args.Command, Workspace: workspace, InvocationID: publictool.InvocationID(ctx), Background: args.Background, Sandbox: sandbox}
@@ -187,7 +197,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			return Result{Err: err}
 		}
 		snapshot := output
-		modelOutput, truncated, origBytes := budgetManagedCommandOutput(ctx, output, t.outputLimit(), true)
+		modelOutput, truncated, origBytes := publictool.BudgetManagedCommandOutput(ctx, output, t.outputLimit(), true)
 		return Result{
 			Output:  string(modelOutput),
 			Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},
@@ -227,7 +237,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		details.Command.Error = err.Error()
 		err = nil
 	}
-	encoded, truncated, _ := budgetManagedCommandOutput(ctx, *details.Command, t.outputLimit(), true)
+	encoded, truncated, _ := publictool.BudgetManagedCommandOutput(ctx, *details.Command, t.outputLimit(), true)
 	modelOutput := string(encoded)
 	details.Truncated = truncated
 	if truncated {
@@ -307,6 +317,6 @@ func (t CommandTool) LookupInvocation(ctx context.Context, raw json.RawMessage) 
 	if out.Command.Background != args.Background {
 		return publictool.InvocationResult{}, false, errors.New("command background mode changed")
 	}
-	data, _, _ := budgetManagedCommandOutput(ctx, out, t.outputLimit(), true)
+	data, _, _ := publictool.BudgetManagedCommandOutput(ctx, out, t.outputLimit(), true)
 	return publictool.InvocationResult{Output: string(data), Command: &out.Command}, true, nil
 }

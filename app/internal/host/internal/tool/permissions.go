@@ -125,20 +125,6 @@ func PreapprovedRequestFromContext(ctx context.Context) (PreapprovedRequest, boo
 	return request, ok
 }
 
-// WithPermissionMode scopes an execution-only permission override to a tool call.
-// An empty mode leaves the registry's active mode in effect.
-func WithPermissionMode(ctx context.Context, mode string) context.Context {
-	return publictool.WithPermissionMode(ctx, mode)
-}
-
-func permissionModeFromContext(ctx context.Context) (PermissionMode, bool) {
-	mode := publictool.PermissionModeFromContext(ctx)
-	if mode == "" {
-		return "", false
-	}
-	return PermissionMode(mode), true
-}
-
 type resolvedModeKey struct{}
 
 func resolvedMode(ctx context.Context) PermissionMode {
@@ -147,11 +133,7 @@ func resolvedMode(ctx context.Context) PermissionMode {
 			return mode
 		}
 	}
-	return PermissionModeFromContext(ctx)
-}
-func PermissionModeFromContext(ctx context.Context) PermissionMode {
-	mode, _ := permissionModeFromContext(ctx)
-	return mode
+	return PermissionMode(publictool.PermissionModeFromContext(ctx))
 }
 
 type permissionDisposition uint8
@@ -500,8 +482,8 @@ func permissionsAllowsExplicitBypass(ctx context.Context, request PermissionRequ
 }
 
 func permissionModeFromRegistry(ctx context.Context, permissions *permissionSettings) PermissionMode {
-	if mode, ok := permissionModeFromContext(ctx); ok {
-		return mode
+	if mode := publictool.PermissionModeFromContext(ctx); mode != "" {
+		return PermissionMode(mode)
 	}
 	return permissions.modeValue()
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
@@ -33,11 +32,12 @@ var (
 	_ publictool.AuthorizableTool = EditFileTool{}
 )
 
-func (t CommandTool) currentToolchainPaths() []string {
+func (t CommandTool) currentToolchainPaths() ([]string, error) {
 	if t.toolchainPaths != nil {
-		return t.toolchainPaths()
+		return t.toolchainPaths(), nil
 	}
-	return slices.Clone(t.CommandToolchainPaths)
+	// A directly constructed command has not passed through NewToolset.
+	return NormalizeCommandToolchainPaths(t.CommandToolchainPaths)
 }
 
 func (t CommandTool) SetOutputMaxLines(limit int) {
@@ -67,7 +67,6 @@ func (t CommandTool) ExecutionFingerprint() string {
 			release()
 		}
 	}
-	toolchains := t.currentToolchainPaths()
 	shell, _ := directShell()
 	if local, ok := t.Executor.(localCommandEnvironment); ok {
 		shell, _ = local.LocalCommandEnvironment(nil)
@@ -80,7 +79,9 @@ func (t CommandTool) ExecutionFingerprint() string {
 	if wsID, err := workspacefs.FilesystemIdentity(workspace); err == nil && wsID != "" {
 		parts = append(parts, "workspaceID="+wsID)
 	}
-	if len(toolchains) > 0 {
+	if toolchains, err := t.currentToolchainPaths(); err != nil {
+		parts = append(parts, "invalid-toolchains")
+	} else if len(toolchains) > 0 {
 		parts = append(parts, "toolchains="+strings.Join(toolchains, ","))
 	}
 	return strings.Join(parts, ";")
@@ -207,6 +208,10 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 		policy.Grants = nil
 		return withEffectiveSandboxPolicy(context.WithValue(ctx, ttyAuthorization{}, true), policy), nil
 	}
+	roots, err := t.currentToolchainPaths()
+	if err != nil {
+		return ctx, err
+	}
 	if prep.RequireApproval {
 		if !t.supportsAdvisoryReadOnly() || publictool.ReadOnlyShell(ctx) || publictool.NoInteractiveDecisions(ctx) || commandRequest.Background || commandRequest.SandboxPermissions == "network" {
 			return ctx, errors.New("invalid advisory read-only command")
@@ -217,10 +222,10 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 			PermissionMode: string(PermissionModeWorkspace), Workspace: workspace,
 			AdvisoryReadOnly: true, IsolateHostRuntime: true,
 			ProtectedPaths:        commandProtectedPaths(workspace, t.StateDir, t.ProtectedPaths),
-			CommandToolchainPaths: t.currentToolchainPaths(),
+			CommandToolchainPaths: roots,
 		}), nil
 	}
-	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, t.StateDir, t.ProtectedPaths, t.currentToolchainPaths(), t.supportsReadOnlySandbox())
+	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, t.StateDir, t.ProtectedPaths, roots, t.supportsReadOnlySandbox())
 	if err != nil {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return ctx, &publictool.ExecutionBlockerError{Tool: "command", Reason: err.Error()}
@@ -260,10 +265,10 @@ func isOrdinaryHostRead(arguments json.RawMessage, grant *publictool.PathGrant) 
 		return false
 	}
 	raw, err := extractTargetPathArgument(arguments)
-	spill := canonicalizeExistingOrMissing(toolOutputDir())
+	spill := canonicalizeExistingOrMissing(publictool.ToolOutputDir())
 	return err == nil && spill != "" &&
 		!pathWithin("/proc", grant.Path) && !pathWithin("/sys", grant.Path) && !pathWithin("/dev", grant.Path) &&
-		!pathWithin(filepath.Clean(toolOutputDir()), filepath.Clean(raw)) &&
+		!pathWithin(filepath.Clean(publictool.ToolOutputDir()), filepath.Clean(raw)) &&
 		!pathWithin(spill, grant.Path) && !pathWithin(grant.Path, spill)
 }
 

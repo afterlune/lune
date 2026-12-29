@@ -116,7 +116,7 @@ func CategorySelectorDefinition(categories []ToolCategory) (model.FunctionTool, 
 			"tools": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Names of tools in this category to reveal. Pass an empty array to reveal every tool in the category.",
+				"description": "Exact names or declared aliases. An empty array selects all.",
 			},
 		},
 		Required:             []string{"category", "tools"},
@@ -128,7 +128,7 @@ func CategorySelectorDefinition(categories []ToolCategory) (model.FunctionTool, 
 	strict := true
 	return model.FunctionTool{
 		Name:        CategorySelectorName,
-		Description: "Reveal tools by category using a tool's exact registered name or a declared alias. Categories: " + strings.Join(descriptions, "; "),
+		Description: "Reveal tools from one category. " + strings.Join(descriptions, "; "),
 		Parameters:  parameters,
 		Strict:      &strict,
 	}, nil

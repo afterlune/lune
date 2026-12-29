@@ -3,6 +3,7 @@ package toolchains
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,14 @@ type Candidate struct {
 	Executable string `json:"executable"`
 	Root       string `json:"root"`
 	Note       string `json:"note,omitempty"`
+}
+
+// RootInfo explains skipped installations in the interactive clients.
+func (c Candidate) RootInfo() string {
+	if c.Root == "" {
+		return "(skipped: " + c.Note + ")"
+	}
+	return c.Root
 }
 
 var CommonToolchainNames = []string{"go", "node", "npm", "pnpm", "python", "py", "git"}
@@ -41,12 +50,15 @@ func DetectWith(lookPath func(string) (string, error)) []Candidate {
 		if err != nil {
 			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-			absolute = resolved
+		absolute, err = filepath.EvalSymlinks(absolute)
+		if err != nil {
+			continue
 		}
 		root := Root(name, absolute)
 		candidate := Candidate{Name: name, Executable: absolute, Root: root}
-		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Clean(root), filepath.Clean(os.Getenv("SystemRoot"))) {
+		if root == "" {
+			candidate.Note = "cannot grant a filesystem root"
+		} else if runtime.GOOS == "windows" && strings.EqualFold(filepath.Clean(root), filepath.Clean(os.Getenv("SystemRoot"))) {
 			candidate.Root = ""
 			candidate.Note = "py 启动器位于 Windows 目录；请手动选择 Python 安装目录，避免授权整个系统目录。"
 		}
@@ -55,100 +67,105 @@ func DetectWith(lookPath func(string) (string, error)) []Candidate {
 	return candidates
 }
 
-// Root extracts the installation root directory from an executable path.
+// Root returns the installation directory or "" if detection would grant
+// a filesystem root (for example, an unmerged /bin/git).
 func Root(name, executable string) string {
 	dir := filepath.Dir(executable)
-	parent := filepath.Dir(dir)
-	base := strings.ToLower(filepath.Base(dir))
 	switch strings.ToLower(name) {
 	case "go":
-		if base == "bin" {
-			return parent
+		if strings.EqualFold(filepath.Base(dir), "bin") {
+			dir = filepath.Dir(dir)
 		}
 	case "git":
-		if base == "cmd" || base == "bin" {
-			return parent
+		if base := filepath.Base(dir); strings.EqualFold(base, "cmd") || strings.EqualFold(base, "bin") {
+			dir = filepath.Dir(dir)
 		}
 	case "npm", "pnpm", "python", "py":
-		if base == "scripts" {
-			return parent
+		if strings.EqualFold(filepath.Base(dir), "scripts") {
+			dir = filepath.Dir(dir)
 		}
+	}
+	if filesystemRoot(dir) {
+		return ""
 	}
 	return dir
 }
 
-// NormalizePaths validates and canonicalizes toolchain root directories.
+// The volume includes the server and share for UNC paths.
+func filesystemRoot(dir string) bool {
+	tail := dir[len(filepath.VolumeName(dir)):]
+	return tail == "" || tail == string(filepath.Separator)
+}
+
+func resolveDirectory(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", errors.New("command toolchain path must not be empty")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	if filesystemRoot(dir) {
+		return "", errors.New("cannot grant a filesystem root")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("not a directory")
+	}
+	return dir, nil
+}
+
+// NormalizePaths rejects the entire requested change on any invalid grant.
 func NormalizePaths(paths []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(paths))
-	result := make([]string, 0, len(paths))
+	return normalize(paths, false)
+}
+
+// AvailablePaths restores only valid saved grants. An empty result remains
+// an explicit configuration, even when all the saved paths were skipped.
+func AvailablePaths(paths []string) []string {
+	roots, _ := normalize(paths, true)
+	return roots
+}
+
+func normalize(paths []string, restoring bool) ([]string, error) {
+	seen := make(map[string]bool, len(paths))
+	roots := make([]string, 0, len(paths))
 	for _, path := range paths {
-		path = strings.TrimSpace(path)
-		if path == "" {
-			return nil, errors.New("命令工具链目录不能为空")
-		}
-		absolute, err := filepath.Abs(path)
+		dir, err := resolveDirectory(path)
 		if err != nil {
-			return nil, fmt.Errorf("解析命令工具链目录 %q: %w", path, err)
+			if !restoring {
+				return nil, fmt.Errorf("command toolchain %q: %w", path, err)
+			}
+			slog.Warn("Skipping saved command toolchain", "path", path, "error", err)
+			continue
 		}
-		resolved, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return nil, fmt.Errorf("命令工具链目录不可用 %q: %w", path, err)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("检查命令工具链目录 %q: %w", path, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("命令工具链授权路径必须是目录: %q", path)
-		}
-		resolved, err = filepath.Abs(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("解析命令工具链目录 %q: %w", path, err)
-		}
-		key := filepath.Clean(resolved)
+		key := dir
 		if runtime.GOOS == "windows" {
 			key = strings.ToLower(key)
 		}
-		if _, exists := seen[key]; exists {
-			continue
+		if !seen[key] {
+			seen[key] = true
+			roots = append(roots, dir)
 		}
-		seen[key] = struct{}{}
-		result = append(result, resolved)
 	}
-	return result, nil
+	return roots, nil
 }
 
-// AvailablePaths filters paths to those that currently exist and resolve to directories.
-func AvailablePaths(paths []string) []string {
-	var available []string
-	for _, path := range paths {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			continue
-		}
-		info, err := os.Stat(resolved)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		available = append(available, resolved)
-	}
-	if normalized, err := NormalizePaths(available); err == nil {
-		return normalized
-	}
-	return nil
-}
-
-// AutoDetectRoots returns normalized roots of all automatically detected host toolchains.
-func AutoDetectRoots() []string {
-	candidates := Detect()
+// AutoDetectRoots returns validated, deduplicated installation directories.
+func AutoDetectRoots() ([]string, error) {
 	var roots []string
-	for _, c := range candidates {
+	for _, c := range Detect() {
 		if c.Root != "" {
 			roots = append(roots, c.Root)
 		}
 	}
-	if normalized, err := NormalizePaths(roots); err == nil {
-		return normalized
-	}
-	return nil
+	return NormalizePaths(roots)
 }

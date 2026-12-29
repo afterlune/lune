@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -235,6 +236,41 @@ const (
 type PathGrant struct {
 	Path   string     `json:"path"`
 	Access PathAccess `json:"access"`
+}
+
+// PathGrantAllows reports whether one grant covers the requested directory and
+// access level. Read-write grants also cover reads.
+func PathGrantAllows(grants []PathGrant, requested PathGrant) bool {
+	for _, grant := range grants {
+		if grant.Covers(requested) {
+			return true
+		}
+	}
+	return false
+}
+
+// Covers compares already resolved paths and their requested access level.
+// Callers remain responsible for resolving symlinks before checking a grant.
+func (grant PathGrant) Covers(requested PathGrant) bool {
+	if grant.Access != PathReadWrite && grant.Access != requested.Access {
+		return false
+	}
+	root := filepath.Clean(grant.Path)
+	candidate := filepath.Clean(requested.Path)
+	if filepath.Separator == '\\' {
+		if !strings.EqualFold(filepath.VolumeName(root), filepath.VolumeName(candidate)) {
+			return false
+		}
+		root = strings.ToLower(root)
+		candidate = strings.ToLower(candidate)
+	} else if filepath.VolumeName(root) != filepath.VolumeName(candidate) {
+		return false
+	}
+	relative, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }
 
 // ApprovalDecision represents the user's explicit decision for a permission request.

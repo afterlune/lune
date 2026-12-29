@@ -47,17 +47,17 @@ func buildEffectiveCommandSandboxPolicy(
 	toolchainPaths []string,
 	supportsReadOnlySandbox bool,
 ) (publictool.SandboxPolicy, error) {
-	protected := commandProtectedPaths(workspace, stateDir, extraProtected)
-
-	mode := resolvedMode(ctx)
+	mode := PermissionModeFromContext(ctx)
 	if mode == "" {
 		mode = PermissionModeWorkspace
 	}
-	sandboxMode := mode
-
-	readOnlyShell := sandboxMode == PermissionModeReadOnly || ReadOnlyShellFromContext(ctx)
-
-	if readOnlyShell {
+	policy := publictool.SandboxPolicy{
+		PermissionMode:        string(mode),
+		Workspace:             workspace,
+		CommandToolchainPaths: slices.Clone(toolchainPaths),
+		ProtectedPaths:        commandProtectedPaths(workspace, stateDir, extraProtected),
+	}
+	if mode == PermissionModeReadOnly || publictool.ReadOnlyShell(ctx) {
 		if runtime.GOOS == "windows" {
 			// AppContainer cannot mount the workspace read-only yet, so refuse
 			// instead of silently running with write access.
@@ -67,50 +67,25 @@ func buildEffectiveCommandSandboxPolicy(
 			return publictool.SandboxPolicy{}, errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")
 		}
 
-		var grants []publictool.PathGrant
-		if grant, ok := publictool.ApprovedPathGrantFromContext(ctx); ok {
-			grant.Access = publictool.PathRead
-			grants = append(grants, grant)
-		}
-		for _, path := range toolchainPaths {
-			grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
-		}
-		return publictool.SandboxPolicy{
-			PermissionMode:        string(PermissionModeWorkspace),
-			Workspace:             workspace,
-			HomeDir:               "",
-			Grants:                grants,
-			CommandToolchainPaths: slices.Clone(toolchainPaths),
-			ProtectedPaths:        protected,
-
-			Network:            false,
-			ReadOnlyWorkspace:  true,
-			HostReadOnly:       mode == PermissionModeReadOnly,
-			IsolateHostRuntime: true,
-		}, nil
+		policy.PermissionMode = string(PermissionModeWorkspace)
+		policy.ReadOnlyWorkspace = true
+		policy.HostReadOnly = mode == PermissionModeReadOnly
+		policy.IsolateHostRuntime = true
+	} else if mode == PermissionModeWorkspace && runtime.GOOS == "linux" {
+		policy.HostReadOnly = true
+		policy.DeniedReadPaths = []string{publictool.ToolOutputDir()}
+	} else if mode == PermissionModeFullAccess {
+		policy.Network = true
+		policy.HomeDir, _ = os.UserHomeDir()
 	}
-
-	var grants []publictool.PathGrant
 	if grant, ok := publictool.ApprovedPathGrantFromContext(ctx); ok {
-		grants = append(grants, grant)
+		if policy.ReadOnlyWorkspace {
+			grant.Access = publictool.PathRead
+		}
+		policy.Grants = append(policy.Grants, grant)
 	}
 	for _, path := range toolchainPaths {
-		grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
-	}
-	policy := publictool.SandboxPolicy{
-		PermissionMode:        string(sandboxMode),
-		Workspace:             workspace,
-		Grants:                grants,
-		CommandToolchainPaths: slices.Clone(toolchainPaths),
-		ProtectedPaths:        protected,
-		Network:               sandboxMode == PermissionModeFullAccess,
-	}
-	if sandboxMode == PermissionModeWorkspace && runtime.GOOS == "linux" {
-		policy.HostReadOnly = true
-		policy.DeniedReadPaths = []string{toolOutputDir()}
-	}
-	if sandboxMode == PermissionModeFullAccess {
-		policy.HomeDir, _ = os.UserHomeDir()
+		policy.Grants = append(policy.Grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
 	}
 	return policy, nil
 }
