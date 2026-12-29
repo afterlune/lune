@@ -1,11 +1,13 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
 	"unicode/utf8"
 
+	"github.com/afterlune/lune/app/internal/commandlog"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -23,18 +25,73 @@ func owned(record Record, sessionID, executionID, agentID string) bool {
 }
 
 func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID string, options publictool.CommandReadOptions) (publictool.CommandOutput, error) {
-	if ctx == nil || options.Cursor < 0 || options.Wait < 0 || options.Wait > MaxWait {
+	return m.read(ctx, sessionID, id, executionID, agentID, options, false)
+}
+
+// ReadStatus grants at most a read of an immutable prior foreground log.
+// It does not extend command ownership, process control or terminal access.
+func (m *Manager) ReadStatus(ctx context.Context, id string, options publictool.CommandReadOptions) (publictool.CommandOutput, error) {
+	who := publictool.CallIdentityFromContext(ctx)
+	if who.SessionID == "" || who.ExecutionID == "" || who.AgentID == "" {
+		return publictool.CommandOutput{}, errors.New("command owner identity is required")
+	}
+	return m.read(ctx, who.SessionID, id, who.ExecutionID, who.AgentID, options, true)
+}
+
+// Manages distinguishes dispatch ownership from read authorization. A local
+// handle must not be sent to an override when its owner no longer has access.
+func (m *Manager) Manages(ctx context.Context, session, id string) bool {
+	if session == "" || id == "" {
+		return false
+	}
+	headers, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: session, ID: id})
+	return err != nil || len(headers) != 0
+}
+
+// AuthorizeControl never reads output or refreshes a worker. Dispatch
+// rechecks the actual record, including any change in retained origins.
+func (m *Manager) AuthorizeControl(ctx context.Context, id string, stop bool) error {
+	who := publictool.CallIdentityFromContext(ctx)
+	if id == "" || who.SessionID == "" || who.ExecutionID == "" || who.AgentID == "" {
+		return errors.New("command and owner identity are required")
+	}
+	headers, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: who.SessionID, ID: id})
+	if err != nil {
+		return err
+	}
+	if len(headers) != 1 || headers[0].Info.ID != id {
+		return errors.New("command does not belong to this owner")
+	}
+	return authorizeRead(ctx, headers[0].Info, who.SessionID, who.ExecutionID, who.AgentID, !stop)
+}
+
+func (m *Manager) read(ctx context.Context, sessionID, id, executionID, agentID string, options publictool.CommandReadOptions, allowHistory bool) (publictool.CommandOutput, error) {
+	if ctx == nil || options.Cursor < 0 || options.Tail && options.Cursor != 0 ||
+		options.LimitBytes != 0 && (options.LimitBytes < utf8.UTFMax || options.LimitBytes > ReadLimit) ||
+		options.Wait < 0 || options.Wait > MaxWait {
 		return publictool.CommandOutput{}, errors.New("invalid command read options")
+	}
+	if options.Find != "" {
+		if options.Tail || options.AfterRevision != 0 || options.Wait != 0 {
+			return publictool.CommandOutput{}, errors.New("find reads a log snapshot without tail, after_revision or waiting")
+		}
+		if !utf8.ValidString(options.Find) || utf8.RuneCountInString(options.Find) > MaxFindRunes ||
+			options.LimitBytes > 0 && len(options.Find) > options.LimitBytes {
+			return publictool.CommandOutput{}, errors.New("find must fit the search and output limits")
+		}
 	}
 	m.mu.Lock()
 	j := m.jobs[id]
 	m.mu.Unlock()
 	if j != nil {
+		// Ownership is immutable. Don't call host policy while holding the job lock.
 		j.mu.Lock()
-		if !owned(j.record, sessionID, executionID, agentID) {
-			j.mu.Unlock()
-			return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
+		info := j.record.Info
+		j.mu.Unlock()
+		if err := authorizeRead(ctx, info, sessionID, executionID, agentID, false); err != nil {
+			return publictool.CommandOutput{}, err
 		}
+		j.mu.Lock()
 		if options.AfterRevision != 0 && j.record.Request.Terminal == nil {
 			j.mu.Unlock()
 			return publictool.CommandOutput{}, errors.New("after_revision requires a terminal")
@@ -44,7 +101,8 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 			return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 		}
 		changed := j.changed
-		unchanged := pageEnd(j.record, options.Cursor) == options.Cursor
+		_, page := retainedPage(j.record, options)
+		unchanged := len(page) == 0
 		if j.record.Request.Terminal != nil {
 			unchanged = j.record.Screen == nil || j.record.Screen.Revision == options.AfterRevision
 		}
@@ -67,14 +125,14 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 				return publictool.CommandOutput{}, err
 			}
 		}
-		return output(j.record, options.Cursor)
+		return output(j.record, options)
 	}
 	record, err := m.store.GetCommand(ctx, sessionID, id)
 	if err != nil {
 		return publictool.CommandOutput{}, err
 	}
-	if !owned(record, sessionID, executionID, agentID) {
-		return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
+	if err := authorizeRead(ctx, record.Info, sessionID, executionID, agentID, allowHistory && record.Request.Terminal == nil); err != nil {
+		return publictool.CommandOutput{}, err
 	}
 	if options.AfterRevision != 0 && record.Request.Terminal == nil {
 		return publictool.CommandOutput{}, errors.New("after_revision requires a terminal")
@@ -82,35 +140,79 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 	if err = m.refreshDetached(ctx, &record); err != nil && !errors.Is(err, publictool.ErrObservationPending) {
 		return publictool.CommandOutput{}, err
 	}
-	return output(record, options.Cursor)
+	return output(record, options)
 }
 
-// pageEnd returns a byte offset. Hold back an incomplete rune until the next
-// page or write. At EOF invalid input must still advance the cursor.
-func pageEnd(record Record, cursor int64) int64 {
-	end := min(cursor+ReadLimit, record.End)
-	if end == record.End && !record.Info.Status.Active() {
-		return end
+// Recheck the current permission ceiling even when resuming the same
+// execution. Unscoped host inspection keeps its existing ownership rules.
+func authorizeRead(ctx context.Context, info storage.CommandMetadata, session, execution, agent string, allowHistory bool) error {
+	same := info.ReadableBy(session, execution, agent)
+	if same && (execution == "" || agent == "" || info.HistoryBinding == "") {
+		return nil
 	}
-	base := record.End - int64(len(record.Output))
-	start := max(base, cursor)
-	for i := end - 1; i >= start && end-i < utf8.UTFMax; i-- {
-		if utf8.RuneStart(record.Output[i-base]) {
-			if !utf8.FullRune(record.Output[i-base : end-base]) {
-				return i
+	if same || allowHistory && confirmedLog(info.Status) {
+		h := publictool.InvocationHistoryFromContext(ctx)
+		if ref, ok := logReference(info, h, session, agent); ok {
+			allowed, err := h.Retained(ctx, []publictool.InvocationRef{ref})
+			if err != nil || len(allowed) == 1 && allowed[0] {
+				return err
 			}
-			break
 		}
 	}
-	return end
+	return errors.New("command does not belong to this owner")
 }
 
-func output(record Record, cursor int64) (publictool.CommandOutput, error) {
+func confirmedLog(status publictool.CommandStatus) bool {
+	switch status {
+	case publictool.CommandSucceeded, publictool.CommandFailed, publictool.CommandCancelled, publictool.CommandTimedOut:
+		return true
+	default:
+		return false
+	}
+}
+
+func logReference(info storage.CommandMetadata, h publictool.InvocationHistory, session, agent string) (publictool.InvocationRef, bool) {
+	if info.SessionID != session || info.AgentID != "lead" || agent != info.AgentID || info.Background ||
+		info.HistoryBinding == "" || info.HistoryBinding != h.Binding || h.Retained == nil {
+		return publictool.InvocationRef{}, false
+	}
+	return publictool.InvocationRef{ExecutionID: info.ExecutionID, InvocationID: info.InvocationID, Permission: info.HistoryPermission}, true
+}
+
+// A page never joins disjoint ranges. A cursor inside the gap advances
+// to the first retained byte after it, reported as the page's actual cursor.
+func retainedPage(record Record, options publictool.CommandReadOptions) (int64, []byte) {
+	cursor := options.Cursor
+	limit := options.LimitBytes
+	if limit == 0 {
+		limit = ReadLimit
+	}
+	if options.Tail {
+		offset := commandlog.SuffixStart(record.Output, max(0, len(record.Output)-limit))
+		cursor = record.End - int64(len(record.Output)-offset)
+	}
+	var raw []byte
+	if cursor < int64(len(record.Head)) {
+		raw = record.Head[cursor:]
+	} else {
+		base := record.End - int64(len(record.Output))
+		cursor = max(cursor, base)
+		raw = record.Output[cursor-base:]
+	}
+	if len(raw) > limit || record.Info.Status.Active() {
+		raw = raw[:min(len(raw), limit)]
+		raw = raw[:commandlog.CompletePrefix(raw)]
+	}
+	return cursor, raw
+}
+
+func output(record Record, options publictool.CommandReadOptions) (publictool.CommandOutput, error) {
+	cursor := options.Cursor
 	if record.Request.Terminal != nil {
-		if cursor != 0 {
+		if cursor != 0 || options.LimitBytes != 0 || options.Find != "" {
 			return publictool.CommandOutput{}, errors.New("terminal observations use after_revision, not byte offsets")
 		}
-		out := publictool.CommandOutput{Command: cloneInfo(record.Info), Error: record.Error}
+		out := publictool.CommandOutput{Command: cloneInfo(record.Info.CommandInfo), Error: record.Error}
 		if record.Screen != nil {
 			screen := *record.Screen
 			out.Output = screen.Text
@@ -119,26 +221,35 @@ func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 		}
 		return out, nil
 	}
-	if cursor > record.End {
+	if cursor < 0 || cursor > record.End {
 		return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 	}
-	base := record.End - int64(len(record.Output))
-	truncated := cursor < base
-	if truncated {
-		cursor = base
+	var start int64
+	var raw []byte
+	var search *publictool.CommandSearch
+	if options.Find != "" {
+		start, raw, search = findPage(record, options)
+	} else {
+		start, raw = retainedPage(record, options)
 	}
-	end := pageEnd(record, cursor)
-	// A failed process may have failed for any reason. Report the actual
-	// boundary without inferring denial from untrusted stderr or replaying it.
-	offlineFailure := record.Info.Status == publictool.CommandFailed && record.Request.Sandbox.PermissionMode != "" && !record.Request.Sandbox.Network
-	raw := record.Output[cursor-base : end-base]
-	body := string(raw)
-	var source []byte
+	out := publictool.CommandOutput{
+		Search:  search,
+		Command: cloneInfo(record.Info.CommandInfo), Error: record.Error, Output: string(raw), Truncated: record.Incomplete,
+		Cursor: start, NextCursor: start + int64(len(raw)), EndCursor: record.End,
+		NetworkDisabled: record.Info.Status == publictool.CommandFailed && record.Request.Sandbox.PermissionMode != "" && !record.Request.Sandbox.Network,
+	}
 	if !utf8.Valid(raw) {
-		source = append([]byte(nil), raw...)
-		body = string([]rune(body))
+		out.SourceBytes = bytes.Clone(raw)
+		out.Output = string([]rune(out.Output))
 	}
-	return publictool.CommandOutput{SourceBytes: source, NetworkDisabled: offlineFailure, Command: cloneInfo(record.Info), Output: body, Cursor: cursor, NextCursor: end, EndCursor: record.End, Truncated: truncated, Error: record.Error}, nil
+	if base := record.End - int64(len(record.Output)); base > int64(len(record.Head)) {
+		out.Gap = &publictool.CommandRange{From: int64(len(record.Head)), To: base}
+		out.Truncated = true
+	}
+	if search == nil && !options.Tail && cursor == 0 && options.LimitBytes == 0 && !record.Info.Status.Active() && out.NextCursor < record.End {
+		out.PreviewTail = bytes.Clone(record.Output[max(0, len(record.Output)-commandlog.PreviewLimit):])
+	}
+	return out, nil
 }
 
 func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]publictool.CommandInfo, error) {
@@ -157,7 +268,7 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 				j.mu.Unlock()
 				return nil, errors.New("command ownership changed during listing")
 			}
-			record.Info = cloneInfo(j.record.Info)
+			record.Info.CommandInfo = cloneInfo(j.record.Info.CommandInfo)
 			j.mu.Unlock()
 		} else if record.Supervised && record.Info.Status.Active() && m.launcher != nil {
 			full, err := m.load(ctx, record)
@@ -169,7 +280,7 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 			}
 			record.Info = full.Info
 		}
-		result = append(result, record.Info)
+		result = append(result, record.Info.CommandInfo)
 	}
 	return result, nil
 }

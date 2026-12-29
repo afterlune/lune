@@ -18,8 +18,11 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/access"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
+	"github.com/afterlune/lune/app/internal/commandlog"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -75,7 +78,7 @@ func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), startupBudget+2*time.Second)
 	defer cancel()
 	process := exec.CommandContext(ctx, helper, "run")
-	captured := &limitedBuffer{limit: maxCommandOutput}
+	captured := &commandlog.Buffer{}
 	process.Stdout, process.Stderr = captured, captured
 	stdin, err := process.StdinPipe()
 	if err != nil {
@@ -471,9 +474,9 @@ func TestCommandToolOutputLineLimitDefaultAndDynamicReload(t *testing.T) {
 	t.Setenv("LUNE_TOOL_OUTPUT_DIR", t.TempDir())
 	workspace := canonicalTestDir(t)
 
-	short3000 := strings.Repeat("line\n", 3000) // 15 KB, > 2000 lines, < 64 KB
+	shortLines := "first\n" + strings.Repeat("x\n", 2148) + "last\n"
 	over64KB := strings.Repeat("0123456789abcdef\n", 5000)
-	currentOutput := short3000
+	currentOutput := shortLines
 
 	executor := commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 		code := 0
@@ -493,41 +496,36 @@ func TestCommandToolOutputLineLimitDefaultAndDynamicReload(t *testing.T) {
 
 	args := json.RawMessage(`{"command":"echo test"}`)
 
-	// Default (0 = unlimited lines): 3000 short lines (< 64 KB) stay intact.
+	// More than 2000 short lines fit, including the JSON escaping.
 	res := registry.Run(context.Background(), "command", args)
-	if res.Err != nil || commandText(t, res.Output) != short3000 {
+	if res.Err != nil || commandText(t, res.Output) != shortLines {
 		t.Fatalf("default unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
 	}
 
-	// Byte limit (64 KB) still applies when line limit is unlimited.
+	// Unmanaged commands provide the full stream in a separate file.
 	currentOutput = over64KB
 	res = registry.Run(context.Background(), "command", args)
-	if res.Err != nil || !strings.Contains(res.Output, "Warning: truncated output") || len(res.Output) >= len(over64KB) {
-		t.Fatalf("expected 64 KB byte truncation: err=%v len=%d", res.Err, len(res.Output))
+	if res.Err != nil || !strings.Contains(res.Output, "Full output:") || len(res.Output) > 8<<10 {
+		t.Fatalf("expected 8 KiB preview: err=%v len=%d", res.Err, len(res.Output))
 	}
 
-	// Set explicit line limit to 50.
-	currentOutput = short3000
-	registry.SetCommandOutputMaxLines(50)
-	if got := registry.CommandOutputMaxLines(); got != 50 {
-		t.Fatalf("CommandOutputMaxLines = %d, want 50", got)
-	}
-	res = registry.Run(context.Background(), "command", args)
-	if res.Err != nil || !strings.Contains(res.Output, "[Showing lines 2951-3000 of 3000") {
-		t.Fatalf("expected 50-line truncation notice, got: %q", res.Output)
-	}
-
-	// Update line limit dynamically to 20.
-	registry.SetCommandOutputMaxLines(20)
-	res = registry.Run(context.Background(), "command", args)
-	if res.Err != nil || !strings.Contains(res.Output, "[Showing lines 2981-3000 of 3000") {
-		t.Fatalf("expected 20-line truncation notice, got: %q", res.Output)
+	currentOutput = shortLines
+	for _, lines := range []int{50, 20} {
+		registry.SetCommandOutputMaxLines(lines)
+		if got := registry.CommandOutputMaxLines(); got != lines {
+			t.Fatalf("CommandOutputMaxLines = %d, want %d", got, lines)
+		}
+		res = registry.Run(context.Background(), "command", args)
+		text := commandText(t, res.Output)
+		if res.Err != nil || !strings.HasPrefix(text, "first\n") || !strings.HasSuffix(text, "last\n") ||
+			strings.Count(text, "x\n") != lines-2 || !strings.Contains(text, "Full output:") {
+			t.Fatalf("expected %d source lines from both ends, got %q", lines, text)
+		}
 	}
 
-	// Reset back to 0 (unlimited lines) and verify 3000 short lines are untrimmed again.
 	registry.SetCommandOutputMaxLines(0)
 	res = registry.Run(context.Background(), "command", args)
-	if res.Err != nil || commandText(t, res.Output) != short3000 {
+	if res.Err != nil || commandText(t, res.Output) != shortLines {
 		t.Fatalf("reset to unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
 	}
 }
@@ -550,5 +548,37 @@ func TestDirectCommandMissingExit(t *testing.T) {
 	res := cmd.Run(t.Context(), json.RawMessage(`{"command":"probe"}`))
 	if !errors.Is(res.Err, publictool.ErrOutcomeUnknown) || res.Details.Command.Command.Status != publictool.CommandInterrupted {
 		t.Fatal("missing exit treated as settled", res.Err)
+	}
+}
+
+func TestStandaloneCommandFailureBudget(t *testing.T) {
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", t.TempDir())
+	for _, cause := range []string{"capture failure", strings.Repeat("capture failure ", 500)} {
+		set, defaults, err := Default(ToolsetOptions{Workspace: canonicalTestDir(t), CommandExecutor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			return publictool.CommandResult{Output: "first" + strings.Repeat("x", 12000) + "last", OutputTruncated: true}, errors.New(cause)
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = set.Close(context.Background()) })
+		var feedback string
+		model := lune.ModelFunc(func(_ context.Context, req lune.Request) (lune.Turn, error) {
+			if len(req.Context) == 1 {
+				return lune.Turn{Calls: []lune.Call{{ID: "call", Name: "command", Input: `{"command":"check"}`}}}, nil
+			}
+			feedback = req.Context[len(req.Context)-1].Output.Display()
+			return lune.Turn{Text: "done"}, nil
+		})
+		session, err := lune.NewSession(lune.Config{Model: model, Defaults: defaults, Authorize: access.FullAccess.Authorize})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = session.Run(t.Context(), "check"); err != nil {
+			t.Fatal(err)
+		}
+		if len(feedback) > commandlog.PreviewLimit || !strings.Contains(feedback, "first") || !strings.Contains(feedback, "last") ||
+			!strings.Contains(feedback, "capture failure") || !strings.Contains(feedback, "Retained output:") || strings.Contains(feedback, `... omitted ... Full output:`) {
+			t.Fatalf("standalone feedback is missing evidence or too long: %d bytes, %.120s", len(feedback), feedback)
+		}
 	}
 }

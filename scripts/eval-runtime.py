@@ -16,13 +16,17 @@ CASES = {
     "internal/settings": ["WorkspaceChoiceInterleaving", "ToolchainInitializationPreservesExplicitGrants", "ExplicitModelChoiceDisablesRolesAndRetainsAuto", "DraftWithDeletedRole", "EffortOnlyKeepsCurrentRoleAndProfile", "SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews", "ProviderDefaultsRespectCredentialOrigin",
                           "ProviderReadFailureDoesNotSendAnonymousRequests", "TestWebProviderUsesEffectiveCredentialSourceForOriginChange"],
     "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence", "StdioExitBeforeInitialize", "StdioStartupFailureKeepsStderrPrivate", "StdioWriteFailureCompletesRequest"],
-    "extensions/commands": ["CommandMissingExitNeedsRecovery", "CommandMetadataQueries", "LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
+    "internal/commandlog": ["RetentionAcrossChunkAndRuneBoundaries", "SuffixStartPreservesInvalidBytes"],
+    "internal/logcmd": ["LogsReadTailOrExplicitPage"],
+    "extensions/commands": ["FindRetainedCommand", "FindNeverJoinsMissingBytes", "FindPreservesHitWithinModelBudget",
+                            "FindSnapshotRespectsLiveAndTerminalBoundaries", "CommandReferencesUseOnlyAuthorizedHeaders", "HistoricalReadIsNotOwnership", "ExecutorReportedLossIsNotACursorGap", "CommandPreviewUsesRawCursors", "CommandTailAndPreviewModes", "PreviewHonorsEnvelopeAndLineLimits", "SingleLinePreviewStartsRecoveryAtZero",
+                            "CommandMissingExitNeedsRecovery", "CommandMetadataQueries", "LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
                             "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["WorkerMissingExit", "UnverifiedSnapshotRequiresLeaseLoss", "TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "adapters/model": ["PortableRejectsIncompleteBatches"],
     "adapters/model/responses": ["ResponsesReplayScopesReusedIDsToCompletedPairs", "ResponsesDoesNotRepairOverlappingCalls"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
-    "internal/bootstrap": ["DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
+    "internal/bootstrap": ["CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
         "SubagentReceipts", "RebindSessionReopensCodingToolsetAndClearsAuthorizations", "CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
@@ -43,7 +47,7 @@ CASES = {
                                         "ParallelSummaryBudgetBoundary", "ParallelSummaryCountsPriorHandoff", "ParallelSummaryFailureIsAtomic", "ParallelSummaryKeepsAtomicExchanges",
                                         "MeasuredInputFollowsOnlyMatchingHistory", "BudgetUsesMeasuredPrefixAndRawSuffix", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
-    "extensions/workflow/analysis": ["DiagnosisUsesNeutralEvidenceBoundary", "HandoffPromptContract"],
+    "extensions/workflow/analysis": ["DiagnosisPreservesCommandEvidence", "DiagnosisUsesNeutralEvidenceBoundary", "HandoffPromptContract"],
     "extensions/workspacereview": ["CollectMaterialsSnapshotDigestsCompleteTruncatedUntrackedText", "PromptEscapesCollidingBoundary"],
     "extensions/rpc/rpcserver": ["AnalysisApply", "ReceiptLookupIsReadOnly", "WorkspaceReviewAndDiagnosisRPCs", "TurnReplaceHistoryIsAtomicAndIdempotent",
                                  "InteractiveWorkspacePreference", "AnalysisLinkSurvivesClientsRestartAndFollowup", "AnalysisLookupDoesNotInventReportForUnfinishedTurn", "QueuedReplacementCeiling", "DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
@@ -52,7 +56,7 @@ CASES = {
     "internal/tui": ["ReviewCommand", "FirstLazySessionTurnSubscribesBeforeLiveOutput", "UnsentSubmissionRecovery", "ReviewDraftRestoresOnlyCommand",
         "FastCommandFollowsActiveProfileAndPersistsDraftChoice", "FooterUsesAuthoritativeTotal", "UsageAcrossAgentAndExport", "AutoSurvivesDraftAndReopen", "SnapshotUsageDeduplicatesReconnectAndPreservesLiveContext", "HostApprovalAlwaysRequiresCard", "TaskDiffViewer", "CacheCoverageDistinguishesUnknownFromZero"],
     "internal/cli": ["CLIReviewCreatesIndependentSession", "TaskDiffCLI"],
-    "tools": ["DirectCommandMissingExit", "TerminalControlKeys", "KnownDenialIsNotUnknown", "DirectCommandObservation", "ConfirmedWorkspaceWrites", "BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
+    "tools": ["CommandStatusFindAndDiscovery", "CommandStatusSchema", "BuiltInDescriptionsRetainKeyConstraints", "StandaloneCommandFailureBudget", "DirectCommandMissingExit", "TerminalControlKeys", "KnownDenialIsNotUnknown", "DirectCommandObservation", "ConfirmedWorkspaceWrites", "BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
               "StaleFileApproval", "ConditionalFilePublish", "ConcurrentFilePublish", "EditLargeFileMatchesAcrossReadChunks",
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
@@ -77,7 +81,7 @@ CASES = {
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
     "internal/host/internal/tool": ["KernelRegistryOverrideAndAtomicRestore", "KernelRegistryFallbackOwnerAndStreamRead", "AuthorizedTargetSurvivesConcurrentReplacement"],
-    "adapters/storage/sqlite/session": ["ToolInvocationUnknownOutcomeRequiresExplicitResolution", "DerivedTurnCommit", "AnalysisMetadataRollsBackWhenQueueInsertFails", "PausedOwnerAdmission",
+    "adapters/storage/sqlite/session": ["VisitTranscriptInvocations", "ToolInvocationUnknownOutcomeRequiresExplicitResolution", "DerivedTurnCommit", "AnalysisMetadataRollsBackWhenQueueInsertFails", "PausedOwnerAdmission",
         "TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "ToolReplyAtomicSettlement", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
@@ -139,7 +143,7 @@ def main():
     regressions = []
     if args.bench:
         for backend in ("memory", "sqlite"):
-            for operation in ("visibility", "list", "restore", "idle", "recover"):
+            for operation in ("visibility", "references", "list", "restore", "idle", "recover"):
                 key = f"BenchmarkCommandHistory/{backend}/{operation}"
                 if metrics.get(key, {}).get("B/op", float("inf")) > 1 << 20:
                     regressions.append(key)
@@ -179,6 +183,11 @@ def main():
             for name, package in [("lune", "./app/cmd"), ("lune-sandbox", "./app/extensions/sandbox/cmd/lune-sandbox")]:
                 subprocess.run(["go", "build", "-o", str(binary.with_name(name)), package], cwd=root, check=True)
             helper = binary.with_name("lune-sandbox")
+            # The long-task lab uses foreground-only tools. Check managed logs
+            # through the production CLI, separately from the shared matrix.
+            sys.stdout.flush()
+            subprocess.run([sys.executable, "-B", "scripts/eval-clients.py", "lune", "--bundle", str(bundle),
+                            "--command-logs"], check=True, cwd=root)
             subprocess.run(["go", "test", "-count=1", "-run", "^Test(SingleCommandAuditSummary|LabIsolationAndOracle|RateRevisionPublicChecks|LongLiveAdapterWithLocalServer|OAuthSuiteAdmission|SelectedPairThroughNativeHelper|SelectedPairStopsOnProviderFailure)$",
                             "./app/internal/host/cmd/lune-tokenbench"], check=True, cwd=root,
                            env=dict(os.environ, LUNE_TEST_SANDBOX=str(helper)), stdout=sys.stderr)

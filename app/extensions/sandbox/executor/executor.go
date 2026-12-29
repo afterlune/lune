@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
+	"github.com/afterlune/lune/app/internal/commandlog"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -83,9 +83,8 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 		command.WaitDelay = 30 * time.Second
 	}
 	command.Env = sandboxHelperEnvironment()
-	output := &limitedBuffer{limit: maxCommandOutput}
-	writer := &commandOutputWriter{buffer: output, callback: request.OnOutput, cancel: cancel}
-	command.Stdout, command.Stderr = writer, writer
+	output := &commandlog.Buffer{OnOutput: request.OnOutput, Cancel: cancel}
+	command.Stdout, command.Stderr = output, output
 	if err := command.Start(); err != nil {
 		_ = stdin.Close()
 		return publictool.CommandResult{}, fmt.Errorf("start sandbox helper: %w", err)
@@ -98,10 +97,7 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 	}
 	if err := command.Wait(); err != nil {
 		text, truncated := output.String()
-		if truncated {
-			text += "\n[command output truncated at 1 MiB]"
-		}
-		if callbackErr := writer.Error(); callbackErr != nil {
+		if callbackErr := output.Err(); callbackErr != nil {
 			return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
 		}
 		if ctx.Err() != nil {
@@ -110,9 +106,6 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 		return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("sandbox command failed: %w", err)
 	}
 	text, truncated := output.String()
-	if truncated {
-		text += "\n[command output truncated at 1 MiB]"
-	}
 	return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, nil
 }
 
@@ -239,26 +232,3 @@ func commandExitCode(command *exec.Cmd) *int {
 	code := command.ProcessState.ExitCode()
 	return &code
 }
-
-type commandOutputWriter struct {
-	mu       sync.Mutex
-	buffer   *limitedBuffer
-	callback func([]byte) error
-	err      error
-	cancel   context.CancelFunc
-}
-
-func (w *commandOutputWriter) Write(data []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.callback != nil {
-		if err := w.callback(data); err != nil {
-			w.err = err
-			w.cancel()
-			return 0, err
-		}
-	}
-	return w.buffer.Write(data)
-}
-
-func (w *commandOutputWriter) Error() error { w.mu.Lock(); defer w.mu.Unlock(); return w.err }

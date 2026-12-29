@@ -3,13 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	core "github.com/afterlune/lune/app/internal/host"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/terminaltext"
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/logcmd"
 )
 
 func formatDuration(d time.Duration) string {
@@ -149,76 +148,26 @@ func handleCoreCLILogs(runtime cliRuntime, line string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "error: runtime unavailable")
 		return
 	}
-	parts := strings.Fields(line)
-	if len(parts) < 2 {
-		fmt.Fprintln(stderr, "Usage: /logs <id|prefix> [--tail N]")
-		return
-	}
-	target := strings.ToLower(parts[1])
-	tailLines := 50
-	for i := 2; i < len(parts); i++ {
-		if (parts[i] == "--tail" || parts[i] == "-n") && i+1 < len(parts) {
-			if n, err := strconv.Atoi(parts[i+1]); err == nil && n > 0 {
-				tailLines = n
-				i++
-			}
-		}
-	}
 	ctx := context.Background()
 	commands, err := runtime.ListCommands(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: list processes: %v\n", err)
 		return
 	}
-	var matches []core.CommandInfo
-	for _, cmd := range commands {
-		if strings.HasPrefix(strings.ToLower(cmd.ID), target) {
-			matches = append(matches, cmd)
-		}
-	}
-	if len(matches) == 0 {
-		fmt.Fprintf(stderr, "error: process %q not found\n", target)
-		return
-	}
-	if len(matches) > 1 {
-		var ids []string
-		for _, m := range matches {
-			s := m.ID
-			if len(s) > 8 {
-				s = s[:8]
-			}
-			ids = append(ids, s)
-		}
-		fmt.Fprintf(stderr, "error: process ID prefix %q is ambiguous (%d matches: %s)\n", target, len(matches), strings.Join(ids, ", "))
-		return
-	}
-	match := matches[0]
-	out, err := runtime.ReadCommand(ctx, match.ID, core.CommandReadOptions{})
+	v, err := logcmd.Read(strings.Fields(line)[1:], commands, func(id string, opts core.CommandReadOptions) (core.CommandOutput, error) {
+		return runtime.ReadCommand(ctx, id, opts)
+	})
 	if err != nil {
-		fmt.Fprintf(stderr, "error: read process output: %v\n", err)
+		fmt.Fprintf(stderr, "error: %v\n", err)
 		return
 	}
-	shortID := match.ID
-	if len(shortID) > 8 {
-		shortID = shortID[:8]
-	}
-	content := strings.TrimSpace(out.Output)
-	if content == "" {
-		fmt.Fprintf(stdout, "Process [%s] (%s) produced no output yet.\n", shortID, cleanCLIInlineText(match.Command))
-		return
-	}
-	rawLines := strings.Split(content, "\n")
-	totalLines := len(rawLines)
-	if len(rawLines) > tailLines {
-		rawLines = rawLines[len(rawLines)-tailLines:]
-	}
-	fmt.Fprintf(stdout, "Logs for [%s] (%s, %s)", shortID, cleanCLIInlineText(match.Command), match.Status)
-	if totalLines > tailLines {
-		fmt.Fprintf(stdout, " (showing last %d of %d lines):\n", tailLines, totalLines)
+	fmt.Fprintf(stdout, "Logs for [%s] (%s, %s)\n", v.ID, cleanCLIInlineText(v.Command.Command), v.Command.Status)
+	if v.Text == "" {
+		fmt.Fprintln(stdout, "(no output)")
 	} else {
-		fmt.Fprintln(stdout, ":")
+		fmt.Fprintln(stdout, strings.TrimSuffix(v.Text, "\n"))
 	}
-	for _, l := range rawLines {
-		fmt.Fprintln(stdout, terminaltext.Sanitize(l))
+	if v.Note != "" {
+		fmt.Fprintln(stdout, v.Note)
 	}
 }

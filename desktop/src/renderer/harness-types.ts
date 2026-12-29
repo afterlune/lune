@@ -322,6 +322,8 @@ export interface CommandOutput {
   cursor: number
   next_cursor: number
   end_cursor: number
+  gap?: { from: number; to: number }
+  screen?: { revision: number }
   truncated?: boolean
   error?: string
 }

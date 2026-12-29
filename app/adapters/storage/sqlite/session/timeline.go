@@ -153,3 +153,38 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 	v.Items = v.Items[start-block:]
 	return v, nil
 }
+
+// Only the committed manifest supplies proof. Read recent pages first so a
+// lookup near the end of a long session can finish after a single page.
+func (s *Store) VisitTranscriptInvocations(ctx context.Context, id, workspace string, visit func(execution, invocation string) bool) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT origins FROM history_pages
+		WHERE owner=? AND EXISTS (SELECT 1 FROM sessions WHERE id=? AND workspace=?)
+		ORDER BY start DESC`, "t:"+sessionHistory(id).key, id, workspace)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var spans []struct {
+		ExecutionID  string `json:"executionId"`
+		InvocationID string `json:"invocationId"`
+		Count        int    `json:"count"`
+	}
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+		// invocationId is optional. Do not inherit values from the last page.
+		clear(spans)
+		if err := json.Unmarshal(data, &spans); err != nil {
+			return err
+		}
+		for i := len(spans) - 1; i >= 0; i-- {
+			s := spans[i]
+			if s.InvocationID != "" && s.Count > 0 && !visit(s.ExecutionID, s.InvocationID) {
+				return ctx.Err()
+			}
+		}
+	}
+	return rows.Err()
+}

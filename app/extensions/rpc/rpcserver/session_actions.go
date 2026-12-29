@@ -358,6 +358,7 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 		SessionID string `json:"sessionId"`
 		CommandID string `json:"commandId,omitempty"`
 		Cursor    int64  `json:"cursor,omitempty"`
+		Tail      bool   `json:"tail,omitempty"`
 		WaitMs    int64  `json:"waitMs,omitempty"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
@@ -365,6 +366,9 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 	}
 	if method != "command.list" && strings.TrimSpace(params.CommandID) == "" {
 		return nil, &rpcError{Code: -32602, Message: "commandId is required"}
+	}
+	if params.Tail && (params.Cursor != 0 || method != "command.read") {
+		return nil, &rpcError{Code: -32602, Message: "tail requires command.read without a cursor"}
 	}
 	if params.Cursor < 0 || params.WaitMs < 0 || params.WaitMs > 5000 {
 		return nil, &rpcError{Code: -32602, Message: "cursor must be non-negative and waitMs must be between 0 and 5000"}
@@ -386,6 +390,7 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 		case "command.read":
 			return c.server.commands.ReadCommand(c.ctx, params.SessionID, params.CommandID, core.CommandReadOptions{
 				Cursor: params.Cursor,
+				Tail:   params.Tail,
 				Wait:   time.Duration(params.WaitMs) * time.Millisecond,
 			})
 		case "command.stop":

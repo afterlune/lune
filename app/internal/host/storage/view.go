@@ -85,6 +85,9 @@ type ViewQuery struct {
 }
 
 type ViewReader interface {
+	// VisitTranscriptInvocations visits committed tool origins without tool
+	// bodies. Return false to stop. The visitor must not re-enter the store.
+	VisitTranscriptInvocations(ctx context.Context, id, workspace string, visit func(execution, invocation string) bool) error
 	// Header preserves ownership and authorization metadata. Conversation fields may be omitted.
 	Header(ctx context.Context, id, workspace string) (*Snapshot, error)
 	ReadView(ctx context.Context, id, workspace, runID string, query ViewQuery) (ViewData, error)

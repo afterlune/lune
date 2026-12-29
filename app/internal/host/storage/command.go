@@ -8,11 +8,19 @@ import (
 
 const CommandNamespace = "lune.command"
 
+// CommandMetadata lives in the indexed info object. Only CommandInfo is
+// public. The history binding and permission never cross the host boundary.
+type CommandMetadata struct {
+	tool.CommandInfo
+	HistoryBinding    string `json:"history_binding,omitempty"`
+	HistoryPermission string `json:"history_permission,omitempty"`
+}
+
 // CommandHeader is the indexed subset of a command document. Output and
 // sandbox details must be looked up by ID before recovery or mutation.
 type CommandHeader struct {
-	Info       tool.CommandInfo `json:"info"`
-	Supervised bool             `json:"supervised,omitempty"`
+	Info       CommandMetadata `json:"info"`
+	Supervised bool            `json:"supervised,omitempty"`
 }
 
 func (h CommandHeader) Valid(session, id string) bool {
@@ -27,12 +35,12 @@ func (h CommandHeader) Valid(session, id string) bool {
 }
 
 type CommandQuery struct {
-	SessionID, ExecutionID, InvocationID string
-	ActiveOnly                           bool
+	SessionID, ID, ExecutionID, InvocationID string
+	ActiveOnly                               bool
 }
 
-func (q CommandQuery) Matches(i tool.CommandInfo) bool {
-	return q.SessionID == i.SessionID && (q.ExecutionID == "" || q.ExecutionID == i.ExecutionID) &&
+func (q CommandQuery) Matches(i CommandMetadata) bool {
+	return q.SessionID == i.SessionID && (q.ID == "" || q.ID == i.ID) && (q.ExecutionID == "" || q.ExecutionID == i.ExecutionID) &&
 		(q.InvocationID == "" || q.InvocationID == i.InvocationID) && (!q.ActiveOnly || i.Status.Active())
 }
 

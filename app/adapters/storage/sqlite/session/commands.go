@@ -34,6 +34,10 @@ func (s *Store) CommandHeaders(ctx context.Context, q storage.CommandQuery) ([]s
 	}
 	sql := commandHeaderQuery
 	args := []any{q.SessionID}
+	if q.ID != "" {
+		sql += " AND doc_key=?"
+		args = append(args, q.ID)
+	}
 	if q.ActiveOnly {
 		sql += " AND " + activeFilter
 	}

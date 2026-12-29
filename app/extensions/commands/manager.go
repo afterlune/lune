@@ -20,11 +20,15 @@ const MaxWait = 5 * time.Second
 
 // Record persists managed command metadata, request, and bounded output.
 type Record struct {
+	// Incomplete is set only when a non-streaming executor reports its own
+	// cut. There are no original byte positions for the data it discarded.
+	Incomplete bool                       `json:"incomplete,omitempty"`
 	Screen     *publictool.TerminalScreen `json:"screen,omitempty"`
 	version    int64
 	Supervised bool                      `json:"supervised,omitempty"`
-	Info       publictool.CommandInfo    `json:"info"`
+	Info       storage.CommandMetadata   `json:"info"`
 	Request    publictool.CommandRequest `json:"request"`
+	Head       []byte                    `json:"head,omitempty"`
 	Output     []byte                    `json:"output,omitempty"`
 	End        int64                     `json:"end"`
 	Error      string                    `json:"error,omitempty"`
@@ -203,7 +207,7 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(Record) bool) e
 		}
 		j.mu.Lock()
 		err := m.persistTerminal(ctx, j)
-		info := j.record.Info
+		info := j.record.Info.CommandInfo
 		j.mu.Unlock()
 		if err != nil {
 			return fmt.Errorf("persist command cleanup: %w", err)

@@ -321,15 +321,16 @@ func TestHardByteBudgetNeverExceeded(t *testing.T) {
 
 	// 4. The full encoded page must fit, including the error and envelope.
 	for _, maxBytes := range []int{OutputMaxBytes, 1024, 256, 40} {
-		out, truncated, _ := BudgetManagedCommandOutput(ctx, CommandOutput{
+		res := (CommandOutput{
 			Output: multiLine,
 			Error:  hugeErr.Error(),
-		}, OutputLimit{MaxBytes: maxBytes}, true)
-		if !truncated {
-			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: expected truncation", maxBytes)
+		}).Observation(ctx, OutputLimit{MaxBytes: maxBytes}, false)
+		out := []byte(res.Output)
+		if !res.Details.Truncated {
+			t.Fatalf("CommandOutput.Observation maxBytes=%d: expected truncation", maxBytes)
 		}
 		if total := len(out); total > maxBytes || !json.Valid(out) {
-			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: encoded=%d invalid or too long", maxBytes, total)
+			t.Fatalf("CommandOutput.Observation maxBytes=%d: encoded=%d invalid or too long", maxBytes, total)
 		}
 	}
 }

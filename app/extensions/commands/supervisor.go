@@ -12,8 +12,8 @@ import (
 
 func applySnapshot(r *Record, s worker.Snapshot) {
 	r.Screen = s.Screen
-	r.Output = s.Tail
-	r.End = s.End
+	r.Head, r.Output = s.Head, s.Tail
+	r.End, r.Incomplete = s.End, s.Incomplete
 	r.Info.Status = s.Status
 	r.Info.ExitCode = s.ExitCode
 	r.Error = s.Error
@@ -195,7 +195,7 @@ func recoveredPage(found Record, owner tool.CallIdentity, command string) (tool.
 	if found.Info.Status.Active() && found.Error != "" {
 		return tool.CommandOutput{}, false, tool.ErrObservationPending
 	}
-	page, err := output(found, 0)
+	page, err := output(found, tool.CommandReadOptions{})
 	return page, err == nil, err
 }
 

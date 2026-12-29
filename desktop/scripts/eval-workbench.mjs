@@ -34,6 +34,8 @@ export async function exerciseWorkbench(browser, serveAssets) {
   let reject
   let queued
   let draft
+  let delayedLog
+  const logReads = []
   page.on('pageerror', error => errors.push(error.message))
   await serveAssets(page, origin)
   await page.route(origin + '/_lune/**', route => {
@@ -51,8 +53,27 @@ export async function exerciseWorkbench(browser, serveAssets) {
       let result = {}
       switch (method) {
         case 'runtime.hello':
-          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
+          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'command.control'], permissionMode: 'workspace' }
           break
+        case 'command.list':
+          result = ['build', 'delayed', 'other', 'scroll'].map(name => ({ id: name, status: 'succeeded', command_text: name, session_id: p.sessionId }))
+          break
+        case 'command.read': {
+          logReads.push(p)
+          const command = { id: p.commandId, session_id: p.sessionId, status: 'succeeded' }
+          if (p.commandId !== 'build') {
+            const text = p.commandId === 'scroll' ? 'scroll line\n'.repeat(200) : p.commandId
+            result = { command, output: text, cursor: 0, next_cursor: text.length, end_cursor: text.length }
+            if (p.commandId === 'delayed') {
+              delayedLog = () => send({ result })
+              return
+            }
+          } else {
+            const part = p.tail ? [18, 'last'] : p.cursor === 0 ? [0, 'head'] : p.cursor === 4 ? [10, 'middle!!'] : [18, 'last']
+            result = { command, output: part[1], cursor: part[0], next_cursor: part[0] + part[1].length, end_cursor: 22, gap: { from: 4, to: 10 } }
+          }
+          break
+        }
         case 'model.list':
           result = ['test', 'alternate'].map(profile => ({ id: profile, profile, model: profile, provider: 'mock', supportsInputImages: true }))
           break
@@ -248,6 +269,38 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await page.getByRole('button', { name: 'Open task' }).click()
   await until(() => composer.isEnabled(), 'restored task')
   assert.deepEqual(await pending(), [])
+  assert.equal(submissions.length, count)
+  await composer.fill('/logs build')
+  await composer.press('Enter')
+  const log = page.locator('pre.process-log')
+  const expectLog = text => until(async () => (await log.textContent()) === text, 'log ' + text)
+  await expectLog('last')
+  await page.getByText('Bytes no longer retained [4, 10)').waitFor()
+  await page.getByRole('button', { name: 'First page' }).click()
+  await expectLog('head')
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expectLog('middle!!')
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expectLog('head')
+  await page.getByRole('button', { name: 'Follow', exact: true }).click()
+  await expectLog('last')
+  assert.deepEqual(logReads.slice(-4).map(p => p.tail ? 'tail' : p.cursor), [0, 4, 0, 'tail'])
+  await page.locator('.process-select').filter({ hasText: 'delayed' }).click()
+  await until(() => delayedLog, 'pending log')
+  await page.locator('.process-select').filter({ hasText: 'other' }).click()
+  await expectLog('other')
+  delayedLog()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await log.textContent(), 'other')
+  await page.locator('.process-select').filter({ hasText: 'scroll' }).click()
+  await until(() => log.evaluate(el => el.scrollTop > 100), 'follow to end')
+  await log.evaluate(el => { el.scrollTop = 90 })
+  const follow = page.getByRole('button', { name: 'Follow', exact: true })
+  await until(async () => (await follow.getAttribute('aria-pressed')) === 'false', 'pause follow')
+  await until(() => logReads.at(-1).commandId === 'scroll' && logReads.at(-1).cursor === 0, 'pinned log')
+  assert.equal(await log.evaluate(el => el.scrollTop), 90)
+  await follow.click()
+  await until(() => log.evaluate(el => el.scrollTop > 100), 'follow again')
   assert.equal(submissions.length, count)
   assert.deepEqual(errors, [])
   await page.close()

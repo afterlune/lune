@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  Activity, Bot, Check, ChevronRight, Copy, Cpu, FileSearch, FolderOpen, Maximize2, Minimize2, Pause, Play,
+  Activity, Bot, Check, ChevronFirst, ChevronLeft, ChevronRight, Copy, Cpu, FileSearch, FolderOpen, Maximize2, Minimize2, Pause, Play,
   Plug, RefreshCw, Settings, Square, SquareTerminal, Target, Terminal, Trash2, X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -391,6 +391,7 @@ export function HarnessPanel({
         )}
         {visible && effectiveTab === 'processes' && activeSession && (
           <ProcessInspector
+            key={JSON.stringify([activeSession.id, initialCommandId])}
             client={client}
             sessionId={activeSession.id}
             initialCommandId={initialCommandId}
@@ -847,99 +848,103 @@ function ProcessInspector({
   const [commands, setCommands] = useState<CommandInfo[]>([])
   const [selectedId, setSelectedId] = useState(initialCommandId ?? '')
   const [output, setOutput] = useState<CommandOutput | null>(null)
-  const [followLog, setFollowLog] = useState(true)
+  // Empty follows the tail. Retain requested byte offsets for exact back
+  // navigation, including pages that cross a retention gap.
+  const [pages, setPages] = useState<number[]>([])
+  const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const logRef = useRef<HTMLPreElement | null>(null)
-  const pollingRef = useRef(false)
+  const lastStart = useRef<number | undefined>(undefined)
+  const cursor = pages.at(-1)
+  const followLog = cursor === undefined
 
-  useEffect(() => {
-    if (initialCommandId) setSelectedId(initialCommandId)
-  }, [initialCommandId])
-
-  const loadList = useCallback(async () => {
-    setBusy(true)
+  const select = (id: string) => {
+    if (id !== selectedId) setOutput(null)
+    setSelectedId(id)
+    setPages([])
     setError('')
-    try {
-      const list = await client.request<CommandInfo[]>('command.list', { sessionId })
-      setCommands(list ?? [])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [client, sessionId])
+  }
 
-  const loadOutput = useCallback(async (commandId: string) => {
-    if (!commandId) return
-    try {
-      const res = await client.request<CommandOutput>('command.read', { sessionId, commandId, cursor: 0, waitMs: 0 })
-      setOutput(res)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }, [client, sessionId])
-
-  useEffect(() => { void loadList() }, [loadList])
   useEffect(() => {
-    if (selectedId) {
-      setFollowLog(true)
-      void loadOutput(selectedId)
-    } else {
-      setOutput(null)
+    let cancelled = false
+    let timer: number | undefined
+    const load = async () => {
+      try {
+        const list = await client.request<CommandInfo[]>('command.list', { sessionId })
+        if (cancelled) return
+        setCommands(list ?? [])
+        if (visible && list?.some(cmd => cmd.status === 'running' || cmd.status === 'stopping')) {
+          timer = window.setTimeout(() => void load(), 1500)
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+      }
     }
-  }, [selectedId, loadOutput])
+    void load()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [client, sessionId, refresh, visible])
+
+  // Each selection owns its read and poll timer. Changing the page cancels
+  // publication of late responses without disturbing the process list.
+  useEffect(() => {
+    if (!selectedId || !visible) return
+    let cancelled = false
+    let timer: number | undefined
+    const load = async (poll = false) => {
+      try {
+        const page = await client.request<CommandOutput>('command.read', {
+          sessionId, commandId: selectedId, ...(followLog ? { tail: true } : { cursor }), waitMs: 0,
+        })
+        if (cancelled) return
+        if (page.command.id !== selectedId || page.command.session_id !== sessionId) return
+        setOutput(page)
+        if (followLog && (page.command.status === 'running' || page.command.status === 'stopping')) {
+          timer = window.setTimeout(() => void load(true), 1500)
+        }
+      } catch (err) {
+        if (cancelled) return
+        if (poll) timer = window.setTimeout(() => void load(true), 3000)
+        else setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [client, sessionId, selectedId, cursor, followLog, refresh, visible])
 
   const selectedCommand = commands.find((cmd) => cmd.id === selectedId)
   const selectedStatus = selectedCommand?.status ?? output?.command.status ?? ''
   const selectedActive = selectedStatus === 'running' || selectedStatus === 'stopping'
+  const reload = () => {
+    setError('')
+    setRefresh(n => n + 1)
+  }
 
   useEffect(() => {
-    if (!visible || !selectedId || !selectedActive) return
-    let cancelled = false
-    const timer = window.setInterval(() => {
-      if (pollingRef.current || cancelled) return
-      pollingRef.current = true
-      void Promise.all([
-        client.request<CommandOutput>('command.read', { sessionId, commandId: selectedId, cursor: 0, waitMs: 0 }),
-        client.request<CommandInfo[]>('command.list', { sessionId }),
-      ])
-        .then(([nextOut, nextList]) => {
-          if (cancelled) return
-          if (nextOut) setOutput(nextOut)
-          if (nextList) setCommands(nextList)
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          pollingRef.current = false
-        })
-    }, 1500)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [visible, selectedId, selectedActive, client, sessionId])
-
-  useEffect(() => {
-    if (!followLog || !logRef.current) return
-    logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [output?.output, followLog])
+    if (!logRef.current || !output) return
+    if (followLog) logRef.current.scrollTop = logRef.current.scrollHeight
+    else if (lastStart.current !== output.cursor) logRef.current.scrollTop = 0
+    lastStart.current = output.cursor
+  }, [output, followLog])
 
   const handleLogScroll = () => {
     const el = logRef.current
-    if (!el) return
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distance > 24 && followLog) setFollowLog(false)
-    else if (distance <= 16 && !followLog) setFollowLog(true)
+    if (!el || !output || !followLog || output.screen) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > 24) setPages([output.cursor])
   }
 
   const stopCommand = async (commandId: string) => {
     setBusy(true)
     setError('')
     try {
-      const res = await client.request<CommandOutput>('command.stop', { sessionId, commandId })
-      if (selectedId === commandId) setOutput(res)
-      await loadList()
+      await client.request<CommandOutput>('command.stop', { sessionId, commandId })
+      setRefresh(n => n + 1)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -951,7 +956,7 @@ function ProcessInspector({
     <div className="inspector-pane flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
       <div className="inspector-head flex items-center justify-between">
         <h3 className="m-0 text-[14px] font-semibold text-ink">{t('Commands & processes')}</h3>
-        <button type="button" className={btnSubtleIcon} aria-label={t('Refresh')} disabled={busy} onClick={() => { void loadList(); if (selectedId) void loadOutput(selectedId) }}>
+        <button type="button" className={btnSubtleIcon} aria-label={t('Refresh')} disabled={busy} onClick={reload}>
           <RefreshCw size={13} className={busy ? 'spin' : undefined} />
         </button>
       </div>
@@ -974,7 +979,7 @@ function ProcessInspector({
                 <button
                   type="button"
                   className="process-select flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-transparent px-2 py-1.5 text-left"
-                  onClick={() => setSelectedId(cmd.id)}
+                  onClick={() => select(cmd.id)}
                 >
                   <span
                     className={cn(
@@ -1010,7 +1015,7 @@ function ProcessInspector({
           <div className="process-log-head flex items-center justify-between gap-2 border-b border-line-subtle bg-subtle px-3 py-1.5 text-[12px] text-ink-secondary">
             <span className="process-log-title inline-flex items-center gap-1.5 font-mono text-[11.5px]">
               {selectedActive && <span className="process-live-dot h-1.5 w-1.5 rounded-full bg-ok animate-[pulse_1.3s_infinite]" aria-hidden="true" />}
-              {output.command.id.slice(0, 8)} · {output.command.status}
+              {output.command.id.slice(0, 8)} · {selectedStatus}
             </span>
             <div className="process-log-actions flex items-center gap-1.5">
               <button
@@ -1020,22 +1025,40 @@ function ProcessInspector({
                   followLog ? 'active border-accent bg-accent text-accent-fg' : 'border-line bg-canvas text-ink-secondary hover:text-ink',
                 )}
                 aria-pressed={followLog}
-                onClick={() => setFollowLog((v) => !v)}
+                onClick={() => setPages(followLog ? [output.cursor] : [])}
               >
                 {t('Follow')}
               </button>
-              <button type="button" className={btnPlain} onClick={() => void loadOutput(output.command.id)}>
+              <button type="button" className={btnPlain} onClick={reload}>
                 <RefreshCw size={12} />
                 <span>{t('Refresh')}</span>
               </button>
             </div>
           </div>
+          {!output.screen && (output.cursor > 0 || output.next_cursor < output.end_cursor || !followLog) && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-line-subtle px-3 py-1.5 text-[11px] text-ink-muted">
+              <button type="button" className={btnSubtleIcon} title={t('First page')} aria-label={t('First page')}
+                disabled={output.cursor === 0} onClick={() => setPages([0])}><ChevronFirst size={14} /></button>
+              <button type="button" className={btnSubtleIcon} title={t('Previous page')} aria-label={t('Previous page')}
+                disabled={pages.length < 2} onClick={() => setPages(p => p.slice(0, -1))}><ChevronLeft size={14} /></button>
+              <span className="flex-1 font-mono tabular-nums">[{output.cursor}, {output.next_cursor}) / {output.end_cursor} B</span>
+              <button type="button" className={btnSubtleIcon} title={t('Next page')} aria-label={t('Next page')}
+                disabled={output.next_cursor >= output.end_cursor || output.next_cursor <= output.cursor}
+                onClick={() => setPages([...pages, output.next_cursor])}><ChevronRight size={14} /></button>
+            </div>
+          )}
+          {output.gap && (
+            <div className="px-3 py-1.5 text-[12px] text-ink-muted">
+              {t('Bytes no longer retained')} [{output.gap.from}, {output.gap.to})
+            </div>
+          )}
+          {output.error && <div className="px-3 py-1.5 text-[12px] text-danger">{output.error}</div>}
           <pre
             className="process-log m-0 max-h-[340px] flex-1 overflow-auto bg-code p-3 font-mono text-[12px] leading-[1.6] text-ink-secondary whitespace-pre-wrap [overflow-wrap:anywhere]"
             ref={logRef}
             onScroll={handleLogScroll}
           >
-            {output.output || t('(no output yet)')}
+            {output.output || (selectedActive ? t('(no output yet)') : t('(no output)'))}
           </pre>
         </div>
       )}

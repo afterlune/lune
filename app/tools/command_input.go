@@ -58,8 +58,7 @@ func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	data, cut, n := tool.BudgetManagedCommandOutput(ctx, out, tool.OutputLimit{}, false)
-	return Result{Output: string(data), Details: &tool.ExecutionDetails{Command: &out, Truncated: cut, OriginalBytes: n}}
+	return out.Observation(ctx, tool.OutputLimit{}, true)
 }
 
 func terminalKey(key string) string {

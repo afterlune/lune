@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"sync"
 
+	"github.com/afterlune/lune/app/internal/commandlog"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -48,9 +48,8 @@ func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.Com
 	command.Dir = request.Workspace
 	configureCommandProcess(command)
 
-	output := &limitedBuffer{limit: maxCommandOutput}
-	writer := &commandOutputWriter{buffer: output, callback: request.OnOutput}
-	command.Stdout, command.Stderr = writer, writer
+	output := &commandlog.Buffer{OnOutput: request.OnOutput}
+	command.Stdout, command.Stderr = output, output
 
 	if err := command.Start(); err != nil {
 		return publictool.CommandResult{}, fmt.Errorf("start command: %w", err)
@@ -58,11 +57,8 @@ func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.Com
 
 	err := command.Wait()
 	text, truncated := output.String()
-	if truncated {
-		text += "\n[command output truncated at 1 MiB]"
-	}
 
-	if callbackErr := writer.Error(); callbackErr != nil {
+	if callbackErr := output.Err(); callbackErr != nil {
 		return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
 	}
 	if ctx.Err() != nil {
@@ -95,24 +91,3 @@ func commandExitCode(command *exec.Cmd) *int {
 	code := command.ProcessState.ExitCode()
 	return &code
 }
-
-type commandOutputWriter struct {
-	mu       sync.Mutex
-	buffer   *limitedBuffer
-	callback func([]byte) error
-	err      error
-}
-
-func (w *commandOutputWriter) Write(data []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.callback != nil {
-		if err := w.callback(data); err != nil {
-			w.err = err
-			return 0, err
-		}
-	}
-	return w.buffer.Write(data)
-}
-
-func (w *commandOutputWriter) Error() error { w.mu.Lock(); defer w.mu.Unlock(); return w.err }

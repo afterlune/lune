@@ -318,7 +318,7 @@ type backgroundCommandExecutor struct {
 
 func (e *backgroundCommandExecutor) Execute(ctx context.Context, req tool.CommandRequest) (tool.CommandResult, error) {
 	if req.OnOutput != nil {
-		_ = req.OnOutput([]byte("daemon-ready\n"))
+		_ = req.OnOutput([]byte("daemon-ready\n" + strings.Repeat("x", 70<<10) + "tail-marker"))
 	}
 	select {
 	case e.started <- struct{}{}:
@@ -595,6 +595,20 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}), &cmdOut)
 	if !strings.Contains(cmdOut.Output, "daemon-ready") {
 		t.Fatalf("command.read output = %q", cmdOut.Output)
+	}
+	if cmdOut.Cursor != 0 || cmdOut.NextCursor >= cmdOut.EndCursor || strings.Contains(cmdOut.Output, "tail-marker") {
+		t.Fatal("command.read did not return a single contiguous page")
+	}
+	decodeResult(t, client.call(t, "command.read", map[string]any{
+		"sessionId": session.ID, "commandId": commands[0].ID, "tail": true,
+	}), &cmdOut)
+	if !strings.HasSuffix(cmdOut.Output, "tail-marker") || cmdOut.Cursor == 0 || cmdOut.NextCursor != cmdOut.EndCursor {
+		t.Fatal("tail did not reach live end")
+	}
+	if reply := client.call(t, "command.read", map[string]any{
+		"sessionId": session.ID, "commandId": commands[0].ID, "tail": true, "cursor": 1,
+	}); reply.Error == nil {
+		t.Fatal("accepted conflicting log positions")
 	}
 	decodeResult(t, client.call(t, "command.stop", map[string]any{
 		"sessionId": session.ID, "commandId": commands[0].ID,

@@ -10,6 +10,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/assistanttext"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
 type diagnosisTranscriptItem struct {
@@ -18,12 +19,14 @@ type diagnosisTranscriptItem struct {
 }
 
 type diagnosisCommandLog struct {
-	Command   string `json:"command"`
-	Status    string `json:"status"`
-	ExitCode  *int   `json:"exitCode,omitempty"`
-	Output    string `json:"output,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Command         string             `json:"command"`
+	Status          string             `json:"status"`
+	ExitCode        *int               `json:"exitCode,omitempty"`
+	Output          string             `json:"output,omitempty"`
+	Truncated       bool               `json:"truncated,omitempty"`
+	Gap             *tool.CommandRange `json:"gap,omitempty"`
+	NetworkDisabled bool               `json:"networkDisabled,omitempty"`
+	Error           string             `json:"error,omitempty"`
 }
 
 type diagnosisEvent struct {
@@ -194,8 +197,13 @@ func (s Service) commandLogs(ctx context.Context, sessionID, executionID string)
 		if readErr != nil {
 			row.Error = truncateRunes(readErr.Error(), 800)
 		} else {
-			row.Output = truncateRunes(output.Output, 8000)
-			row.Truncated = output.Truncated || len([]rune(output.Output)) > 8000
+			// The process may have exited between listing and reading the log.
+			if output.Command.Status != "" {
+				row.Status, row.ExitCode = string(output.Command.Status), output.Command.ExitCode
+			}
+			row.Output, row.Truncated = output.PreviewText()
+			row.Gap, row.NetworkDisabled = output.Gap, output.NetworkDisabled
+			row.Error = truncateRunes(output.Error, 800)
 		}
 		logs = append(logs, row)
 	}

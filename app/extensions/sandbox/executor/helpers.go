@@ -7,14 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"sync"
 
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
 	"github.com/afterlune/lune/app/internal/host/ext"
 )
-
-const maxCommandOutput = 1 << 20
 
 // Capabilities reports the policy contract this executor enforces.
 func (SandboxedCommandExecutor) Capabilities() []ext.Capability {
@@ -46,33 +42,4 @@ func workspaceSandboxCacheDir(workspace string) (string, error) {
 		return "", fmt.Errorf("resolve workspace sandbox cache: %w", err)
 	}
 	return resolved, nil
-}
-
-type limitedBuffer struct {
-	mu        sync.Mutex
-	limit     int
-	data      []byte
-	truncated bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if remaining := b.limit - len(b.data); remaining > 0 {
-		if len(p) > remaining {
-			b.data = append(b.data, p[:remaining]...)
-			b.truncated = true
-		} else {
-			b.data = append(b.data, p...)
-		}
-	} else if len(p) > 0 {
-		b.truncated = true
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) String() (string, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return strings.Clone(string(b.data)), b.truncated
 }

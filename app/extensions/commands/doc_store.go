@@ -31,7 +31,7 @@ func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record *Record) 
 	if sid == "" || strings.TrimSpace(record.Info.ID) == "" {
 		return errors.New("command session ID and ID are required")
 	}
-	if record.End < int64(len(record.Output)) || len(record.Output) > OutputLimit {
+	if !tool.ValidCommandSnapshot(record.Head, record.Output, record.End, record.Screen) {
 		return errors.New("invalid command output range")
 	}
 	payload, err := json.Marshal(record)
@@ -42,6 +42,9 @@ func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record *Record) 
 		if current == nil {
 			if record.version != 0 || record.Info.Status != tool.CommandRunning || record.End != 0 {
 				return nil, storage.ErrDocumentConflict
+			}
+			if !record.validHistoryBinding() {
+				return nil, errors.New("invalid command history binding")
 			}
 		} else {
 			if current.Version != record.version {
@@ -57,6 +60,15 @@ func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record *Record) 
 			// Bytes already published at an absolute cursor are immutable.
 			oldBase := old.End - int64(len(old.Output))
 			newBase := record.End - int64(len(record.Output))
+			if newBase < oldBase || len(old.Head) != 0 && !bytes.Equal(old.Head, record.Head) {
+				return nil, storage.ErrDocumentConflict
+			}
+			if oldBase == 0 && len(record.Head) > 0 {
+				n := min(len(old.Output), len(record.Head))
+				if !bytes.Equal(old.Output[:n], record.Head[:n]) {
+					return nil, storage.ErrDocumentConflict
+				}
+			}
 			start := max(oldBase, newBase)
 			if start < old.End && !bytes.Equal(old.Output[start-oldBase:], record.Output[start-newBase:old.End-newBase]) {
 				return nil, storage.ErrDocumentConflict
@@ -68,6 +80,14 @@ func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record *Record) 
 		record.version = doc.Version
 	}
 	return err
+}
+
+func (r Record) validHistoryBinding() bool {
+	if r.Info.HistoryBinding == "" {
+		return r.Info.HistoryPermission == ""
+	}
+	return r.Info.HistoryPermission != "" && r.Info.AgentID == "lead" && !r.Info.Background && !r.Request.Background &&
+		r.Request.Terminal == nil && r.Info.ExecutionID != "" && r.Info.InvocationID != ""
 }
 
 func sameCommand(a, b Record) bool {
@@ -83,7 +103,8 @@ func sameCommand(a, b Record) bool {
 }
 
 func sameOwner(a, b storage.CommandHeader) bool {
-	return a.Supervised == b.Supervised && a.Info.ID == b.Info.ID && a.Info.SessionID == b.Info.SessionID &&
+	return a.Info.HistoryBinding == b.Info.HistoryBinding && a.Info.HistoryPermission == b.Info.HistoryPermission &&
+		a.Supervised == b.Supervised && a.Info.ID == b.Info.ID && a.Info.SessionID == b.Info.SessionID &&
 		a.Info.InvocationID == b.Info.InvocationID && a.Info.ExecutionID == b.Info.ExecutionID && a.Info.AgentID == b.Info.AgentID &&
 		a.Info.TaskID == b.Info.TaskID && a.Info.Background == b.Info.Background && a.Info.StartedAt.Equal(b.Info.StartedAt) && a.Info.Command == b.Info.Command
 }
@@ -93,7 +114,7 @@ func decodeRecord(doc *storage.Document) (Record, error) {
 	if err := json.Unmarshal(doc.Data, &r); err != nil {
 		return Record{}, err
 	}
-	if doc.SessionID != r.Info.SessionID || doc.Key != r.Info.ID || r.End < int64(len(r.Output)) || len(r.Output) > OutputLimit {
+	if doc.SessionID != r.Info.SessionID || doc.Key != r.Info.ID || !r.validHistoryBinding() || !tool.ValidCommandSnapshot(r.Head, r.Output, r.End, r.Screen) {
 		return Record{}, errors.New("invalid command document")
 	}
 	r.version = doc.Version

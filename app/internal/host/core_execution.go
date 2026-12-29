@@ -156,6 +156,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
 	})
+	ctx = c.withInvocationHistory(ctx, &setup)
 	ctx = publictool.WithPermissionMode(ctx, taskOptions.PermissionOverride)
 	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	defer func() {

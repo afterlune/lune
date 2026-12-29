@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/app/extensions/commands"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -42,7 +43,8 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		"read_file":  ReadFileTool{}.Definition(),
 		"write_file": WriteFileTool{}.Definition(),
 		"edit_file":  EditFileTool{}.Definition(),
-		"command":    CommandTool{}.Definition(),
+		"command":    CommandTool{Manager: &commands.Manager{}}.Definition(),
+		"standalone": CommandTool{}.Definition(),
 		"status":     CommandControlTool{}.Definition(),
 		"stop":       CommandControlTool{Stop: true}.Definition(),
 		"web_search": WebSearchTool{}.Definition(),
@@ -52,8 +54,9 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "start_line and limit to null", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov"},
 		"write_file": {"create or replace", "complete contents", "complete untruncated read_file", "external changes"},
 		"edit_file":  {"unique exact text match", "non-overlapping", "original file", "crlf"},
-		"command":    {"partial effects", "workspace command", "64 KB", "background=true", "session", "command_status", "command_stop"},
-		"status":     {"this agent's command", "byte cursor", "wait up to 5 seconds", "start receipt"},
+		"standalone": {"partial effects", "8 KiB", "head and tail", "foreground only", "file path"},
+		"command":    {"partial effects", "workspace command", "8 KiB", "head and tail", "find", "next_cursor", "background=true", "session", "command_status", "command_stop"},
+		"status":     {"byte cursor", "next_cursor", "tail_cursor", "gap", "start receipt", "literal match", "case-sensitive", "search.next", "retained bytes", "next_before", "omit command_id"},
 		"stop":       {"command owned by this agent", "does not mean it succeeded"},
 		"web_search": {"titles", "URLs", "snippets", "do not use for local"},
 		"web_fetch":  {"HTTP(S)", "title", "readable text"},
@@ -69,6 +72,16 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 }
 
 func TestCommandSchemasKeepExecutionConstraints(t *testing.T) {
+	standalone := CommandTool{}.Definition()
+	if !json.Valid(standalone.Parameters) || !strings.Contains(string(standalone.Parameters), "timeout_ms") ||
+		!strings.Contains(string(standalone.Parameters), "Required with sandbox_permissions=network") {
+		t.Fatal("standalone command lost access or timeout controls")
+	}
+	for _, unsupported := range []string{"background", "yield_time_ms", "tty", "next_cursor", "command_status", "command_stop"} {
+		if strings.Contains(standalone.Description+string(standalone.Parameters), unsupported) {
+			t.Errorf("standalone command advertises %s without a manager", unsupported)
+		}
+	}
 	for _, schema := range []string{commandSchema, terminalSchema} {
 		if !json.Valid([]byte(schema)) {
 			t.Fatalf("invalid command schema: %s", schema)
@@ -94,5 +107,28 @@ func TestToolContractsExcludeExecutionPreferences(t *testing.T) {
 				t.Errorf("%s includes %q", def.Name, phrase)
 			}
 		}
+	}
+}
+
+func TestCommandStatusSchema(t *testing.T) {
+	var schema struct {
+		Required []string `json:"required"`
+		Fields   map[string]struct {
+			Type string `json:"type"`
+			Min  int    `json:"minLength"`
+			Max  int    `json:"maxLength"`
+		} `json:"properties"`
+	}
+	status := CommandControlTool{}.Definition()
+	if err := json.Unmarshal(status.Parameters, &schema); err != nil {
+		t.Fatal(err)
+	}
+	find := schema.Fields["find"]
+	if len(schema.Required) != 0 || find.Type != "string" || find.Min != 1 || find.Max != commands.MaxFindRunes || schema.Fields["before"].Type != "string" || schema.Fields["command_id"].Type != "string" {
+		t.Fatal("invalid discovery/search schema", string(status.Parameters))
+	}
+	stop := (CommandControlTool{Stop: true}).Definition()
+	if strings.Contains(string(stop.Parameters), "find") || strings.Contains(string(stop.Parameters), "before") || !strings.Contains(string(stop.Parameters), `"required":["command_id"]`) {
+		t.Fatal("search extended stop control", string(stop.Parameters))
 	}
 }

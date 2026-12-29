@@ -342,8 +342,12 @@ func TestCommandOutputCursorAndTruncation(t *testing.T) {
 		return publictool.CommandResult{Output: text, ExitCode: new(0)}, nil
 	}), publictool.CommandOptions{})
 	result, err := m.Start(identityContext(), publictool.CommandRequest{Command: "output"}, 0, time.Second)
-	if err != nil || !result.Truncated || result.Cursor != 4 || len(result.Output) != ReadLimit || result.EndCursor != int64(len(text)) {
+	if err != nil || !result.Truncated || result.Cursor != 0 || len(result.Output) != 4096 || result.EndCursor != int64(len(text)) || result.Gap == nil || result.Gap.From != result.NextCursor || result.Gap.To != result.NextCursor+4 {
 		t.Fatalf("result=%+v error=%v", result, err)
+	}
+	after, err := m.Read(t.Context(), "session", result.Command.ID, "", "", publictool.CommandReadOptions{Cursor: result.NextCursor})
+	if err != nil || after.Cursor != result.Gap.To || !after.Truncated || len(after.Output) != ReadLimit || after.NextCursor != after.Cursor+ReadLimit {
+		t.Fatalf("lost interval was not explicit, cursor=%d next=%d err=%v", after.Cursor, after.NextCursor, err)
 	}
 	last, err := m.Read(context.Background(), "session", result.Command.ID, "", "", publictool.CommandReadOptions{Cursor: result.EndCursor - 4})
 	if err != nil || last.Output != "tail" || last.NextCursor != result.EndCursor {
@@ -415,7 +419,7 @@ func TestCommandReadWaitCancellationAndCleanupPersistence(t *testing.T) {
 
 func TestCommandRestartAndExecutorPanic(t *testing.T) {
 	store := &memoryStore{records: map[string][]byte{}}
-	if err := store.SaveCommand(context.Background(), &Record{Info: publictool.CommandInfo{ID: "old", SessionID: "session", ExecutionID: "execution", Status: publictool.CommandRunning}, Output: []byte("saved"), End: 5}); err != nil {
+	if err := store.SaveCommand(context.Background(), &Record{Info: storage.CommandMetadata{CommandInfo: publictool.CommandInfo{ID: "old", SessionID: "session", ExecutionID: "execution", Status: publictool.CommandRunning}}, Output: []byte("saved"), End: 5}); err != nil {
 		t.Fatal(err)
 	}
 	m, err := New(context.Background(), store, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
@@ -498,7 +502,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	ctx := identityContext()
 	owner := publictool.CallIdentityFromContext(ctx)
 	info := publictool.CommandInfo{ID: strings.Repeat("a", 32), SessionID: owner.SessionID, ExecutionID: owner.ExecutionID, AgentID: owner.AgentID, InvocationID: owner.InvocationID, Command: "example", Status: publictool.CommandRunning}
-	r := Record{Supervised: true, Info: info, Request: publictool.CommandRequest{Command: info.Command, InvocationID: info.InvocationID}}
+	r := Record{Supervised: true, Info: storage.CommandMetadata{CommandInfo: info}, Request: publictool.CommandRequest{Command: info.Command, InvocationID: info.InvocationID}}
 	if err := store.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +524,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	// Simulate the follower saving the terminal record and retiring the worker
 	// while another caller still has the stale listing.
 	terminal := r
-	terminal.Info = page.Command
+	terminal.Info.CommandInfo = page.Command
 	terminal.Output = []byte(page.Output)
 	terminal.End = page.EndCursor
 	if err = store.SaveCommand(ctx, &terminal); err != nil {
@@ -545,7 +549,7 @@ func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
 	ctx := t.Context()
 	docs := memory.NewSessionStore()
 	s := NewDocumentStore(docs)
-	r := Record{Info: publictool.CommandInfo{ID: "id", SessionID: "s", ExecutionID: "e", InvocationID: "inv", Status: publictool.CommandRunning}}
+	r := Record{Info: storage.CommandMetadata{CommandInfo: publictool.CommandInfo{ID: "id", SessionID: "s", ExecutionID: "e", InvocationID: "inv", Status: publictool.CommandRunning}}}
 	if err := s.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -571,6 +575,24 @@ func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
 	next.End = 2
 	next.Output = []byte("ab")
 	reject(next)
+	next = r
+	next.Info.HistoryBinding = "new-service"
+	reject(next)
+	next = r
+	next.Info.HistoryPermission = "read-only"
+	reject(next)
+	j := job{record: r, changed: make(chan struct{})}
+	appendOutput(&j, []byte(strings.Repeat("q", OutputLimit)))
+	next = j.record
+	next.Head = append([]byte(nil), next.Head...)
+	next.Head[1] = '!'
+	reject(next)
+	r = j.record
+	if err := s.SaveCommand(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	next.version = r.version
+	reject(next)
 	r.Info.Status = publictool.CommandSucceeded
 	if err := s.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
@@ -590,5 +612,74 @@ func TestCommandMissingExitNeedsRecovery(t *testing.T) {
 	r, err := m.Start(identityContext(), publictool.CommandRequest{Command: "probe"}, 0, time.Second)
 	if !errors.Is(err, publictool.ErrOutcomeUnknown) || r.Command.Status != publictool.CommandInterrupted {
 		t.Fatal("missing exit treated as settled", err, r.Command.Status)
+	}
+}
+
+func TestHistoricalReadIsNotOwnership(t *testing.T) {
+	m, store := managerForTest(t, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		panic("a read started a command")
+	}), publictool.CommandOptions{})
+	who := publictool.CallIdentity{SessionID: "session", AgentID: "lead", ExecutionID: "execution", PermissionMode: "workspace"}
+	ctx := publictool.WithCallIdentity(t.Context(), who)
+	ctx = publictool.WithInvocationHistory(ctx, publictool.InvocationHistory{Binding: "binding", Retained: func(_ context.Context, refs []publictool.InvocationRef) ([]bool, error) {
+		ref := refs[0]
+		return []bool{ref.ExecutionID == "previous" && ref.InvocationID == "inv" && ref.Permission == "workspace"}, nil
+	}})
+	saved := Record{
+		Info: storage.CommandMetadata{CommandInfo: publictool.CommandInfo{SessionID: who.SessionID, ID: "id", ExecutionID: "previous", AgentID: "lead", InvocationID: "inv", Status: publictool.CommandSucceeded},
+			HistoryBinding: "binding", HistoryPermission: "workspace"}, End: 3, Output: []byte("log"),
+	}
+	for name, change := range map[string]func(*Record){
+		"completed":   func(*Record) {},
+		"in-flight":   func(r *Record) { r.Info.Status = publictool.CommandRunning },
+		"unconfirmed": func(r *Record) { r.Info.Status = publictool.CommandInterrupted },
+		"terminal":    func(r *Record) { r.Request.Terminal = &publictool.TerminalSize{Rows: 24, Cols: 80} },
+		"child":       func(r *Record) { r.Info.AgentID = "lead/worker" },
+		"unbound":     func(r *Record) { r.Info.HistoryBinding = "" },
+		"unretained":  func(r *Record) { r.Info.InvocationID = "other" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := saved
+			change(&r)
+			if err := store.SaveCommand(ctx, &r); err != nil {
+				t.Fatal(err)
+			}
+			got, err := m.ReadStatus(ctx, "id", publictool.CommandReadOptions{})
+			if name == "completed" && (err != nil || got.Output != "log") || name != "completed" && (err == nil || got.Output != "") {
+				t.Fatal(got.Output, err)
+			}
+			if _, err := m.Read(ctx, "session", "id", "execution", "lead", publictool.CommandReadOptions{}); err == nil {
+				t.Fatal("general read broadened")
+			}
+			child := who
+			child.AgentID = "lead/child"
+			if _, err := m.ReadStatus(publictool.WithCallIdentity(ctx, child), "id", publictool.CommandReadOptions{}); err == nil {
+				t.Fatal("child inherited access")
+			}
+		})
+	}
+}
+
+func TestExecutorReportedLossIsNotACursorGap(t *testing.T) {
+	for _, supervised := range []bool{false, true} {
+		run := executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			return publictool.CommandResult{Output: "retained", OutputTruncated: true, ExitCode: new(0)}, nil
+		})
+		var executor publictool.CommandExecutor = run
+		var options publictool.CommandOptions
+		if supervised {
+			executor = immediateWorker{run}
+			options.WorkerRoot = t.TempDir()
+		}
+		m, _ := managerForTest(t, executor, options)
+		ctx := identityContext()
+		_, err := m.Start(ctx, publictool.CommandRequest{Command: "test", InvocationID: "invocation"}, 0, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, found, err := m.Recover(ctx, publictool.CallIdentityFromContext(ctx), "test")
+		if err != nil || !found || got.Output != "retained" || !got.Truncated || got.Gap != nil || got.Clipped {
+			t.Fatalf("supervised=%v: %+v, %v", supervised, got, err)
+		}
 	}
 }

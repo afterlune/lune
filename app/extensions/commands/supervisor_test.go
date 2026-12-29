@@ -12,6 +12,7 @@ import (
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
 	"github.com/afterlune/lune/app/internal/filelock"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -23,7 +24,7 @@ func TestWorkerSnapshotReadFailure(t *testing.T) {
 	owner := tool.CallIdentityFromContext(ctx)
 	id := strings.Repeat("c", 32)
 	info := tool.CommandInfo{ID: id, SessionID: owner.SessionID, ExecutionID: owner.ExecutionID, AgentID: owner.AgentID, InvocationID: owner.InvocationID, Command: "fixture", Background: true, Status: tool.CommandRunning}
-	r := Record{Supervised: true, Info: info, Request: tool.CommandRequest{Command: info.Command, Background: true, InvocationID: info.InvocationID}}
+	r := Record{Supervised: true, Info: storage.CommandMetadata{CommandInfo: info}, Request: tool.CommandRequest{Command: info.Command, Background: true, InvocationID: info.InvocationID}}
 	if err := store.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
 	}

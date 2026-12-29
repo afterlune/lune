@@ -14,11 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/lune/app/internal/commandlog"
 	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const OutputLimit = 1 << 20
+const OutputLimit = commandlog.Limit
 
 type Request struct {
 	Directory string
@@ -38,7 +39,8 @@ type Snapshot struct {
 	Screen         *tool.TerminalScreen
 	ID, Invocation string
 	End            int64
-	Tail           []byte
+	Head, Tail     []byte
+	Incomplete     bool `json:",omitempty"`
 	Status         tool.CommandStatus
 	ExitCode       *int
 	Error          string
@@ -131,7 +133,7 @@ func (h Handle) read(fence bool, minEnd int64) (Snapshot, error) {
 	if err != nil {
 		return s, err
 	}
-	valid := json.Unmarshal(data, &s) == nil && s.ID == h.id && s.Invocation == h.inv && s.End >= minEnd && s.End >= int64(len(s.Tail)) && len(s.Tail) <= OutputLimit
+	valid := json.Unmarshal(data, &s) == nil && s.ID == h.id && s.Invocation == h.inv && s.End >= minEnd && tool.ValidCommandSnapshot(s.Head, s.Tail, s.End, s.Screen)
 	switch s.Status {
 	case tool.CommandRunning:
 		if l != nil {
@@ -206,13 +208,7 @@ func Serve(req Request, ready io.Writer, executor tool.CommandExecutor) error {
 		mu.Lock()
 		defer mu.Unlock()
 		state.End += int64(len(data))
-		if len(data) > OutputLimit {
-			data = data[len(data)-OutputLimit:]
-		}
-		state.Tail = append(state.Tail, data...)
-		if len(state.Tail) > OutputLimit {
-			state.Tail = state.Tail[len(state.Tail)-OutputLimit:]
-		}
+		state.Head, state.Tail = commandlog.Append(state.Head, state.Tail, data)
 		return ctx.Err()
 	}
 	done := make(chan struct{})
@@ -262,8 +258,11 @@ func Serve(req Request, ready io.Writer, executor tool.CommandExecutor) error {
 	if saveErr != nil {
 		return fmt.Errorf("persist worker progress: %w", saveErr)
 	}
-	if state.End == 0 && result.Output != "" {
-		_ = req.Command.OnOutput([]byte(result.Output))
+	if state.End == 0 && req.Command.Terminal == nil {
+		state.Incomplete = result.OutputTruncated
+		if result.Output != "" {
+			_ = req.Command.OnOutput([]byte(result.Output))
+		}
 	}
 	state.ExitCode = result.ExitCode
 	if runErr != nil {

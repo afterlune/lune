@@ -212,3 +212,37 @@ func TestTranscriptForkSharesOnlyDisplayPages(t *testing.T) {
 		t.Fatal("fork did not preserve just the display data", err)
 	}
 }
+
+func TestVisitTranscriptInvocations(t *testing.T) {
+	db, _ := openTestStore(t)
+	ctx := t.Context()
+	items := make([]int, pageItems*2+1)
+	origins := []storage.Origin{
+		{Start: 0, Count: 1, ExecutionID: "first", InvocationID: "a"},
+		{Start: pageItems, Count: 1, ExecutionID: "no-invocation", InputID: "i"},
+		{Start: pageItems * 2, Count: 1, ExecutionID: "last", InvocationID: "b"},
+	}
+	data, _ := json.Marshal(map[string]any{storage.FieldHistory: items, storage.FieldOrigins: origins})
+	if err := db.Create(ctx, Snapshot{ID: "session", Workspace: "workspace", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(workspace string, stop bool, want string) {
+		t.Helper()
+		var seen string
+		err := db.VisitTranscriptInvocations(ctx, "session", workspace, func(exec, inv string) bool {
+			seen += exec + "/" + inv + " "
+			return !stop
+		})
+		if err != nil || seen != want {
+			t.Fatal(seen, err)
+		}
+	}
+	check("foreign", false, "")
+	check("workspace", true, "last/b ")
+	check("workspace", false, "last/b first/a ")
+	history, _ := json.Marshal(items[:pageItems])
+	if err := db.UpdateHistory(ctx, "session", "workspace", history); err != nil {
+		t.Fatal(err)
+	}
+	check("workspace", false, "first/a ")
+}

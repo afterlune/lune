@@ -12,6 +12,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -281,4 +282,67 @@ func checkContextBudget(options agentloop.TaskOptions, transcript *publicmodel.R
 		return nil
 	}
 	return fmt.Errorf("session history is about %d tokens, above the %d-token budget of the selected model settings; enable automatic compaction, raise the context window, or continue in a new context", estimated, usable)
+}
+
+// Only the root task may consult its session's retained observations. Use
+// the frozen service (including account), independent of the model name.
+func (c *Core) withInvocationHistory(ctx context.Context, setup *taskRunSetup) context.Context {
+	saved := &setup.saved
+	if saved.Delegation != nil || saved.ID == "" || setup.profile.Provider == "" {
+		return publictool.WithInvocationHistory(ctx, publictool.InvocationHistory{})
+	}
+	session, execution := saved.ID, setup.taskOptions.ExecutionID
+	workspace := saved.WorkspaceIdentity
+	service := modelBinding(publicmodel.ModelProfile{Provider: setup.profile.Provider}, setup.provider, "")
+	identity, _ := json.Marshal([]string{service, c.workspace, workspace, c.PermissionProvider().Fingerprint()})
+	return publictool.WithInvocationHistory(ctx, publictool.InvocationHistory{
+		Binding: fmt.Sprintf("%x", sha256.Sum256(identity)),
+		Retained: func(ctx context.Context, refs []publictool.InvocationRef) ([]bool, error) {
+			caller := publictool.CallIdentityFromContext(ctx)
+			ok := make([]bool, len(refs))
+			if caller.SessionID != session || caller.ExecutionID != execution || caller.AgentID != "lead" || caller.PermissionMode == "" {
+				return ok, nil
+			}
+			current, err := c.observedWorkspaceIdentity()
+			if err != nil || current != workspace {
+				return ok, err
+			}
+			type key struct{ execution, invocation string }
+			pending := make(map[key]int)
+			for i, ref := range refs {
+				if ref.ExecutionID == "" || ref.InvocationID == "" || ref.Permission == "" {
+					continue
+				}
+				allowed, err := c.capPermissionMode(PermissionMode(ref.Permission), PermissionMode(caller.PermissionMode))
+				if err != nil {
+					return nil, err
+				}
+				if string(allowed) != ref.Permission {
+					continue
+				}
+				if ref.ExecutionID == execution {
+					// The active task owns its observations before transcript commit.
+					ok[i] = true
+					continue
+				}
+				k := key{ref.ExecutionID, ref.InvocationID}
+				if _, dup := pending[k]; dup {
+					return nil, errors.New("duplicate command origin")
+				}
+				pending[k] = i
+			}
+			if len(pending) == 0 {
+				return ok, nil
+			}
+			err = c.sessions.VisitTranscriptInvocations(ctx, session, c.workspace, func(exec, inv string) bool {
+				k := key{exec, inv}
+				if i, found := pending[k]; found {
+					ok[i] = true
+					delete(pending, k)
+				}
+				return len(pending) != 0
+			})
+			return ok, err
+		},
+	})
 }

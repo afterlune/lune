@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/commandlog"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -78,8 +79,13 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	info := publictool.CommandInfo{Command: request.Command, ID: id, SessionID: identity.SessionID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, InvocationID: identity.InvocationID, TaskID: identity.TaskID, Background: request.Background, Status: publictool.CommandRunning, StartedAt: time.Now()}
 	request.OnOutput = nil
 	j := &job{
-		ctx: commandCtx, record: Record{Info: info, Request: request, Supervised: m.launcher != nil}, cancel: cancel,
+		ctx: commandCtx, record: Record{Info: storage.CommandMetadata{CommandInfo: info}, Request: request, Supervised: m.launcher != nil}, cancel: cancel,
 		done: make(chan struct{}), observerDone: make(chan struct{}), changed: make(chan struct{}),
+	}
+	if history := publictool.InvocationHistoryFromContext(ctx); !request.Background && request.Terminal == nil &&
+		identity.AgentID == "lead" && history.Binding != "" && history.Retained != nil && identity.PermissionMode != "" {
+		j.record.Info.HistoryBinding = history.Binding
+		j.record.Info.HistoryPermission = identity.PermissionMode
 	}
 	if err := m.store.SaveCommand(ctx, &j.record); err != nil {
 		cancel()
@@ -139,15 +145,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 
 func appendOutput(j *job, data []byte) {
 	j.record.End += int64(len(data))
-	if len(data) >= OutputLimit {
-		j.record.Output = append(j.record.Output[:0], data[len(data)-OutputLimit:]...)
-	} else {
-		j.record.Output = append(j.record.Output, data...)
-		if len(j.record.Output) > OutputLimit {
-			copy(j.record.Output, j.record.Output[len(j.record.Output)-OutputLimit:])
-			j.record.Output = j.record.Output[:OutputLimit]
-		}
-	}
+	j.record.Head, j.record.Output = commandlog.Append(j.record.Head, j.record.Output, data)
 	close(j.changed)
 	j.changed = make(chan struct{})
 }
@@ -172,6 +170,7 @@ func (m *Manager) run(ctx context.Context, j *job) {
 	status := publictool.TerminalCommandStatus(ctx.Err(), err, result.ExitCode)
 	j.mu.Lock()
 	if !j.streamed {
+		j.record.Incomplete = result.OutputTruncated
 		appendOutput(j, []byte(result.Output))
 	}
 	if result.ExitCode != nil {
@@ -221,7 +220,7 @@ func (m *Manager) persistTerminal(ctx context.Context, j *job) error {
 // finish consumes the job lock. Observers run only after persistence.
 func (m *Manager) finish(ctx context.Context, j *job) {
 	persistErr := m.persistTerminal(context.WithoutCancel(ctx), j)
-	info := cloneInfo(j.record.Info)
+	info := cloneInfo(j.record.Info.CommandInfo)
 	close(j.changed)
 	j.mu.Unlock()
 	if persistErr == nil {

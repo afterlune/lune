@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +21,11 @@ import (
 func TestCommandWorkerSurvivesHostExit(t *testing.T)        { commandRestart(t, false) }
 func TestBackgroundWorkerSurvivesTwoHostExits(t *testing.T) { commandRestart(t, true) }
 func commandRestart(t *testing.T, background bool) {
-	const command = "printf x >> starts; printf before; while [ ! -e resume ]; do sleep 0.05; done; printf after"
+	command := "printf x >> starts; printf before; while [ ! -e resume ]; do sleep 0.05; done; "
+	if !background {
+		command += "printf '%1100000s' .; "
+	}
+	command += "printf after"
 	dir := os.Getenv("LUNE_TEST_CRASH_DIR")
 	child := dir != ""
 	if !child {
@@ -105,13 +110,26 @@ func commandRestart(t *testing.T, background bool) {
 			t.Fatal(err)
 		}
 		if !page.Command.Status.Active() {
-			if page.Command.Status != tool.CommandSucceeded || page.Output != "after" {
-				t.Fatalf("lost output: %+v", page)
+			if page.Command.Status != tool.CommandSucceeded || background && page.Output != "after" {
+				t.Fatalf("lost command status or output: %s (%d bytes)", page.Command.Status, len(page.Output))
 			}
 			break
 		}
 		if time.Now().After(limit) {
 			t.Fatal("worker did not finish")
+		}
+	}
+	if !background {
+		first, err := m.Read(ctx, "s", id, "e", "lead", tool.CommandReadOptions{})
+		if err != nil || first.Gap == nil || first.Gap.From != first.NextCursor || first.Gap.To-first.Gap.From != first.EndCursor-commands.OutputLimit {
+			t.Fatalf("retention gap after host exit: %v, %v", first.Gap, err)
+		}
+		normal := first.Observation(ctx, tool.OutputLimit{}, false)
+		args, _ := json.Marshal(commandArguments{Command: command})
+		recovered, found, err := (CommandTool{Manager: m}).LookupInvocation(ctx, args)
+		if err != nil || !found || recovered.Output != normal.Output || len(recovered.Output) > 8192 ||
+			!strings.Contains(normal.Output, "before") || !strings.Contains(normal.Output, "after") {
+			t.Fatalf("recovered preview: found=%v bytes=%d err=%v", found, len(recovered.Output), err)
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(workspace, "starts")); err != nil || string(data) != "x" {

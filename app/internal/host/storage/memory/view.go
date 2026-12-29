@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -52,4 +53,24 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 
 func (s *SessionStore) Header(ctx context.Context, id, workspace string) (*storage.Snapshot, error) {
 	return s.Get(ctx, id, workspace)
+}
+
+func (s *SessionStore) VisitTranscriptInvocations(ctx context.Context, id, workspace string, visit func(execution, invocation string) bool) error {
+	saved, err := s.Get(ctx, id, workspace)
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Origins []storage.Origin `json:"history_origins"`
+	}
+	if err := json.Unmarshal(saved.Data, &data); err != nil {
+		return err
+	}
+	for i := len(data.Origins) - 1; i >= 0; i-- {
+		origin := data.Origins[i]
+		if origin.InvocationID != "" && origin.Count > 0 && !visit(origin.ExecutionID, origin.InvocationID) {
+			break
+		}
+	}
+	return ctx.Err()
 }

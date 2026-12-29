@@ -247,7 +247,18 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 }
 
 func (c CommandControlTool) OwnsCall(ctx context.Context, args json.RawMessage) bool {
-	return c.Manager != nil && c.authorizeCommand(ctx, args) == nil
+	var ref struct {
+		ID string `json:"command_id"`
+	}
+	if c.Manager == nil || json.Unmarshal(args, &ref) != nil {
+		return false
+	}
+	// Remote command controls require their own handle. An ID-less query
+	// is local history discovery and must never send a page anchor to MCP.
+	if !c.Stop && ref.ID == "" {
+		return true
+	}
+	return c.Manager.Manages(ctx, publictool.CallIdentityFromContext(ctx).SessionID, ref.ID)
 }
 
 func (c CommandControlTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {

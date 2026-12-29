@@ -3,12 +3,13 @@ package tui
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/logcmd"
+	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 
 type processPickerMode string
@@ -238,17 +239,6 @@ func (m *tuiModel) handleLogsCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m.openProcessPicker(processPickerLogs)
 	}
 
-	target := strings.ToLower(parts[1])
-	tailLines := 50
-	for i := 2; i < len(parts); i++ {
-		if (parts[i] == "--tail" || parts[i] == "-n") && i+1 < len(parts) {
-			if n, err := strconv.Atoi(parts[i+1]); err == nil && n > 0 {
-				tailLines = n
-				i++
-			}
-		}
-	}
-
 	ctx := context.Background()
 	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
@@ -256,61 +246,23 @@ func (m *tuiModel) handleLogsCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var matches []core.CommandInfo
-	for _, cmd := range commands {
-		if strings.HasPrefix(strings.ToLower(cmd.ID), target) {
-			matches = append(matches, cmd)
-		}
-	}
-
-	if len(matches) == 0 {
-		m.addSystemEntry(fmt.Sprintf("Process %q not found.", target))
-		return m, nil
-	}
-
-	if len(matches) > 1 {
-		var ids []string
-		for _, match := range matches {
-			s := match.ID
-			if len(s) > 8 {
-				s = s[:8]
-			}
-			ids = append(ids, s)
-		}
-		m.addSystemEntry(fmt.Sprintf("Process ID prefix %q is ambiguous (%d matches: %s).", target, len(matches), strings.Join(ids, ", ")))
-		return m, nil
-	}
-
-	match := matches[0]
-	out, err := m.commands.ReadCommand(ctx, m.sessionID, match.ID, core.CommandReadOptions{})
+	v, err := logcmd.Read(parts[1:], commands, func(id string, opts core.CommandReadOptions) (core.CommandOutput, error) {
+		return m.commands.ReadCommand(ctx, m.sessionID, id, opts)
+	})
 	if err != nil {
-		m.addSystemEntry("Failed to read process output: " + err.Error())
+		m.addSystemEntry(err.Error())
 		return m, nil
 	}
-
-	shortID := match.ID
-	if len(shortID) > 8 {
-		shortID = shortID[:8]
+	header := fmt.Sprintf("**Logs for `[%s]` (`%s`, %s)**", v.ID, terminaltext.Sanitize(v.Command.Command), v.Command.Status)
+	if v.Text == "" {
+		v.Text = "(no output)"
 	}
-
-	content := strings.TrimSpace(out.Output)
-	if content == "" {
-		m.addSystemEntry(fmt.Sprintf("Process `[%s]` (`%s`) produced no output yet.", shortID, match.Command))
-		return m, nil
+	width := 3
+	for line := range strings.SplitSeq(v.Text, "\n") {
+		line = strings.TrimLeft(line, " ")
+		width = max(width, len(line)-len(strings.TrimLeft(line, "`"))+1)
 	}
-
-	rawLines := strings.Split(content, "\n")
-	totalLines := len(rawLines)
-	if len(rawLines) > tailLines {
-		rawLines = rawLines[len(rawLines)-tailLines:]
-	}
-
-	header := fmt.Sprintf("**Logs for `[%s]` (`%s`, %s):**", shortID, match.Command, match.Status)
-	if totalLines > tailLines {
-		header += fmt.Sprintf(" *(showing last %d of %d lines)*", tailLines, totalLines)
-	}
-
-	logBlock := "```\n" + strings.Join(rawLines, "\n") + "\n```"
-	m.addSystemEntry(header + "\n" + logBlock)
+	fence := strings.Repeat("`", width)
+	m.addSystemEntry(header + "\n" + fence + "\n" + strings.TrimSuffix(v.Text, "\n") + "\n" + fence + "\n" + v.Note)
 	return m, nil
 }

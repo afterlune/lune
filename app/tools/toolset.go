@@ -284,7 +284,7 @@ func (t *Toolset) SetCommandManager(manager CommandManagerRef) {
 		if stop {
 			perm = publictool.PermissionCommand
 		}
-		control := CommandControlTool{Manager: manager, Stop: stop}
+		control := CommandControlTool{Manager: manager, Stop: stop, limit: t.commandTool.outputLimit}
 		name := control.Definition().Name
 		if _, exists := t.tools[name]; exists {
 			continue

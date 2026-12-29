@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,22 +9,24 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	commandruntime "github.com/afterlune/lune/app/extensions/commands"
+	"github.com/afterlune/lune/app/internal/commandlog"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 const (
-	commandDescription = "Run a workspace command (64 KB output). Check for partial effects before retrying. With background=true the session tracks the process across turns. Use command_status or command_stop."
-	commandFields      = `{"type":"object","properties":{"command":{"type":"string"}`
-	commandSchema      = commandFields + commandOptions
-	terminalSchema     = commandFields + `,"tty":{"type":"boolean","description":"Foreground only. Task-scoped terminal, read-only workspace, temporary HOME, no network. Use command_input with screen revision. Default 80x24, max 9000 cells."},"rows":{"type":"integer","minimum":2,"maximum":100},"cols":{"type":"integer","minimum":8,"maximum":240}` + commandOptions
-	commandOptions     = `,"sandbox_permissions":{"type":"string","enum":["default","network"]},"justification":{"type":"string","description":"Required with sandbox_permissions=network."},"background":{"type":"boolean","description":"Keep the service in the foreground. Do not detach with & or nohup."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait, default 1000."},"timeout_ms":{"type":"integer","minimum":1,"description":"Host-capped. No default for background commands."}},"required":["command"],"additionalProperties":false}`
-	maxCommandOutput   = 1 << 20
+	commandDescription  = "Run a workspace command (8 KiB head and tail). Check partial effects before retrying."
+	managedDescription  = commandDescription + " command_status can find or page at next_cursor. Session jobs use background=true and command_stop."
+	commandFields       = `{"type":"object","properties":{"command":{"type":"string"}`
+	commandSchema       = commandFields + commandOptions
+	terminalSchema      = commandFields + `,"tty":{"type":"boolean","description":"Foreground only. Task-scoped terminal, read-only workspace, temporary HOME, no network. Use command_input with screen revision. Default 80x24, max 9000 cells."},"rows":{"type":"integer","minimum":2,"maximum":100},"cols":{"type":"integer","minimum":8,"maximum":240}` + commandOptions
+	commandAccessFields = `,"sandbox_permissions":{"type":"string","enum":["default","network"]},"justification":{"type":"string","description":"Required with sandbox_permissions=network."}`
+	standaloneSchema    = commandFields + commandAccessFields + `,"timeout_ms":{"type":"integer","minimum":1}},"required":["command"],"additionalProperties":false}`
+	commandOptions      = commandAccessFields + `,"background":{"type":"boolean","description":"Keep the service in the foreground. Do not detach with & or nohup."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait, default 1000."},"timeout_ms":{"type":"integer","minimum":1,"description":"Host-capped. No default for background commands."}},"required":["command"],"additionalProperties":false}`
 )
 
 // CommandTool delegates local execution to a kernel-sandboxed executor.
@@ -64,10 +65,13 @@ type commandArguments struct {
 func (t CommandTool) interactive() bool { return t.Manager.Interactive() && t.sandboxCapability("pty") }
 
 func (t CommandTool) Definition() model.FunctionTool {
-	if t.interactive() {
-		return functionDefinition("command", commandDescription, terminalSchema)
+	if t.Manager == nil {
+		return functionDefinition("command", commandDescription+" Foreground only. Long logs include a file path when available.", standaloneSchema)
 	}
-	return functionDefinition("command", commandDescription+" Non-interactive.", commandSchema)
+	if t.interactive() {
+		return functionDefinition("command", managedDescription, terminalSchema)
+	}
+	return functionDefinition("command", managedDescription+" Non-interactive.", commandSchema)
 }
 
 // IsConcurrencySafe allows non-background, non-destructive read-only commands to
@@ -196,12 +200,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if err != nil {
 			return Result{Err: err}
 		}
-		snapshot := output
-		modelOutput, truncated, origBytes := publictool.BudgetManagedCommandOutput(ctx, output, t.outputLimit(), true)
-		return Result{
-			Output:  string(modelOutput),
-			Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},
-		}
+		return output.Observation(ctx, t.outputLimit(), false)
 	}
 	if args.Background {
 		return Result{Err: errors.New("managed background commands require an active Core command manager")}
@@ -222,9 +221,9 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	result, err := executor.Execute(commandCtx, request)
 	ctxErr := commandCtx.Err()
 	status := publictool.TerminalCommandStatus(ctxErr, err, result.ExitCode)
-	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output, Truncated: result.OutputTruncated}}
+	out := publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output, Truncated: result.OutputTruncated}
 	if status == publictool.CommandInterrupted {
-		return Result{Details: details, Err: errors.Join(publictool.ErrOutcomeUnknown, err)}
+		return Result{Details: &publictool.ExecutionDetails{Command: &out}, Err: errors.Join(publictool.ErrOutcomeUnknown, err)}
 	}
 	// An exited process has a complete structured outcome. Keep launch,
 	// authorization and capture errors on the tool failure path.
@@ -234,22 +233,22 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: blocker}
 	}
 	if ctxErr == nil && result.ExitCode != nil && *result.ExitCode != 0 && errors.As(err, &exit) {
-		details.Command.Error = err.Error()
+		out.Error = err.Error()
 		err = nil
 	}
-	encoded, truncated, _ := publictool.BudgetManagedCommandOutput(ctx, *details.Command, t.outputLimit(), true)
-	modelOutput := string(encoded)
-	details.Truncated = truncated
-	if truncated {
-		details.OriginalBytes = len(result.Output)
-	}
 	if ctxErr != nil {
-		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", ctxErr)}
+		err = fmt.Errorf("command stopped: %w", ctxErr)
+	} else if err != nil {
+		err = fmt.Errorf("run sandboxed command: %w", err)
 	}
+	limit := t.outputLimit()
 	if err != nil {
-		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("run sandboxed command: %w", err)}
+		// The standalone host appends an error line outside the JSON envelope.
+		limit.MaxBytes = commandlog.PreviewLimit - len("\nError: ") - min(publictool.SelfBudgetedErrorBytes, len(err.Error()))
 	}
-	return Result{Output: modelOutput, Details: details}
+	observation := out.Observation(ctx, limit, false)
+	observation.Err = err
+	return observation
 }
 
 func (CommandTool) selfBudgetsOutput() bool { return true }
@@ -265,37 +264,6 @@ func (t CommandTool) supportsReadOnlySandbox() bool {
 
 func (t CommandTool) supportsAdvisoryReadOnly() bool {
 	return t.sandboxCapability("sandbox-policy") && t.sandboxCapability("advisory-read-only")
-}
-
-// limitedBuffer captures command output up to a fixed limit.
-type limitedBuffer struct {
-	mu        sync.Mutex
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	originalLength := len(p)
-	remaining := b.limit - b.buf.Len()
-	if remaining <= 0 {
-		b.truncated = true
-		return originalLength, nil
-	}
-	if len(p) > remaining {
-		p = p[:remaining]
-		b.truncated = true
-	}
-	_, _ = b.buf.Write(p)
-	return originalLength, nil
-}
-
-func (b *limitedBuffer) String() (string, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String(), b.truncated
 }
 
 func commandPolicy(context.Context) commandRiskPolicy { return defaultCommandPolicy{} }
@@ -317,6 +285,6 @@ func (t CommandTool) LookupInvocation(ctx context.Context, raw json.RawMessage) 
 	if out.Command.Background != args.Background {
 		return publictool.InvocationResult{}, false, errors.New("command background mode changed")
 	}
-	data, _, _ := publictool.BudgetManagedCommandOutput(ctx, out, t.outputLimit(), true)
-	return publictool.InvocationResult{Output: string(data), Command: &out.Command}, true, nil
+	observation := out.Observation(ctx, t.outputLimit(), false)
+	return publictool.InvocationResult{Output: observation.Output, Command: &out.Command}, true, nil
 }

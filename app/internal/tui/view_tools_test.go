@@ -582,7 +582,7 @@ func TestManagedCommandHistoryWithoutEchoedCommand(t *testing.T) {
 			info.Status = publictool.CommandFailed
 			info.ExitCode = &exit
 		}
-		page, _, _ := publictool.BudgetManagedCommandOutput(t.Context(), publictool.CommandOutput{Command: info, Output: "sample"}, publictool.OutputLimit{}, false)
+		page := (publictool.CommandOutput{Command: info, Output: "sample"}).Observation(t.Context(), publictool.OutputLimit{}, false).Output
 		history = append(history, map[string]any{"type": "function_call", "call_id": name, "name": name, "arguments": args},
 			map[string]any{"type": "function_call_output", "call_id": name, "output": string(page)})
 	}

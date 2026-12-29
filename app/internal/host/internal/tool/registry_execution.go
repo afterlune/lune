@@ -548,8 +548,8 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 			toolOutput, truncated, origBytes = publictool.BudgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, publictool.OutputLimit{})
 		}
 	} else if skipBudget {
-		if result.Err != nil && len(result.Err.Error()) > 4*1024 {
-			budgetedErr, didTruncate, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{MaxBytes: 4 * 1024})
+		if result.Err != nil && len(result.Err.Error()) > publictool.SelfBudgetedErrorBytes {
+			budgetedErr, didTruncate, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{MaxBytes: publictool.SelfBudgetedErrorBytes})
 			if didTruncate {
 				truncated = true
 				origBytes = errOrig

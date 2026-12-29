@@ -54,7 +54,7 @@ func TestCommandClaimAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := h.Read()
-	if err != nil || got.Status != tool.CommandCancelled || len(got.Tail) != OutputLimit || got.End != OutputLimit+7 {
+	if err != nil || got.Status != tool.CommandCancelled || len(got.Head) == 0 || len(got.Head)+len(got.Tail) != OutputLimit || got.End != OutputLimit+7 {
 		t.Fatalf("snapshot: %v %d %s", err, got.End, got.Status)
 	}
 	if Serve(req, io.Discard, run) == nil {
@@ -126,6 +126,9 @@ func TestUnverifiedSnapshotRequiresLeaseLoss(t *testing.T) {
 		{ID: h.id, Invocation: "foreign", Status: tool.CommandSucceeded},
 		{ID: h.id, Invocation: h.inv, Status: "invalid"},
 		{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning, End: 0, Tail: []byte("bad")},
+		{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning, End: 32, Tail: []byte("short")},
+		{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning, End: OutputLimit + 1, Head: []byte("forged"), Tail: []byte("tail")},
+		{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning, End: 8, Screen: &tool.TerminalScreen{Revision: 9}},
 	} {
 		if err = h.save(s); err != nil {
 			t.Fatal(err)

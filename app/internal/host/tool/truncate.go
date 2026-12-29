@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +15,9 @@ import (
 
 // OutputMaxBytes is the default hard byte budget for model-visible tool output.
 const OutputMaxBytes = 64 * 1024
+
+// SelfBudgetedErrorBytes bounds the suffix the registry appends on failure.
+const SelfBudgetedErrorBytes = 4 * 1024
 
 // OutputLimit bounds model-visible tool output by bytes and optionally lines
 // (MaxLines <= 0 disables the line limit).
@@ -489,109 +491,6 @@ func BudgetModelOutputWithError(ctx context.Context, output model.ToolOutput, er
 	parts = append(parts, model.InputText{Text: budgetedText})
 	parts = append(parts, nonTextParts...)
 	return model.NewToolOutputParts(parts...), true, origBytes
-}
-
-// BudgetManagedCommandOutput encodes the model-visible command page. RPC
-// and live execution details retain the original command and owner metadata.
-func BudgetManagedCommandOutput(ctx context.Context, output CommandOutput, limit OutputLimit, keepTail bool) (json.RawMessage, bool, int) {
-	if limit.MaxBytes <= 0 {
-		limit.MaxBytes = OutputMaxBytes
-	}
-	page := commandPage{Screen: output.Screen, NetworkDisabled: output.NetworkDisabled, Truncated: output.Truncated}
-	info := output.Command
-	page.Command.Status, page.Command.ExitCode, page.Command.Background = info.Status, info.ExitCode, info.Background
-	if info.Status.Active() || info.Background || output.Cursor > 0 || output.NextCursor < output.EndCursor || output.Truncated {
-		page.Command.ID = info.ID
-		page.Cursor, page.NextCursor, page.EndCursor = output.Cursor, output.NextCursor, output.EndCursor
-	}
-	// Reserve the envelope and error field before apportioning the text budget.
-	envelope, _ := json.Marshal(page)
-	available := limit.MaxBytes - len(envelope) - len(`,"clipped":true`)
-	if output.Error != "" {
-		available -= len(`,"error":""`)
-	}
-	outBytes, errBytes := jsonTextBytes(output.Output), jsonTextBytes(output.Error)
-	errReserve := min(errBytes, max(4096, available-outBytes))
-	outBudget := available - errReserve
-	// A managed page can be resumed. Return a contiguous prefix and
-	// charge the JSON envelope before advancing the absolute byte cursor.
-	if info.ID != "" && output.NextCursor > output.Cursor && (outBytes > outBudget || limit.MaxLines > 0 && strings.Count(output.Output, "\n") >= limit.MaxLines) {
-		page.Command.ID = info.ID
-		page.Cursor, page.NextCursor, page.EndCursor = output.Cursor, output.NextCursor, output.EndCursor
-		encoded, _ := json.Marshal(page)
-		room := outBudget - (len(encoded) - len(envelope))
-		body := output.Output
-		if limit.MaxLines > 0 {
-			for i, n := 0, 0; i < len(body); i++ {
-				if body[i] == '\n' {
-					n++
-					if n == limit.MaxLines {
-						body = body[:i+1]
-						break
-					}
-				}
-			}
-		}
-		lo, hi := 0, len(body)
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			if jsonTextBytes(body[:mid]) <= room {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
-		}
-		for lo > 0 && lo < len(body) && !utf8.RuneStart(body[lo]) {
-			lo--
-		}
-		page.Output = body[:lo]
-		page.NextCursor = output.Cursor + int64(lo)
-		if output.SourceBytes != nil {
-			page.NextCursor = output.Cursor + int64(sourcePrefix(output.SourceBytes, lo))
-		}
-	} else if outBudget > 0 {
-		page.Output, _ = budgetOutputWithin(ctx, output.Output, OutputLimit{MaxBytes: outBudget, MaxLines: limit.MaxLines}, keepTail, false, jsonTextBytes)
-	}
-	if room := available - jsonTextBytes(page.Output); room > 0 && output.Error != "" {
-		page.Error, _ = budgetOutputWithin(ctx, output.Error, OutputLimit{MaxBytes: room}, false, false, jsonTextBytes)
-	}
-	truncated := page.Output != output.Output || page.Error != output.Error
-	page.Clipped = truncated || output.Clipped
-	data, _ := json.Marshal(page)
-	if len(data) > limit.MaxBytes {
-		// Only possible if even the fixed fields exceed the caller's limit.
-		data = json.RawMessage(`{"error":"command metadata exceeds output budget"}`)
-		if len(data) > limit.MaxBytes {
-			data = json.RawMessage(`{}`)
-		}
-		if limit.MaxBytes == 1 {
-			data = json.RawMessage("0")
-		}
-		truncated = true
-	}
-	if truncated {
-		original := len(output.Output) + len(output.Error)
-		NotifyOutputTruncated(ctx, original)
-		return data, true, original
-	}
-	return data, false, 0
-}
-
-// Invalid input bytes appear as U+FFFD in the observation, but offsets
-// in the retained process output always count original bytes.
-func sourcePrefix(raw []byte, n int) int {
-	i := 0
-	for i < len(raw) && n > 0 {
-		r, size := utf8.DecodeRune(raw[i:])
-		i += size
-		n -= utf8.RuneLen(r)
-	}
-	return i
-}
-
-func jsonTextBytes(s string) int {
-	data, _ := json.Marshal(s)
-	return len(data) - 2
 }
 
 // BudgetModelToolOutput bounds the text content of a single ToolOutput using

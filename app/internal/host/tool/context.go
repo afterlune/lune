@@ -39,3 +39,26 @@ func ApprovedPathGrantFromContext(ctx context.Context) (PathGrant, bool) {
 	grant, ok := ctx.Value(approvedPathGrantKey{}).(PathGrant)
 	return grant, ok
 }
+
+// InvocationRef binds one observation to the permission in effect at dispatch.
+type InvocationRef struct {
+	ExecutionID, InvocationID, Permission string
+}
+
+// InvocationHistory is scoped to one top-level execution. Retained verifies
+// a batch against a single committed transcript, in the supplied order.
+type InvocationHistory struct {
+	Binding  string
+	Retained func(context.Context, []InvocationRef) ([]bool, error)
+}
+
+type historyKey struct{}
+
+func WithInvocationHistory(ctx context.Context, h InvocationHistory) context.Context {
+	return context.WithValue(ctx, historyKey{}, h)
+}
+
+func InvocationHistoryFromContext(ctx context.Context) InvocationHistory {
+	h, _ := ctx.Value(historyKey{}).(InvocationHistory)
+	return h
+}
