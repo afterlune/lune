@@ -239,14 +239,9 @@ func (s *safeBuffer) String() string {
 
 func waitForOutputSubstring(t *testing.T, out *safeBuffer, substr string, timeout time.Duration) {
 	t.Helper()
-	waitForOutputSince(t, out, 0, substr, timeout)
-}
-
-func waitForOutputSince(t *testing.T, out *safeBuffer, offset int, substr string, timeout time.Duration) {
-	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		raw := out.String()[offset:]
+		raw := out.String()
 		stripped := ansi.Strip(raw)
 		if strings.Contains(raw, substr) || strings.Contains(stripped, substr) {
 			return
@@ -277,11 +272,12 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 
 		closeModal := func() {
 			t.Helper()
-			offset := len(output.String())
 			if _, err := inFile.WriteString("\x1b"); err != nil {
 				t.Fatal(err)
 			}
-			waitForOutputSince(t, output, offset, "›", 5*time.Second)
+			// Keep a standalone Esc separate from the next keystroke. ConPTY
+			// only redraws changed cells, so the prompt may never be reprinted.
+			time.Sleep(150 * time.Millisecond)
 		}
 
 		// 2. Open '?' keyboard shortcuts modal and close with Esc
