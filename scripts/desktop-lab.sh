@@ -23,10 +23,15 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
   xvfb-run -s "-screen 0 1280x900x24 -extension GLX" -a dbus-run-session -- bash -ec '
     mode=$1; shift
     if [[ $mode == --ui ]]; then exec /driver scripts/eval-ui.mjs electron >&3; fi
-    # Headless sessions may start with accessibility disabled. Enable it on
-    # this private bus before GTK decides whether to register its widgets.
-    dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
-      org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true >/dev/null
+    # Start the private accessibility registry before GTK connects. A mapped
+    # X11 window alone does not mean the driver can see its widgets.
+    address=$(dbus-send --session --print-reply=literal --dest=org.a11y.Bus /org/a11y/bus org.a11y.Bus.GetAddress)
+    export AT_SPI_BUS_ADDRESS="${address//[[:space:]]/}"
+    children() {
+      dbus-send --bus="$AT_SPI_BUS_ADDRESS" --print-reply --dest=org.a11y.atspi.Registry \
+        /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible.GetChildren
+    }
+    children >/dev/null
     "$@" </dev/null 3>&- &
     pid=$!
     # The driver binds to the live process identity after its window opens.
@@ -35,10 +40,16 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
       if xwininfo -root -tree | grep -qP "0x[0-9a-f]+ \""; then break; fi
       sleep .05
     done
-    sleep 0.5
     if [[ $mode == --check ]]; then
+      for ((i=0; i<100; i++)); do
+        kill -0 "$pid"
+        if children | grep -q "object path"; then break; fi
+        sleep .05
+      done
+      if (( i == 100 )); then echo "GTK fixture did not register with AT-SPI" >&2; exit 1; fi
       export LUNE_CUA_FIXTURE_PID=$pid
       exec /app/check -test.run="^TestIsolatedDesktop$" -test.v >&3
     fi
+    sleep 0.5
     exec /driver mcp --pid "$pid" >&3
   ' lab "$mode" "$@"
