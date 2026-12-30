@@ -66,7 +66,7 @@ application bootstrap.
 | `session.get` | `sessionId` | session metadata and settings |
 | `session.history` | `sessionId` | provider-neutral history JSON |
 | `session.setTitle` | `sessionId`, `title` | `{ "updated": true }` |
-| `session.setSettings` | `sessionId`, `settings` | `{ "updated": true }` |
+| `session.setSettings` | `sessionId`, `settings` | updated settings, active roles and optional notice |
 | `session.setArchived` | `sessionId`, `archived` | `{ "updated": true }` |
 | `session.delete` | `sessionId` | `{ "deleted": true }` |
 | `model.list` | none | configured model profiles |
@@ -94,7 +94,12 @@ application bootstrap.
 
 Session results contain metadata and settings. Read conversation content with
 `session.history`. Session setting fields use camel case, including
-`modelProfile`, `contextWindow`, and `autoCompactThreshold`.
+`modelProfile`, `contextWindow`, `maxOutputTokens`, `reserveOutputTokens` and `autoCompactThreshold`.
+Omitting an override preserves it. Sending null restores automatic selection.
+Role settings use `context_window` and `max_output_tokens` independently of
+single-model overrides. The output reserve sets aside context space and does
+not specify a response length. A running or paused task reports its frozen
+limits. A usage record may show a smaller request limit after budget fitting.
 
 `mode` is `start_if_idle`, `queue_input`, or `steer_input`. The `execution`
 object uses the Core `ExecutionOptions` JSON field names, such as `max_steps`,

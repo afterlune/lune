@@ -92,8 +92,13 @@ type tuiModel struct {
 	// Token usage, context window, compaction and generation speed.
 	usage sessionUsage
 
-	reasoningEffort string
-	fastMode        bool
+	reasoningEffort             string
+	fastMode                    bool
+	sessionContextWindow        *int64
+	sessionMaxOutputTokens      *int64
+	sessionReserveOutput        *int64
+	sessionAutoCompact          *bool
+	sessionAutoCompactThreshold *float64
 
 	agentMetrics map[string]*agentRuntimeMetrics
 
@@ -211,6 +216,7 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 	}
 	m.reasoningEffort = saved.Settings.ReasoningEffort
 	m.fastMode = saved.Settings.FastMode
+	m.setSessionBudgetFields(saved.Settings)
 	m.orchestrator, _ = subagent.OrchestratorFromSession(saved.Settings)
 
 	m.usage.applyTotals(saved.SessionUsage)
@@ -257,16 +263,105 @@ func (m *tuiModel) restoreEntries(saved core.Session, entries []TranscriptEntry)
 	m.refreshViewportContent()
 }
 
+func (m *tuiModel) setSessionBudgetFields(s core.SessionSettings) {
+	if s.ContextWindow != nil {
+		v := *s.ContextWindow
+		m.sessionContextWindow = &v
+	} else {
+		m.sessionContextWindow = nil
+	}
+	if s.MaxOutputTokens != nil {
+		v := *s.MaxOutputTokens
+		m.sessionMaxOutputTokens = &v
+	} else {
+		m.sessionMaxOutputTokens = nil
+	}
+	if s.ReserveOutputTokens != nil {
+		v := *s.ReserveOutputTokens
+		m.sessionReserveOutput = &v
+	} else {
+		m.sessionReserveOutput = nil
+	}
+	if s.AutoCompact != nil {
+		v := *s.AutoCompact
+		m.sessionAutoCompact = &v
+	} else {
+		m.sessionAutoCompact = nil
+	}
+	if s.AutoCompactThreshold != nil {
+		v := *s.AutoCompactThreshold
+		m.sessionAutoCompactThreshold = &v
+	} else {
+		m.sessionAutoCompactThreshold = nil
+	}
+}
+
+func (m *tuiModel) currentSessionBudgetSettings() core.SessionSettings {
+	return core.SessionSettings{
+		ContextWindow:        cloneInt64Ptr(m.sessionContextWindow),
+		MaxOutputTokens:      cloneInt64Ptr(m.sessionMaxOutputTokens),
+		ReserveOutputTokens:  cloneInt64Ptr(m.sessionReserveOutput),
+		AutoCompact:          cloneBoolPtr(m.sessionAutoCompact),
+		AutoCompactThreshold: cloneFloat64Ptr(m.sessionAutoCompactThreshold),
+	}
+}
+
+func cloneInt64Ptr(v *int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func cloneFloat64Ptr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func (m *tuiModel) modelProfileMaxOutputTokens(profileID string) int64 {
+	if m.client == nil || strings.TrimSpace(profileID) == "" {
+		return 0
+	}
+	for _, profile := range m.client.ListModelProfiles() {
+		if strings.EqualFold(profile.Profile, strings.TrimSpace(profileID)) {
+			return profile.MaxOutputTokens
+		}
+	}
+	return 0
+}
+
 func (m *tuiModel) resolvedWindow(s core.SessionSettings) int64 {
-	var role *int64
-	if m.orchestrator.Enabled {
-		role = m.orchestrator.Lead(m.planMode).ContextWindow
+	ctxWin := s.ContextWindow
+	if m.sessionID == "" && ctxWin == nil {
+		ctxWin = m.sessionContextWindow
 	}
 	var defaults core.ContextDefaults
 	if m.client != nil {
 		defaults = m.client.ProjectContextDefaults()
 	}
-	return defaults.WindowFor(m.modelProfileContextWindow(m.activeProfile()), s.ContextWindow, role)
+	modelCap := m.modelProfileContextWindow(m.activeProfile())
+	if m.orchestrator.Enabled {
+		if role := m.orchestrator.Lead(m.planMode).ContextWindow; role != nil && *role > 0 {
+			return *role
+		}
+		if modelCap > 0 {
+			return modelCap
+		}
+		return defaults.WindowFor(0)
+	}
+	return defaults.WindowFor(modelCap, ctxWin)
 }
 
 func (m *tuiModel) refreshMainContextWindow() {
@@ -308,6 +403,11 @@ func (m *tuiModel) resetSessionState() {
 	m.run.reset()
 	m.reasoningEffort = ""
 	m.fastMode = false
+	m.sessionContextWindow = nil
+	m.sessionMaxOutputTokens = nil
+	m.sessionReserveOutput = nil
+	m.sessionAutoCompact = nil
+	m.sessionAutoCompactThreshold = nil
 	m.entries = []TranscriptEntry{}
 	m.input.history = nil
 	m.input.historyIndex = 0
@@ -439,6 +539,12 @@ func (m *tuiModel) getFileScanner() *filemention.Scanner {
 // If displayName is configured in the model profile, it returns displayName;
 // otherwise it falls back to model name or profile name.
 func (m *tuiModel) currentModelDisplayName() string {
+	if m.run.processing && m.run.taskSnapshot.Model != "" {
+		if m.run.taskSnapshot.ModelOverride != "" {
+			return m.run.taskSnapshot.ModelOverride
+		}
+		return m.run.taskSnapshot.Model
+	}
 	profile := m.activeProfile()
 	cur := m.currentModel
 	if cur == "" && m.client != nil {
@@ -477,6 +583,9 @@ func modelProfileLabel(p core.ModelOption) string { return modelPickerLabel(p) }
 
 // currentReasoningEffortLabel returns the effort level shown next to the model name.
 func (m *tuiModel) currentReasoningEffortLabel() string {
+	if m.run.processing && m.run.taskSnapshot.ModelProfile != "" {
+		return effortLabel(m.run.taskSnapshot.ReasoningEffort)
+	}
 	if m.orchestrator.Enabled {
 		return effortLabel(m.orchestrator.Lead(m.planMode).Effort)
 	}

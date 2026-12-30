@@ -19,9 +19,10 @@ import (
 const OrchestratorSessionKey = "orchestrator"
 
 // RoleModel selects an existing model profile plus an optional context budget
-// for that role. Empty effort uses the provider default; nil budget fields
-// inherit the session override, the project default, and then the profile window.
+// for that role. Empty effort uses the provider default; automatic model limits
+// follow the role profile. Compression and output reserve inherit session policy.
 type RoleModel struct {
+	MaxOutputTokens      *int64   `json:"max_output_tokens,omitempty"`
 	Profile              string   `json:"profile"`
 	Effort               string   `json:"effort,omitempty"`
 	ContextWindow        *int64   `json:"context_window,omitempty"`
@@ -46,16 +47,9 @@ func (o OrchestratorSettings) Lead(plan bool) RoleModel {
 	return o.Execution
 }
 
-// ResolvedBudget represents effective context budget limits resolved for a role.
-type ResolvedBudget struct {
-	ContextWindow        int64
-	ReserveOutputTokens  int64
-	AutoCompact          bool
-	AutoCompactThreshold float64
-}
-
 // ResolvedSubagentRole carries the resolved profile, effort, and budget for subagents.
 type ResolvedSubagentRole struct {
+	MaxOutputTokens      int64
 	Profile              string
 	Effort               string
 	Provider             string
@@ -118,12 +112,10 @@ func SetOrchestratorOnSession(settings *core.SessionSettings, orch OrchestratorS
 	return nil
 }
 
-// RoleBudgetSettings layers one role's budget overrides over the session
-// settings. An explicit role window can only tighten the session limit.
+// RoleBudgetSettings separates model-specific choices from session policy.
 func RoleBudgetSettings(settings core.SessionSettings, role RoleModel) core.SessionSettings {
-	if role.ContextWindow != nil && (settings.ContextWindow == nil || *settings.ContextWindow <= 0 || *role.ContextWindow < *settings.ContextWindow) {
-		settings.ContextWindow = role.ContextWindow
-	}
+	settings.ContextWindow = role.ContextWindow
+	settings.MaxOutputTokens = role.MaxOutputTokens
 	if role.AutoCompact != nil {
 		settings.AutoCompact = role.AutoCompact
 	}
@@ -143,6 +135,9 @@ func validEffort(effort string) bool {
 }
 
 func validateRoleBudget(role RoleModel) error {
+	if role.MaxOutputTokens != nil && *role.MaxOutputTokens <= 0 {
+		return errors.New("role maxOutputTokens must be positive")
+	}
 	if role.ContextWindow != nil && *role.ContextWindow <= 0 {
 		return errors.New("Orchestrator role contextWindow must be positive")
 	}
@@ -151,42 +146,6 @@ func validateRoleBudget(role RoleModel) error {
 		return errors.New("Orchestrator role autoCompactThreshold must be greater than 0 and at most 1")
 	}
 	return nil
-}
-
-func resolveBudget(defaults core.ContextDefaults, settings core.SessionSettings, capacity int64) (ResolvedBudget, error) {
-	window := defaults.WindowFor(capacity, settings.ContextWindow)
-	effective := ResolvedBudget{
-		ContextWindow:        window,
-		ReserveOutputTokens:  defaults.ReserveOutputTokens,
-		AutoCompact:          defaults.AutoCompact,
-		AutoCompactThreshold: defaults.AutoCompactThreshold,
-	}
-	if settings.ReserveOutputTokens != nil {
-		effective.ReserveOutputTokens = *settings.ReserveOutputTokens
-	}
-	if settings.AutoCompact != nil {
-		effective.AutoCompact = *settings.AutoCompact
-	}
-	if settings.AutoCompactThreshold != nil {
-		effective.AutoCompactThreshold = *settings.AutoCompactThreshold
-	}
-	if effective.AutoCompact && effective.AutoCompactThreshold == 0 {
-		effective.AutoCompactThreshold = core.DefaultAutoCompactThreshold
-	}
-	if effective.ContextWindow < 0 {
-		return ResolvedBudget{}, errors.New("contextWindow must not be negative")
-	}
-	if effective.ReserveOutputTokens < 0 {
-		return ResolvedBudget{}, errors.New("reserveOutputTokens must not be negative")
-	}
-	if effective.ContextWindow > 0 && effective.ReserveOutputTokens >= effective.ContextWindow {
-		return ResolvedBudget{}, errors.New("reserveOutputTokens must be smaller than contextWindow")
-	}
-	if math.IsNaN(effective.AutoCompactThreshold) || math.IsInf(effective.AutoCompactThreshold, 0) ||
-		effective.AutoCompactThreshold < 0 || effective.AutoCompactThreshold > 1 {
-		return ResolvedBudget{}, errors.New("autoCompactThreshold must be between 0 and 1")
-	}
-	return effective, nil
 }
 
 // ValidateOrchestrator validates OrchestratorSettings against defaults and configured profiles.
@@ -205,7 +164,7 @@ func ValidateOrchestrator(orch OrchestratorSettings, settings core.SessionSettin
 		if err := validateRoleBudget(role); err != nil {
 			return err
 		}
-		if _, err := resolveBudget(defaults, RoleBudgetSettings(settings, role), profile.ContextWindow); err != nil {
+		if _, err := defaults.Resolve(RoleBudgetSettings(settings, role), profile); err != nil {
 			return fmt.Errorf("Orchestrator role %q: %w", role.Profile, err)
 		}
 	}
@@ -213,12 +172,12 @@ func ValidateOrchestrator(orch OrchestratorSettings, settings core.SessionSettin
 }
 
 // SubagentBudget computes the effective context budget for the subagent role.
-func SubagentBudget(orch OrchestratorSettings, settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (ResolvedBudget, error) {
+func SubagentBudget(orch OrchestratorSettings, settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ContextDefaults, error) {
 	sub, ok := profiles[orch.Subagent.Profile]
 	if !ok {
-		return ResolvedBudget{}, fmt.Errorf("unknown Orchestrator profile %q", orch.Subagent.Profile)
+		return core.ContextDefaults{}, fmt.Errorf("unknown Orchestrator profile %q", orch.Subagent.Profile)
 	}
-	return resolveBudget(defaults, RoleBudgetSettings(settings, orch.Subagent), sub.ContextWindow)
+	return defaults.Resolve(RoleBudgetSettings(settings, orch.Subagent), sub)
 }
 
 // ResolveSubagentRole resolves the active subagent role configuration for a session.
@@ -231,16 +190,16 @@ func ResolveSubagentRole(settings core.SessionSettings, defaults core.ContextDef
 	if !ok {
 		return ResolvedSubagentRole{}, false, fmt.Errorf("unknown Orchestrator profile %q", orch.Subagent.Profile)
 	}
-	budget, err := resolveBudget(defaults, RoleBudgetSettings(settings, orch.Subagent), sub.ContextWindow)
+	budget, err := defaults.Resolve(RoleBudgetSettings(settings, orch.Subagent), sub)
 	if err != nil {
 		return ResolvedSubagentRole{}, false, fmt.Errorf("Orchestrator subagent budget: %w", err)
 	}
 	return ResolvedSubagentRole{
-		Profile:              orch.Subagent.Profile,
-		Effort:               orch.Subagent.Effort,
-		Provider:             sub.Provider,
-		Model:                sub.Model,
-		ContextWindow:        budget.ContextWindow,
+		Profile:         orch.Subagent.Profile,
+		Effort:          orch.Subagent.Effort,
+		Provider:        sub.Provider,
+		Model:           sub.Model,
+		MaxOutputTokens: budget.MaxOutputTokens, ContextWindow: budget.ContextWindow,
 		ReserveOutputTokens:  budget.ReserveOutputTokens,
 		AutoCompact:          budget.AutoCompact,
 		AutoCompactThreshold: budget.AutoCompactThreshold,

@@ -86,6 +86,8 @@ func renderSessionsModal(m *tuiModel, width int) string {
 		hint = fmt.Sprintf("%d unreadable workspace(s)", s.skipped)
 	case s.deleteMode:
 		hint = "Enter delete    Esc close"
+	case s.readOnly:
+		hint = "← → switch · type filter · Esc close"
 	case inner < 18:
 		hint = "← →  Enter  Esc"
 	case inner < 39:
@@ -117,7 +119,11 @@ func sessionHeader(s *sessionsModalState, width int) string {
 	}
 	title := tab("Current", !s.all) + "   " + tab("All", s.all)
 	if width >= 26 {
-		title = styleTextPrimary().Bold(true).Render("Resume") + "    " + title
+		heading := "Resume"
+		if s.readOnly {
+			heading = "Sessions"
+		}
+		title = styleTextPrimary().Bold(true).Render(heading) + "    " + title
 	}
 	count := strconv.Itoa(len(s.filtered))
 	if gap := width - lipgloss.Width(title) - len(count); gap > 1 && s.loaded {

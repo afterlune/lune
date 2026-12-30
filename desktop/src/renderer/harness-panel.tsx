@@ -21,7 +21,7 @@ import {
   type MCPPromptResult, type MCPResource, type MCPResourceTemplate, type MCPServerStatus,
   type ModelOption, type ReviewContext, type RuntimeState, type SessionSummary, type TaskDiagnosisContext,
 } from './harness-types'
-import { deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, type LiveContextOverride } from './usage-metrics'
+import { latestLeadUsageRecord, formatTokenCount, formatCachedInput, type SessionUsageMetrics } from './usage-metrics'
 
 function extractResponseInputText(input: unknown): string {
   if (input === null || input === undefined) return ''
@@ -93,7 +93,7 @@ export function HarnessPanel({
   onOpenMCPSettings,
   onRefreshState,
   onChangeReasoningEffort,
-  liveContext,
+  activeRole, metrics,
   terminalTarget,
   permissionMode,
   allowedPermissionModes,
@@ -132,7 +132,8 @@ export function HarnessPanel({
   onOpenMCPSettings?: () => void
   onRefreshState: () => Promise<void>
   onChangeReasoningEffort?: (effort: string) => void
-  liveContext?: LiveContextOverride
+  activeRole?: NonNullable<SessionSummary['roles']>['execution']
+  metrics: SessionUsageMetrics
   terminalTarget?: TerminalTarget | null
   permissionMode?: string
   allowedPermissionModes?: string[]
@@ -424,7 +425,7 @@ export function HarnessPanel({
             models={models}
             capabilities={capabilities}
             onChangeReasoningEffort={onChangeReasoningEffort}
-            liveContext={liveContext}
+            activeRole={activeRole} metrics={metrics}
             permissionMode={permissionMode}
             allowedPermissionModes={allowedPermissionModes}
             onChangePermissionMode={onChangePermissionMode}
@@ -1471,7 +1472,7 @@ function ContextInspector({
   models,
   capabilities,
   onChangeReasoningEffort,
-  liveContext,
+  activeRole, metrics,
   permissionMode,
   allowedPermissionModes,
   onChangePermissionMode,
@@ -1482,19 +1483,20 @@ function ContextInspector({
   models: ModelOption[]
   capabilities: string[]
   onChangeReasoningEffort?: (effort: string) => void
-  liveContext?: LiveContextOverride
+  activeRole?: NonNullable<SessionSummary['roles']>['execution']
+  metrics: SessionUsageMetrics
   permissionMode?: string
   allowedPermissionModes?: string[]
   onChangePermissionMode?: (mode: string) => void
 }) {
   const { t } = useTranslation()
-  const selectedProfile = activeSession?.settings.modelProfile || ''
+  const selectedProfile = runtime.task.modelProfile || activeRole?.profile || activeSession?.settings.modelProfile || ''
   const modelOption = models.find((m) => m.profile === selectedProfile)
-  const metrics = deriveSessionUsageMetrics({ session: activeSession, runtime, modelOption, liveContext })
+  const previous = latestLeadUsageRecord(activeSession?.usageRequests)
   const contextLimit = metrics.contextWindow
   const contextPct = metrics.contextPct
   const busy = runtime.task.status === 'running' || runtime.task.status === 'queued' || runtime.task.status === 'paused' || runtime.queue.length > 0
-  const currentEffort = activeSession?.settings.reasoningEffort || ''
+  const currentEffort = (runtime.task.modelProfile ? runtime.task.reasoningEffort : activeRole ? activeRole.effort : activeSession?.settings.reasoningEffort) || ''
   const currentEffortLabel = EFFORT_LABELS.find((e) => e.value === currentEffort)?.label ?? currentEffort
   const permModes = allowedPermissionModes?.length ? allowedPermissionModes : ['read-only', 'workspace', 'full-access']
 
@@ -1508,10 +1510,12 @@ function ContextInspector({
 
       <div className={cn('inspector-section flex flex-col gap-2 p-3', subtleCard, 'bg-canvas')}>
         <div className={kvRowCls}><span>{t('Session ID')}</span><code>{activeSession?.id ?? '-'}</code></div>
-        <div className={kvRowCls}><span>{t('Model')}</span><code>{modelOption?.displayName || modelOption?.model || selectedProfile || '-'}</code></div>
+        <div className={kvRowCls}><span>{t('Model')}</span><code>{runtime.task.model || modelOption?.displayName || modelOption?.model || selectedProfile || '-'}</code></div>
+        <div className={kvRowCls}><span>{t('Output limit')}</span><code>{metrics.outputLimit ? formatTokenCount(metrics.outputLimit) : 'Auto'}</code></div>
+        {previous?.model && <div className={kvRowCls}><span>{t('Last request')}</span><code>{previous.model} · {previous.context_window ? formatTokenCount(previous.context_window) : '—'} / {previous.max_output_tokens ? formatTokenCount(previous.max_output_tokens) : '—'}</code></div>}
         <div className={kvRowCls}>
           <span>{t('Reasoning effort')}</span>
-          {onChangeReasoningEffort ? (
+          {onChangeReasoningEffort && !activeRole ? (
             <select
               className={cn('inspector-select', fieldSelect, 'h-[28px] w-auto max-w-[170px] text-[12px]')}
               aria-label={t('Reasoning effort')}

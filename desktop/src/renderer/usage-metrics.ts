@@ -78,6 +78,7 @@ export interface SessionUsageMetrics {
   total: number
   usedContext: number
   contextWindow: number
+  outputLimit: number
   contextPct: number
   compacting: boolean
 }
@@ -85,6 +86,7 @@ export interface SessionUsageMetrics {
 export function deriveSessionUsageMetrics(params: {
   session: SessionSummary | null
   runtime: RuntimeState
+  role?: { context_window?: number; max_output_tokens?: number }
   modelOption?: ModelOption
   liveContext?: LiveContextOverride
 }): SessionUsageMetrics {
@@ -105,9 +107,13 @@ export function deriveSessionUsageMetrics(params: {
   else if (latestLead) usedContext = leadInput
   else if (usage && usage.requests === 1 && usage.input > 0) usedContext = usage.input
   else if (usage && (usage.estimated_input ?? 0) > 0) usedContext = usage.estimated_input ?? 0
-  const contextWindow = latestLead?.context_window || runtime.task.contextWindow || session?.settings.contextWindow || modelOption?.contextWindow || 0
+  const configured = params.role ? params.role.context_window : session?.settings.contextWindow
+  const matchingHistory = !modelOption || latestLead?.model_profile === modelOption.profile
+  const contextWindow = runtime.task.contextWindow || configured || modelOption?.contextWindow || (matchingHistory && latestLead?.context_window) || 0
+  const configuredOutput = params.role ? params.role.max_output_tokens : session?.settings.maxOutputTokens
+  const outputLimit = runtime.task.maxOutputTokens || configuredOutput || modelOption?.maxOutputTokens || 0
   const contextPct = contextWindow > 0 ? Math.min(100, Math.round((usedContext / contextWindow) * 100)) : 0
   const compacting = Boolean(liveContext?.compacting)
   const hasUsage = Boolean(usage && (usage.requests > 0 || input > 0 || output > 0 || total > 0 || cached > 0)) || usedContext > 0 || compacting
-  return { hasUsage, input, output, cached, cachePct, reasoning, total, usedContext, contextWindow, contextPct, compacting }
+  return { hasUsage, input, output, cached, cachePct, reasoning, total, usedContext, contextWindow, outputLimit, contextPct, compacting }
 }

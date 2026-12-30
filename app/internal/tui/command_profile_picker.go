@@ -38,7 +38,11 @@ func (m *tuiModel) openModelPicker() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.modals.open()
-	m.modals.model = newModelPicker(profiles, m.activeProfile())
+	var defaults core.ContextDefaults
+	if m.client != nil {
+		defaults = m.client.ProjectContextDefaults()
+	}
+	m.modals.model = newModelPickerWithBudget(profiles, m.activeProfile(), m.currentSessionBudgetSettings(), defaults)
 	m.input.autocompleteOpen = false
 	m.updateLayout()
 	return m, nil
@@ -79,6 +83,11 @@ func (m *tuiModel) openPermissionPicker() (tea.Model, tea.Cmd) {
 func (m *tuiModel) handleProfilePickerKeyPress(keyStr string) (tea.Model, tea.Cmd) {
 	if p := m.modals.model; p != nil {
 		profile, cancel := p.key(keyStr, m.modelVisibleRows())
+		var budget core.SessionSettings
+		hasBudget := p.withBudget
+		if hasBudget {
+			budget = p.budgetSettings()
+		}
 		if cancel || profile != "" {
 			m.modals.model = nil
 		}
@@ -87,6 +96,9 @@ func (m *tuiModel) handleProfilePickerKeyPress(keyStr string) (tea.Model, tea.Cm
 			if !m.profileExists(profile) {
 				m.addSystemEntry("Model no longer available. Reopen /model to select another.")
 				return m, nil
+			}
+			if hasBudget {
+				return m.applyModelChoiceWithBudget(profile, budget)
 			}
 			return m.handleModelCommand([]string{"/model", profile})
 		}
@@ -105,13 +117,17 @@ func (m *tuiModel) handleProfilePickerKeyPress(keyStr string) (tea.Model, tea.Cm
 		p := m.modals.permission
 		p.Plan = !p.Plan
 		p.Selected, p.Other = p.Other, p.Selected
-	case "left", "right", "h", "l":
+	case "left", "h":
 		p := m.modals.permission
-		step := 1
-		if keyStr == "left" || keyStr == "h" {
-			step = -1
+		p.Selected = max(0, p.Selected-1)
+	case "right", "l":
+		p := m.modals.permission
+		p.Selected = min(len(permissionModes)-1, p.Selected+1)
+	case "1", "2", "3":
+		idx := int(keyStr[0] - '1')
+		if idx >= 0 && idx < len(permissionModes) {
+			m.modals.permission.Selected = idx
 		}
-		p.Selected = (p.Selected + step + len(permissionModes)) % len(permissionModes)
 	case "enter":
 		p := m.modals.permission
 		normal, plan := permissionModes[p.Selected], permissionModes[p.Other]

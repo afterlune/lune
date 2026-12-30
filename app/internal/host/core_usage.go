@@ -48,6 +48,8 @@ const (
 )
 
 type UsageRecord struct {
+	MaxOutputTokens      int64            `json:"max_output_tokens,omitempty"`
+	ReasoningEffort      string           `json:"reasoning_effort,omitempty"`
 	Prefix               cachewire.Prefix `json:"prefix,omitzero"`
 	Failed               bool             `json:"failed,omitempty"`
 	TaskID               string           `json:"task_id,omitempty"`

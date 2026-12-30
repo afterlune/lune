@@ -244,3 +244,117 @@ func TestWorkspaceChoiceInterleaving(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRememberSessionPersistsBudgetAndExcludesPermissions(t *testing.T) {
+	store, err := Open(t.TempDir() + "/settings.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ws := t.TempDir()
+	prefs, err := store.WorkspaceDefaults(ws, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxWin, maxOut, reserve := int64(512_000), int64(32_000), int64(8_000)
+	autoOn := true
+	threshold := 0.72
+	saved := core.SessionSettings{
+		ModelProfile:         "gpt-pro",
+		ReasoningEffort:      "high",
+		FastMode:             true,
+		PermissionMode:       string(core.PermissionFullAccess),
+		ContextWindow:        &ctxWin,
+		MaxOutputTokens:      &maxOut,
+		ReserveOutputTokens:  &reserve,
+		AutoCompact:          &autoOn,
+		AutoCompactThreshold: &threshold,
+	}
+	if err := prefs.RememberSession(saved); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LastSessionSettings(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ModelProfile != "gpt-pro" || loaded.ReasoningEffort != "high" || loaded.FastProfile != "gpt-pro" {
+		t.Fatalf("unexpected model defaults: %+v", loaded)
+	}
+	if loaded.ContextWindow == nil || *loaded.ContextWindow != 512_000 ||
+		loaded.MaxOutputTokens == nil || *loaded.MaxOutputTokens != 32_000 ||
+		loaded.ReserveOutputTokens == nil || *loaded.ReserveOutputTokens != 8_000 ||
+		loaded.AutoCompact == nil || !*loaded.AutoCompact ||
+		loaded.AutoCompactThreshold == nil || *loaded.AutoCompactThreshold != 0.72 {
+		t.Fatalf("unexpected budget defaults: %+v", loaded)
+	}
+	draft, err := loaded.Draft()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.PermissionMode != "" {
+		t.Fatalf("RememberSession must never inherit permissions, got %q", draft.PermissionMode)
+	}
+	if draft.ContextWindow == nil || *draft.ContextWindow != 512_000 || draft.MaxOutputTokens == nil || *draft.MaxOutputTokens != 32_000 {
+		t.Fatalf("Draft lost budget fields: %+v", draft)
+	}
+	// If the remembered model disappears, model-specific window/output overrides reset.
+	resolved, notice := ResolveDraft(loaded, []core.ModelOption{{Profile: "fallback"}}, "fallback")
+	if notice == "" || resolved.ContextWindow != nil || resolved.MaxOutputTokens != nil || resolved.AutoCompactThreshold == nil {
+		t.Fatalf("unexpected fallback resolution: %+v notice=%q", resolved, notice)
+	}
+}
+
+func TestRememberSessionPreservesWorkspaceOrchestratorPresets(t *testing.T) {
+	store, err := Open(t.TempDir() + "/settings.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ws := t.TempDir()
+	prefs, err := store.WorkspaceDefaults(ws, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxPlan, ctxExec := int64(256_000), int64(2_000_000)
+	roles := subagent.OrchestratorSettings{
+		Enabled:     true,
+		Planning:    subagent.RoleModel{Profile: "plan", Effort: "high", ContextWindow: &ctxPlan},
+		Execution:   subagent.RoleModel{Profile: "work", Effort: "medium", ContextWindow: &ctxExec},
+		Subagent:    subagent.RoleModel{Profile: "work", Effort: "low"},
+		AutoExecute: true,
+	}
+	if err := prefs.SetRoles(subagent.OrchestratorSettings{}, roles); err != nil {
+		t.Fatal(err)
+	}
+
+	// Opening a single-model session must clear Enabled without losing role presets.
+	singleWindow := int64(1_000_000)
+	if err := prefs.RememberSession(core.SessionSettings{ModelProfile: "work", ContextWindow: &singleWindow}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LastSessionSettings(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Orchestrator.Enabled {
+		t.Fatalf("expected Enabled=false after RememberSession on single-model session, got %+v", loaded.Orchestrator)
+	}
+	if !loaded.Orchestrator.AutoExecute ||
+		loaded.Orchestrator.Planning.Profile != "plan" ||
+		loaded.Orchestrator.Planning.ContextWindow == nil || *loaded.Orchestrator.Planning.ContextWindow != ctxPlan ||
+		loaded.Orchestrator.Execution.Profile != "work" ||
+		loaded.Orchestrator.Execution.ContextWindow == nil || *loaded.Orchestrator.Execution.ContextWindow != ctxExec ||
+		loaded.Orchestrator.Subagent.Profile != "work" {
+		t.Fatalf("RememberSession discarded saved orchestrator presets: %+v", loaded.Orchestrator)
+	}
+
+	// Optimistic concurrency guard must succeed when saving updated roles against loaded.Orchestrator.
+	updated := loaded.Orchestrator
+	updated.Enabled = true
+	updated.AutoExecute = false
+	if err := prefs.SetRoles(loaded.Orchestrator, updated); err != nil {
+		t.Fatalf("SetRoles failed after RememberSession json_remove: %v", err)
+	}
+}

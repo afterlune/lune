@@ -11,19 +11,54 @@ var themeModes = []ThemeMode{ThemeModeAuto, ThemeModeDark, ThemeModeLight}
 
 type ActiveThemePicker struct {
 	Selected int
+	Original ThemeMode
+}
+
+func themeModeDescription(mode ThemeMode) string {
+	switch mode {
+	case ThemeModeAuto:
+		return "Follow terminal appearance"
+	case ThemeModeDark:
+		return "Dark surface palette"
+	case ThemeModeLight:
+		return "Light surface palette"
+	default:
+		return ""
+	}
 }
 
 func (m *tuiModel) openThemePicker() {
+	original := CurrentThemeMode()
 	selected := 0
 	for i, mode := range themeModes {
-		if mode == CurrentThemeMode() {
+		if mode == original {
 			selected = i
 			break
 		}
 	}
 	m.modals.open()
-	m.modals.theme = &ActiveThemePicker{Selected: selected}
+	m.modals.theme = &ActiveThemePicker{Selected: selected, Original: original}
 	m.input.autocompleteOpen = false
+	m.updateLayout()
+}
+
+func (m *tuiModel) previewThemeMode(mode ThemeMode) {
+	SetThemeMode(mode)
+	m.applyThemeStyles()
+	m.refreshViewportContent()
+	m.updateLayout()
+}
+
+func (m *tuiModel) cancelThemePicker() {
+	if m.modals.theme == nil {
+		return
+	}
+	original := m.modals.theme.Original
+	m.modals.theme = nil
+	if original != "" && CurrentThemeMode() != original {
+		m.previewThemeMode(original)
+		return
+	}
 	m.updateLayout()
 }
 
@@ -48,32 +83,35 @@ func (m *tuiModel) applyThemeMode(mode ThemeMode) {
 }
 
 func (m *tuiModel) handleThemePickerKeyPress(keyStr string) (tea.Model, tea.Cmd) {
-	if m.modals.theme == nil {
+	p := m.modals.theme
+	if p == nil {
 		return m, nil
 	}
 	switch strings.ToLower(keyStr) {
 	case "esc", "q":
-		m.modals.theme = nil
-		m.updateLayout()
+		m.cancelThemePicker()
 		return m, nil
-	case "up", "k":
-		if m.modals.theme.Selected > 0 {
-			m.modals.theme.Selected--
-		} else {
-			m.modals.theme.Selected = len(themeModes) - 1
+	case "left", "h", "up", "k":
+		if p.Selected > 0 {
+			p.Selected--
+			m.previewThemeMode(themeModes[p.Selected])
 		}
-		m.updateLayout()
 		return m, nil
-	case "down", "j":
-		if m.modals.theme.Selected < len(themeModes)-1 {
-			m.modals.theme.Selected++
-		} else {
-			m.modals.theme.Selected = 0
+	case "right", "l", "down", "j":
+		if p.Selected < len(themeModes)-1 {
+			p.Selected++
+			m.previewThemeMode(themeModes[p.Selected])
 		}
-		m.updateLayout()
+		return m, nil
+	case "1", "2", "3":
+		idx := int(keyStr[0] - '1')
+		if idx >= 0 && idx < len(themeModes) {
+			m.modals.theme = nil
+			m.applyThemeMode(themeModes[idx])
+		}
 		return m, nil
 	case "enter":
-		selected := m.modals.theme.Selected
+		selected := p.Selected
 		m.modals.theme = nil
 		m.applyThemeMode(themeModes[selected])
 		return m, nil

@@ -38,6 +38,7 @@ type SessionSettings struct {
 	FastMode             bool                       `json:"fast_mode,omitempty"`
 	PermissionMode       string                     `json:"permission_mode,omitempty"`
 	ContextWindow        *int64                     `json:"context_window,omitempty"`
+	MaxOutputTokens      *int64                     `json:"max_output_tokens,omitempty"`
 	ReserveOutputTokens  *int64                     `json:"reserve_output_tokens,omitempty"`
 	AutoCompact          *bool                      `json:"auto_compact,omitempty"`
 	AutoCompactThreshold *float64                   `json:"auto_compact_threshold,omitempty"`
@@ -55,6 +56,7 @@ type taskSettings struct {
 // ContextDefaults exposes project-level context values to frontends so they
 // can distinguish inherited defaults from session overrides.
 type ContextDefaults struct {
+	MaxOutputTokens      int64
 	ContextWindow        int64
 	ReserveOutputTokens  int64
 	AutoCompact          bool
@@ -78,6 +80,7 @@ type ModelOption struct {
 	Model               string `json:"model"`
 	DisplayName         string `json:"displayName,omitempty"`
 	ContextWindow       int64  `json:"contextWindow,omitempty"`
+	MaxOutputTokens     int64  `json:"maxOutputTokens,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
 	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
 	SupportsInputVideo  bool   `json:"supportsInputVideo,omitempty"`

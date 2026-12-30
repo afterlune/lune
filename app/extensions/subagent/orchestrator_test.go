@@ -75,8 +75,8 @@ func TestOrchestratorResolvesRoleBudgetsAndCapsWindow(t *testing.T) {
 	if !planned.EnforceContextBudget || planned.SessionSettings.ModelProfile != "plan" || planned.SessionSettings.ReasoningEffort != "high" || planned.SessionSettings.FastMode {
 		t.Fatalf("planned = %+v", planned)
 	}
-	if got := defaults.WindowFor(profiles["plan"].ContextWindow, planned.SessionSettings.ContextWindow); got != 100_000 {
-		t.Fatalf("capped planning window = %d, want 100000", got)
+	if got := defaults.WindowFor(profiles["plan"].ContextWindow, planned.SessionSettings.ContextWindow); got != 200_000 {
+		t.Fatalf("overridden planning window = %d, want 200000", got)
 	}
 	if planned.SessionSettings.AutoCompactThreshold == nil || *planned.SessionSettings.AutoCompactThreshold != 0.85 {
 		t.Fatalf("planning threshold = %v", planned.SessionSettings.AutoCompactThreshold)
@@ -102,6 +102,80 @@ func TestOrchestratorResolvesRoleBudgetsAndCapsWindow(t *testing.T) {
 	}
 	if sub.Profile != "worker" || sub.Effort != "minimal" || sub.ContextWindow != 80_000 || sub.AutoCompact {
 		t.Fatalf("subagent role = %+v", sub)
+	}
+}
+
+func TestRoleBudgetSettingsAllowsUpwardAndDownwardOverride(t *testing.T) {
+	profiles := map[string]core.ModelOption{
+		"plan": {Profile: "plan", Provider: "p", Model: "planning-model", ContextWindow: 1_000_000},
+		"work": {Profile: "work", Provider: "p", Model: "work-model", ContextWindow: 1_000_000},
+	}
+	defaults := core.ContextDefaults{AutoCompact: true, AutoCompactThreshold: 0.8}
+	sessionWindow := int64(1_000_000)
+	downWindow := int64(256_000)
+	upWindow := int64(2_000_000)
+
+	settings := core.SessionSettings{ModelProfile: "work", ContextWindow: &sessionWindow}
+	if err := SetOrchestratorOnSession(&settings, OrchestratorSettings{
+		Enabled:   true,
+		Planning:  RoleModel{Profile: "plan", ContextWindow: &downWindow},
+		Execution: RoleModel{Profile: "work", ContextWindow: &upWindow},
+		Subagent:  RoleModel{Profile: "work", ContextWindow: &upWindow},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := testResolver(t)
+	planned, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ExecutionRole: "planning"}, defaults, profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned.SessionSettings.ContextWindow == nil || *planned.SessionSettings.ContextWindow != downWindow {
+		t.Fatalf("planning window = %v, want %d", planned.SessionSettings.ContextWindow, downWindow)
+	}
+	executed, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{}, defaults, profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executed.SessionSettings.ContextWindow == nil || *executed.SessionSettings.ContextWindow != upWindow {
+		t.Fatalf("execution window = %v, want %d (upward override over 1M session window)", executed.SessionSettings.ContextWindow, upWindow)
+	}
+	sub, ok, err := ResolveSubagentRole(settings, defaults, profiles)
+	if err != nil || !ok || sub.ContextWindow != upWindow {
+		t.Fatalf("subagent role = %+v ok=%v err=%v, want ContextWindow=%d", sub, ok, err, upWindow)
+	}
+}
+
+func TestAutoRoleUsesModelCapacityInsteadOfSessionOneM(t *testing.T) {
+	profiles := map[string]core.ModelOption{
+		"small": {Profile: "small", Provider: "p", Model: "small-model", ContextWindow: 272_000},
+		"big":   {Profile: "big", Provider: "p", Model: "big-model", ContextWindow: 1_000_000},
+	}
+	defaults := core.ContextDefaults{AutoCompact: true, AutoCompactThreshold: 0.8}
+	sessionWindow := int64(1_000_000)
+
+	settings := core.SessionSettings{ModelProfile: "big", ContextWindow: &sessionWindow}
+	if err := SetOrchestratorOnSession(&settings, OrchestratorSettings{
+		Enabled:   true,
+		Planning:  RoleModel{Profile: "small"},
+		Execution: RoleModel{Profile: "small"},
+		Subagent:  RoleModel{Profile: "small"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := testResolver(t)
+	executed, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{}, defaults, profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executed.SessionSettings.ContextWindow != nil {
+		t.Fatalf("expected nil session override so WindowFor picks 272K role capacity, got %v", executed.SessionSettings.ContextWindow)
+	}
+	if got := defaults.WindowFor(profiles["small"].ContextWindow, executed.SessionSettings.ContextWindow); got != 272_000 {
+		t.Fatalf("resolved execution window = %d, want 272000", got)
+	}
+	sub, ok, err := ResolveSubagentRole(settings, defaults, profiles)
+	if err != nil || !ok || sub.ContextWindow != 272_000 {
+		t.Fatalf("subagent role = %+v ok=%v err=%v, want ContextWindow=272000", sub, ok, err)
 	}
 }
 
@@ -199,4 +273,31 @@ func testResolver(t *testing.T) core.SessionSettingsResolver {
 		t.Fatal(err)
 	}
 	return resolver
+}
+
+func TestRoleModelLimitsDoNotInheritSingleModel(t *testing.T) {
+	s := core.SessionSettings{ContextWindow: new(int64(1000000)), MaxOutputTokens: new(int64(32000)), ReserveOutputTokens: new(int64(1024))}
+	defaults := core.ContextDefaults{ContextWindow: 128000}
+	profiles := map[string]core.ModelOption{"small": {Profile: "small", ContextWindow: 272000, MaxOutputTokens: 16000}, "auto": {Profile: "auto"}}
+	o := OrchestratorSettings{Enabled: true, Planning: RoleModel{Profile: "auto"}, Execution: RoleModel{Profile: "small", MaxOutputTokens: new(int64(8192))}, Subagent: RoleModel{Profile: "small"}}
+	if err := SetOrchestratorOnSession(&s, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		role           string
+		window, output int64
+	}{{"planning", 128000, 0}, {"execution", 272000, 8192}} {
+		r, err := testResolver(t).ResolveTurnSettings(s, core.TurnSettingsIntent{ExecutionRole: tc.role}, defaults, profiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := defaults.Resolve(r.SessionSettings, profiles[r.SessionSettings.ModelProfile])
+		if err != nil || b.ContextWindow != tc.window || b.MaxOutputTokens != tc.output || b.ReserveOutputTokens != 1024 {
+			t.Fatal(tc.role, b, err)
+		}
+	}
+	child, ok, err := ResolveSubagentRole(s, defaults, profiles)
+	if err != nil || !ok || child.ContextWindow != 272000 || child.MaxOutputTokens != 16000 {
+		t.Fatal(child, err)
+	}
 }

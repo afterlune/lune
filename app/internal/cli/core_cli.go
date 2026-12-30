@@ -474,7 +474,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		case line == "/detail" || strings.HasPrefix(line, "/detail "):
 			handleCoreCLIDetail(client, runtime, sessionID, line, stdout, stderr)
 		case line == "/effort" || strings.HasPrefix(line, "/effort "):
-			if choice := handleCoreCLIEffort(client, sessionID, line, stdout, stderr); choice != nil {
+			if choice := handleCoreCLIEffort(client, sessionID, line, planMode, stdout, stderr); choice != nil {
 				remember(core.SessionSettings{ReasoningEffort: choice.ReasoningEffort})
 			}
 		case line == "/agents" || strings.HasPrefix(line, "/agents "):

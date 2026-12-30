@@ -96,6 +96,7 @@ type TaskState struct {
 	// ExecutionID identifies the logical run across pause and resume attempts.
 	ExecutionID          string           `json:"executionId,omitempty"`
 	QueueID              string           `json:"queueId,omitempty"`
+	MaxOutputTokens      int64            `json:"maxOutputTokens,omitempty"`
 	ContextWindow        int64            `json:"contextWindow,omitempty"`
 	ReserveOutputTokens  int64            `json:"reserveOutputTokens,omitempty"`
 	AutoCompact          bool             `json:"autoCompact,omitempty"`

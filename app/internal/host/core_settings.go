@@ -54,6 +54,7 @@ func profileOptionsMap(models *modelruntime.ProviderCatalog) map[string]ModelOpt
 			Model:               profile.Model,
 			DisplayName:         profile.DisplayName,
 			ContextWindow:       profile.ContextWindow,
+			MaxOutputTokens:     profile.MaxOutputTokens,
 			SupportsInputImages: profile.SupportsInputImages,
 			SupportsInputAudio:  profile.SupportsInputAudio,
 			SupportsInputVideo:  profile.SupportsInputVideo,
@@ -137,21 +138,10 @@ func (c *Core) ListModelProfiles() []ModelOption {
 	if snap == nil || snap.models == nil {
 		return nil
 	}
-	profiles := snap.models.Profiles()
+	profiles := profileOptionsMap(snap.models)
 	options := make([]ModelOption, 0, len(profiles))
-	for id, profile := range profiles {
-		options = append(options, ModelOption{
-			Profile:             id,
-			CatalogOrder:        profile.CatalogOrder,
-			Provider:            profile.Provider,
-			Model:               profile.Model,
-			DisplayName:         profile.DisplayName,
-			ContextWindow:       profile.ContextWindow,
-			SupportsInputImages: profile.SupportsInputImages,
-			SupportsInputAudio:  profile.SupportsInputAudio,
-			SupportsInputVideo:  profile.SupportsInputVideo,
-			SupportsFastMode:    snap.models.SupportsFastMode(profile),
-		})
+	for _, profile := range profiles {
+		options = append(options, profile)
 	}
 	sort.Slice(options, func(i, j int) bool { return options[i].Profile < options[j].Profile })
 	return options
@@ -358,6 +348,9 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	if settings.ContextWindow != nil && *settings.ContextWindow < 0 {
 		return SessionSettings{}, errors.New("contextWindow override must not be negative")
 	}
+	if settings.MaxOutputTokens != nil && *settings.MaxOutputTokens < 0 {
+		return SessionSettings{}, errors.New("maxOutputTokens override must not be negative")
+	}
 	if settings.ReserveOutputTokens != nil && *settings.ReserveOutputTokens < 0 {
 		return SessionSettings{}, errors.New("reserveOutputTokens override must not be negative")
 	}
@@ -436,7 +429,7 @@ func taskOptionsFromState(state agentloop.State) agentloop.TaskOptions {
 		Goal:     state.Goal, PersonalInstructions: state.PersonalInstructions,
 		ProjectInstructionsReady: state.ProjectInstructionsReady,
 		ProjectInstructions:      append([]agentloop.ProjectInstruction(nil), state.ProjectInstructions...),
-		ContextWindow:            state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
+		MaxOutputTokens:          state.MaxOutputTokens, ContextWindow: state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
 		PermissionOverride: state.PermissionOverride,
 		Extensions:         cloneRawJSONMap(state.Extensions), NoInteractiveDecisions: state.NoInteractiveDecisions,
@@ -578,18 +571,47 @@ func (c *Core) SetPermissionMode(mode PermissionMode) error {
 	return c.registry.SetPermissionMode(tool.PermissionMode(mode))
 }
 
-// WindowFor applies explicit limits to a model's capacity. The global window
-// is a fallback for catalogs that don't report a capacity.
-func (d ContextDefaults) WindowFor(capacity int64, limits ...*int64) int64 {
-	for _, limit := range limits {
-		if limit != nil && *limit > 0 && (capacity <= 0 || *limit < capacity) {
-			capacity = *limit
+// WindowFor returns the effective context window. Provider-reported capacity
+// is the default (falling back to d.ContextWindow when capacity <= 0), and
+// any explicit positive override replaces the earlier value (allowing both
+// tighter caps and higher tiers).
+func (d ContextDefaults) WindowFor(capacity int64, overrides ...*int64) int64 {
+	effective := capacity
+	if effective <= 0 {
+		effective = d.ContextWindow
+	}
+	for _, override := range overrides {
+		if override != nil && *override > 0 {
+			effective = *override
 		}
 	}
-	if capacity > 0 {
-		return capacity
+	return effective
+}
+
+// Resolve applies the same budget rules for role selection, execution and display.
+func (d ContextDefaults) Resolve(s SessionSettings, profile ModelOption) (ContextDefaults, error) {
+	if s.MaxOutputTokens != nil && *s.MaxOutputTokens < 0 {
+		return ContextDefaults{}, errors.New("maxOutputTokens must not be negative")
 	}
-	return d.ContextWindow
+	b, err := modelBudget(taskSettings{ContextWindow: d.ContextWindow, ReserveOutputTokens: d.ReserveOutputTokens, AutoCompact: d.AutoCompact, AutoCompactThreshold: d.AutoCompactThreshold}, s, profile.ContextWindow)
+	if err != nil {
+		return ContextDefaults{}, err
+	}
+	output := profile.MaxOutputTokens
+	if output <= 0 {
+		output = d.MaxOutputTokens
+	}
+	return ContextDefaults{
+		ContextWindow: b.ContextWindow, MaxOutputTokens: s.OutputLimit(output), ReserveOutputTokens: b.ReserveOutputTokens,
+		AutoCompact: b.AutoCompact, AutoCompactThreshold: b.AutoCompactThreshold,
+	}, nil
+}
+
+func (s SessionSettings) OutputLimit(fallback int64) int64 {
+	if s.MaxOutputTokens != nil && *s.MaxOutputTokens > 0 {
+		return *s.MaxOutputTokens
+	}
+	return fallback
 }
 
 func modelBudget(defaults taskSettings, settings SessionSettings, capacity int64) (taskSettings, error) {

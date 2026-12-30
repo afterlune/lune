@@ -1,4 +1,7 @@
 {
+  "Edit role effort in the TUI with /orchestrator.": "Edit role effort in the TUI with /orchestrator.",
+  "Last request": "Last request",
+  "Output limit": "Output limit",
   "No queued tasks": "No queued tasks",
   "No active commands": "No active commands",
   "Task could not be paused": "Task could not be paused",

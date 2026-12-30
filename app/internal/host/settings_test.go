@@ -118,7 +118,7 @@ func TestModelWindowUsesProfileBeforeProjectAndHonorsLowerSessionLimit(t *testin
 		{name: "profile fallback", wantWindow: 96000},
 		{name: "smaller global fallback", projectWindow: 32000, wantWindow: 96000},
 		{name: "larger global fallback", projectWindow: 1000000, wantWindow: 96000},
-		{name: "session capped", sessionWindow: 1000000, wantWindow: 96000},
+		{name: "session upward override", sessionWindow: 1000000, wantWindow: 1000000},
 		{name: "session override", projectWindow: 32000, sessionWindow: 16000, wantWindow: 16000},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -605,13 +605,16 @@ func writeCompletedResponseSSE(w http.ResponseWriter, modelName string) {
 
 func TestWindowForModelSwitch(t *testing.T) {
 	d := ContextDefaults{ContextWindow: 1_000_000}
-	session, role := int64(900_000), int64(128_000)
+	session, role, higher := int64(900_000), int64(128_000), int64(1_500_000)
 	for _, capacity := range []int64{1_000_000, 272_000, 128_000, 1_000_000} {
 		if got := d.WindowFor(capacity); got != capacity {
 			t.Fatalf("capacity %d got %d", capacity, got)
 		}
 		if got := d.WindowFor(capacity, &session, &role); got != role {
 			t.Fatalf("capacity %d role got %d", capacity, got)
+		}
+		if got := d.WindowFor(capacity, &higher); got != higher {
+			t.Fatalf("capacity %d upward override got %d, want %d", capacity, got, higher)
 		}
 	}
 	if d.WindowFor(0) != d.ContextWindow {

@@ -12,18 +12,32 @@ import (
 
 // LastSessionSettings holds the model choices a user expects to keep when the
 // next session starts. Each session still stores its own settings; this is only
-// the workspace-level memory of what was used last.
+// the workspace-level memory of the last opened session.
 type LastSessionSettings struct {
-	Orchestrator    subagent.OrchestratorSettings
-	ModelProfile    string
-	ReasoningEffort string
-	FastProfile     string
+	Orchestrator         subagent.OrchestratorSettings
+	ModelProfile         string
+	ReasoningEffort      string
+	FastProfile          string
+	ContextWindow        *int64
+	MaxOutputTokens      *int64
+	ReserveOutputTokens  *int64
+	AutoCompact          *bool
+	AutoCompactThreshold *float64
+}
+
+type storedContextBudget struct {
+	ContextWindow        *int64   `json:"contextWindow,omitempty"`
+	MaxOutputTokens      *int64   `json:"maxOutputTokens,omitempty"`
+	ReserveOutputTokens  *int64   `json:"reserveOutputTokens,omitempty"`
+	AutoCompact          *bool    `json:"autoCompact,omitempty"`
+	AutoCompactThreshold *float64 `json:"autoCompactThreshold,omitempty"`
 }
 
 const (
 	lastModelProfileField    = "last_model_profile"
 	lastReasoningEffortField = "last_reasoning_effort"
 	lastFastModeField        = "last_fast_mode"
+	lastContextBudgetField   = "last_context_budget"
 )
 
 // lastSessionKey scopes a preference to one workspace so two projects can use
@@ -72,15 +86,17 @@ func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, erro
 func (p WorkspaceDefaults) Load() (LastSessionSettings, error) {
 	s, workspace := p.store, p.key
 	var last LastSessionSettings
-	var orchestrator string
+	var orchestrator, budget string
 	err := s.db.QueryRow(`SELECT
+    coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),''),
     coalesce((SELECT value FROM app_settings WHERE key=?),'')`,
 		lastSessionKey(lastModelProfileField, workspace), lastSessionKey(lastReasoningEffortField, workspace),
 		lastSessionKey(lastFastModeField, workspace), lastSessionKey("last_orchestrator", workspace),
-	).Scan(&last.ModelProfile, &last.ReasoningEffort, &last.FastProfile, &orchestrator)
+		lastSessionKey(lastContextBudgetField, workspace),
+	).Scan(&last.ModelProfile, &last.ReasoningEffort, &last.FastProfile, &orchestrator, &budget)
 	if err != nil {
 		return LastSessionSettings{}, err
 	}
@@ -90,7 +106,153 @@ func (p WorkspaceDefaults) Load() (LastSessionSettings, error) {
 			return LastSessionSettings{}, err
 		}
 	}
+	if budget != "" {
+		var parsed storedContextBudget
+		if err := json.Unmarshal([]byte(budget), &parsed); err != nil {
+			return LastSessionSettings{}, err
+		}
+		last.ContextWindow = parsed.ContextWindow
+		last.MaxOutputTokens = parsed.MaxOutputTokens
+		last.ReserveOutputTokens = parsed.ReserveOutputTokens
+		last.AutoCompact = parsed.AutoCompact
+		last.AutoCompactThreshold = parsed.AutoCompactThreshold
+	}
 	return last, nil
+}
+
+func cloneInt64Ptr(v *int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func cloneFloat64Ptr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func marshalContextBudget(s core.SessionSettings) (string, error) {
+	raw, err := json.Marshal(storedContextBudget{
+		ContextWindow:        s.ContextWindow,
+		MaxOutputTokens:      s.MaxOutputTokens,
+		ReserveOutputTokens:  s.ReserveOutputTokens,
+		AutoCompact:          s.AutoCompact,
+		AutoCompactThreshold: s.AutoCompactThreshold,
+	})
+	return string(raw), err
+}
+
+// RememberSession persists the complete non-permission preferences of the last
+// opened session in one transaction. Permissions and approvals are never stored.
+func (p WorkspaceDefaults) RememberSession(saved core.SessionSettings) error {
+	orch, err := subagent.OrchestratorFromSession(saved)
+	if err != nil {
+		return err
+	}
+	orchJSON, err := json.Marshal(orch)
+	if err != nil {
+		return err
+	}
+	budgetJSON, err := marshalContextBudget(saved)
+	if err != nil {
+		return err
+	}
+	fast := ""
+	if saved.FastMode && saved.ModelProfile != "" {
+		fast = saved.ModelProfile
+	}
+	tx, err := p.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	upsert := func(field, value string) error {
+		_, err := tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			lastSessionKey(field, p.key), value)
+		return err
+	}
+	if err := upsert(lastModelProfileField, saved.ModelProfile); err != nil {
+		return err
+	}
+	if err := upsert(lastReasoningEffortField, StoredEffort(saved.ReasoningEffort)); err != nil {
+		return err
+	}
+	if err := upsert(lastFastModeField, fast); err != nil {
+		return err
+	}
+	hasRoles := orch.Planning.Profile != "" || orch.Execution.Profile != "" || orch.Subagent.Profile != ""
+	if orch.Enabled && hasRoles {
+		if err := upsert("last_orchestrator", string(orchJSON)); err != nil {
+			return err
+		}
+	} else {
+		// Opening a single-model session or switching to single mode disables
+		// auto-enabling orchestrator on /new without discarding the saved role presets.
+		res, err := tx.Exec(`UPDATE app_settings SET value=json_remove(value,'$.enabled') WHERE key=?`, lastSessionKey("last_orchestrator", p.key))
+		if err != nil {
+			return err
+		}
+		if rows, err := res.RowsAffected(); err == nil && rows == 0 && hasRoles {
+			if err := upsert("last_orchestrator", string(orchJSON)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := upsert(lastContextBudgetField, budgetJSON); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetBudget saves the workspace's last-used context/output/compaction overrides.
+func (p WorkspaceDefaults) SetBudget(saved core.SessionSettings) error {
+	budgetJSON, err := marshalContextBudget(saved)
+	if err != nil {
+		return err
+	}
+	return p.store.saveSetting(lastSessionKey(lastContextBudgetField, p.key), budgetJSON)
+}
+
+// SelectModelWithBudget atomically updates the selected model and budget overrides.
+func (p WorkspaceDefaults) SelectModelWithBudget(profile string, budget core.SessionSettings) error {
+	if profile == "" {
+		return errors.New("model profile is required")
+	}
+	budgetJSON, err := marshalContextBudget(budget)
+	if err != nil {
+		return err
+	}
+	tx, err := p.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE app_settings SET value=json_remove(value,'$.enabled') WHERE key=?`, lastSessionKey("last_orchestrator", p.key)); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM app_settings WHERE key=? AND value<>?`, lastSessionKey(lastFastModeField, p.key), profile); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, lastSessionKey(lastModelProfileField, p.key), profile); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, lastSessionKey(lastContextBudgetField, p.key), budgetJSON); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // A workspace write targets one user action. Model and effort are independent,
@@ -187,6 +349,8 @@ func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption, project
 	p, ok := find(last.ModelProfile)
 	if !ok && last.ModelProfile != "" {
 		last.ModelProfile = ""
+		last.ContextWindow = nil
+		last.MaxOutputTokens = nil
 		notice = "The remembered model is unavailable. Using the project default."
 	}
 	if last.ModelProfile == "" {
@@ -209,7 +373,16 @@ func ResolveDraft(last LastSessionSettings, profiles []core.ModelOption, project
 
 // Draft returns only interactive model settings. No permission is inherited.
 func (last LastSessionSettings) Draft() (core.SessionSettings, error) {
-	result := core.SessionSettings{ModelProfile: last.ModelProfile, ReasoningEffort: last.ReasoningEffort, FastMode: last.FastProfile != ""}
+	result := core.SessionSettings{
+		ModelProfile:         last.ModelProfile,
+		ReasoningEffort:      last.ReasoningEffort,
+		FastMode:             last.FastProfile != "",
+		ContextWindow:        cloneInt64Ptr(last.ContextWindow),
+		MaxOutputTokens:      cloneInt64Ptr(last.MaxOutputTokens),
+		ReserveOutputTokens:  cloneInt64Ptr(last.ReserveOutputTokens),
+		AutoCompact:          cloneBoolPtr(last.AutoCompact),
+		AutoCompactThreshold: cloneFloat64Ptr(last.AutoCompactThreshold),
+	}
 	err := subagent.SetOrchestratorOnSession(&result, last.Orchestrator)
 	return result, err
 }

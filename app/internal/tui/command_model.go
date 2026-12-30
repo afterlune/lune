@@ -117,18 +117,84 @@ func (m *tuiModel) setSessionPermission(mode core.PermissionMode) {
 	m.addSystemEntry(fmt.Sprintf("Permissions · %s", mode))
 }
 
+type toolchainsModalState struct {
+	configured []string
+	detected   []toolchains.Candidate
+	scroll     int
+	notice     string
+}
+
+func (m *tuiModel) openToolchainsModal() (tea.Model, tea.Cmd) {
+	if m.toolchains == nil {
+		m.addSystemEntry("Command toolchain configuration is unavailable.")
+		return m, nil
+	}
+	m.modals.open()
+	m.modals.toolchains = &toolchainsModalState{
+		configured: append([]string(nil), m.toolchains.CommandToolchainPaths()...),
+		detected:   toolchains.Detect(),
+	}
+	m.input.autocompleteOpen = false
+	m.updateLayout()
+	return m, nil
+}
+
+func (m *tuiModel) handleToolchainsModalKeyPress(keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.toolchains
+	if p == nil {
+		return m, nil
+	}
+	switch strings.ToLower(keyStr) {
+	case "esc", "q":
+		m.modals.toolchains = nil
+		m.updateLayout()
+		return m, nil
+	case "up", "k":
+		p.scroll = max(0, p.scroll-1)
+		m.updateLayout()
+		return m, nil
+	case "down", "j":
+		p.scroll++
+		m.updateLayout()
+		return m, nil
+	case "d":
+		p.detected = toolchains.Detect()
+		p.notice = fmt.Sprintf("Detected %d host toolchain(s)", len(p.detected))
+		m.updateLayout()
+		return m, nil
+	case "r", "enter":
+		if m.settingsStore == nil {
+			p.notice = "Failed to save toolchains: settings store unavailable"
+			m.updateLayout()
+			return m, nil
+		}
+		roots, err := m.settingsStore.RefreshToolchains(m.client.Workspace(), m.toolchains)
+		if err != nil {
+			p.notice = err.Error()
+		} else {
+			p.configured = append([]string(nil), roots...)
+			p.detected = toolchains.Detect()
+			p.notice = fmt.Sprintf("Refreshed %d toolchain(s)", len(roots))
+		}
+		m.updateLayout()
+		return m, nil
+	default:
+		return m, nil
+	}
+}
+
 // handleToolchainsCommand handles the /toolchains command.
 func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) {
 	if m.client == nil {
 		m.addSystemEntry("Toolchain management is unavailable.")
 		return m, nil
 	}
-	subcmd := ""
-	if len(parts) > 1 {
-		subcmd = strings.ToLower(strings.TrimSpace(parts[1]))
+	if len(parts) == 1 {
+		return m.openToolchainsModal()
 	}
+	subcmd := strings.ToLower(strings.TrimSpace(parts[1]))
 	switch subcmd {
-	case "", "list":
+	case "list":
 		if m.toolchains == nil {
 			m.addSystemEntry("Command toolchain configuration is unavailable.")
 			return m, nil
@@ -180,11 +246,62 @@ func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) 
 	}
 }
 
+func (m *tuiModel) applyModelChoiceWithBudget(profile string, budget core.SessionSettings) (tea.Model, tea.Cmd) {
+	profiles := m.client.ListModelProfiles()
+	option, valid := settings.FindModelChoice(profiles, profile)
+	if !valid {
+		if internalProfile(profile) {
+			m.addSystemEntry("Model is no longer available. Reopen /model and choose another.")
+			return m, nil
+		}
+		var names []string
+		for _, p := range profiles {
+			names = append(names, modelPickerLabel(p))
+		}
+		m.addSystemEntry(fmt.Sprintf("Unknown model profile `%s`. Available profiles: %s", profile, strings.Join(names, ", ")))
+		return m, nil
+	}
+	if err := m.selectModelAndBudget(option.Profile, budget.ContextWindow, budget.MaxOutputTokens, budget.AutoCompact, budget.AutoCompactThreshold); err != nil {
+		m.addSystemEntry("Failed to set model: " + err.Error())
+		return m, nil
+	}
+	msg := fmt.Sprintf("Model · `%s`", modelPickerLabel(option))
+	if budget.ContextWindow != nil && *budget.ContextWindow > 0 {
+		msg += fmt.Sprintf(" · Context `%s`", formatTokenCount(*budget.ContextWindow))
+	}
+	if budget.MaxOutputTokens != nil && *budget.MaxOutputTokens > 0 {
+		msg += fmt.Sprintf(" · Output `%s`", formatTokenCount(*budget.MaxOutputTokens))
+	}
+	if budget.AutoCompact != nil && !*budget.AutoCompact {
+		msg += " · Compact `off`"
+	} else if budget.AutoCompactThreshold != nil {
+		msg += fmt.Sprintf(" · Compact `%s`", formatPercent(*budget.AutoCompactThreshold))
+	}
+	m.addSystemEntry(msg)
+	m.updateLayout()
+	return m, nil
+}
+
 // handleModelCommand handles the /model command.
 func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 	if m.client == nil {
 		m.addSystemEntry("Model switching is unavailable.")
 		return m, nil
+	}
+	if len(parts) > 2 {
+		budget := m.currentSessionBudgetSettings()
+		rawCtx := strings.TrimSpace(parts[2])
+		if strings.EqualFold(rawCtx, "auto") || strings.EqualFold(rawCtx, "default") {
+			budget.ContextWindow = nil
+		} else {
+			value, ok := parseTokenCount(rawCtx)
+			if !ok {
+				m.addSystemEntry(fmt.Sprintf("Invalid context window `%s`. Use a positive token count like `128K`, `512K`, `1M`, or `auto`.", rawCtx))
+				return m, nil
+			}
+			budget.ContextWindow = &value
+		}
+		return m.applyModelChoiceWithBudget(parts[1], budget)
 	}
 	if len(parts) > 1 {
 		profiles := m.client.ListModelProfiles()

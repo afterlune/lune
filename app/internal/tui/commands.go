@@ -148,17 +148,7 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case "/help":
-		var lines []string
-		lines = append(lines, "**Available slash commands:**")
-		for _, item := range builtinCommands {
-			if item.Name == "/fast" && !m.supportsFastMode() {
-				continue
-			}
-			lines = append(lines, fmt.Sprintf("- `%s`: %s", item.Name, item.Summary))
-		}
-		lines = append(lines, "\nPress `?` when composer is empty to view the keyboard shortcut cheat sheet.")
-		m.addSystemEntry(strings.Join(lines, "\n"))
-		return m, nil
+		return m.openHelpModal()
 
 	case "/new":
 		if m.taskBusy() {
@@ -249,6 +239,9 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 			m.addSystemEntry("Usage: /cancel-queue [all]")
 			return m, nil
 		}
+		if len(parts) == 1 && len(m.run.queuedTurns) > 1 {
+			return m.openQueueModal()
+		}
 		return m.cancelQueuedTurn(len(parts) == 2)
 
 	case "/plan":
@@ -311,14 +304,10 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.handleFastCommand(parts)
 
 	case "/context":
-		contextText := m.renderContextDiagnostics()
-		m.addSystemEntry(contextText)
-		return m, nil
+		return m.openInspectorModal(1)
 
 	case "/status":
-		statusText := m.renderStatusTable()
-		m.addSystemEntry(statusText)
-		return m, nil
+		return m.openInspectorModal(0)
 
 	case "/compact":
 		if m.usage.compacting || m.run.compactInFlight {
@@ -362,7 +351,207 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+type helpModalState struct {
+	query    string
+	items    []slashcmd.Command
+	selected int
+	scroll   int
+}
+
+func (m *tuiModel) availableHelpCommands() []slashcmd.Command {
+	items := make([]slashcmd.Command, 0, len(builtinCommands))
+	for _, item := range builtinCommands {
+		if item.Name == "/fast" && !m.supportsFastMode() {
+			continue
+		}
+		if m.taskBusy() && !item.AvailableDuringTask {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+func (m *tuiModel) filterHelpCommands(query string) {
+	p := m.modals.help
+	if p == nil {
+		return
+	}
+	p.query = query
+	needle := strings.ToLower(strings.TrimSpace(query))
+	all := m.availableHelpCommands()
+	if needle == "" {
+		p.items = all
+	} else {
+		filtered := make([]slashcmd.Command, 0, len(all))
+		for _, item := range all {
+			if strings.Contains(strings.ToLower(item.Name), needle) || strings.Contains(strings.ToLower(item.Summary), needle) {
+				filtered = append(filtered, item)
+			}
+		}
+		p.items = filtered
+	}
+	p.selected = 0
+	p.scroll = 0
+}
+
+func (m *tuiModel) helpVisibleRows() int {
+	if m.layoutReady && m.overlayMaxRows > 0 {
+		return clamp(m.overlayMaxRows-6, 3, 12)
+	}
+	return 10
+}
+
+func (m *tuiModel) openHelpModal() (tea.Model, tea.Cmd) {
+	m.modals.open()
+	m.modals.help = &helpModalState{}
+	m.filterHelpCommands("")
+	m.input.autocompleteOpen = false
+	m.updateLayout()
+	return m, nil
+}
+
+func (m *tuiModel) handleHelpModalKeyPress(msg tea.KeyPressMsg, keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.help
+	if p == nil {
+		return m, nil
+	}
+	rows := m.helpVisibleRows()
+	switch keyStr {
+	case "esc":
+		m.modals.help = nil
+		m.updateLayout()
+		return m, nil
+	case "?":
+		if p.query == "" {
+			m.modals.open()
+			m.modals.shortcuts = true
+			m.updateLayout()
+			return m, nil
+		}
+	case "up", "ctrl+p":
+		if len(p.items) > 0 {
+			p.selected = (p.selected - 1 + len(p.items)) % len(p.items)
+			p.scroll = clamp(p.scroll, max(0, p.selected-rows+1), p.selected)
+			m.updateLayout()
+		}
+		return m, nil
+	case "down", "ctrl+n":
+		if len(p.items) > 0 {
+			p.selected = (p.selected + 1) % len(p.items)
+			p.scroll = clamp(p.scroll, max(0, p.selected-rows+1), p.selected)
+			m.updateLayout()
+		}
+		return m, nil
+	case "pgup":
+		if len(p.items) > 0 {
+			p.selected = max(0, p.selected-rows)
+			p.scroll = clamp(p.scroll, max(0, p.selected-rows+1), p.selected)
+			m.updateLayout()
+		}
+		return m, nil
+	case "pgdown":
+		if len(p.items) > 0 {
+			p.selected = min(len(p.items)-1, p.selected+rows)
+			p.scroll = clamp(p.scroll, max(0, p.selected-rows+1), p.selected)
+			m.updateLayout()
+		}
+		return m, nil
+	case "ctrl+u":
+		m.filterHelpCommands("")
+		m.updateLayout()
+		return m, nil
+	case "backspace":
+		if len(p.query) > 0 {
+			runes := []rune(p.query)
+			m.filterHelpCommands(string(runes[:len(runes)-1]))
+			m.updateLayout()
+		}
+		return m, nil
+	case "enter":
+		if len(p.items) == 0 || p.selected < 0 || p.selected >= len(p.items) {
+			return m, nil
+		}
+		chosen := p.items[p.selected].Name
+		m.modals.help = nil
+		m.updateLayout()
+		return m.handleSlashCommand(chosen)
+	}
+	text := msg.Key().Text
+	if text == "" && msg.Key().Code >= ' ' && msg.Key().Code <= '~' && msg.Key().Mod == 0 {
+		text = string(msg.Key().Code)
+	}
+	if text != "" {
+		m.filterHelpCommands(p.query + cleanToolInline(text))
+		m.updateLayout()
+	}
+	return m, nil
+}
+
+type queueModalState struct {
+	selected int
+}
+
+func (m *tuiModel) openQueueModal() (tea.Model, tea.Cmd) {
+	if len(m.run.queuedTurns) == 0 {
+		m.addSystemEntry("No queued tasks")
+		return m, nil
+	}
+	m.modals.open()
+	m.modals.queue = &queueModalState{selected: len(m.run.queuedTurns) - 1}
+	m.input.autocompleteOpen = false
+	m.updateLayout()
+	return m, nil
+}
+
+func (m *tuiModel) handleQueueModalKeyPress(keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.queue
+	if p == nil {
+		return m, nil
+	}
+	n := len(m.run.queuedTurns)
+	if n == 0 {
+		m.modals.queue = nil
+		m.updateLayout()
+		return m, nil
+	}
+	switch strings.ToLower(keyStr) {
+	case "esc", "q":
+		m.modals.queue = nil
+		m.updateLayout()
+		return m, nil
+	case "up", "k":
+		p.selected = (p.selected - 1 + n) % n
+		m.updateLayout()
+		return m, nil
+	case "down", "j":
+		p.selected = (p.selected + 1) % n
+		m.updateLayout()
+		return m, nil
+	case "a":
+		m.modals.queue = nil
+		m.updateLayout()
+		return m.cancelQueuedTurn(true)
+	case "enter":
+		idx := clamp(p.selected, 0, n-1)
+		execID := m.run.queuedTurns[idx].ExecutionID
+		m.modals.queue = nil
+		m.updateLayout()
+		return m.cancelQueuedTurnByID(execID, false)
+	}
+	return m, nil
+}
+
 func (m *tuiModel) cancelQueuedTurn(all bool) (tea.Model, tea.Cmd) {
+	if len(m.run.queuedTurns) == 0 {
+		m.addSystemEntry("No queued tasks")
+		return m, nil
+	}
+	target := m.run.queuedTurns[len(m.run.queuedTurns)-1]
+	return m.cancelQueuedTurnByID(target.ExecutionID, all)
+}
+
+func (m *tuiModel) cancelQueuedTurnByID(executionID string, all bool) (tea.Model, tea.Cmd) {
 	if len(m.run.queuedTurns) == 0 {
 		m.addSystemEntry("No queued tasks")
 		return m, nil
@@ -371,12 +560,11 @@ func (m *tuiModel) cancelQueuedTurn(all bool) (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Already cancelling")
 		return m, nil
 	}
-	target := m.run.queuedTurns[len(m.run.queuedTurns)-1]
-	if m.runtime == nil || target.ExecutionID == "" {
+	if m.runtime == nil || executionID == "" {
 		m.addSystemEntry("Queued task not ready yet")
 		return m, nil
 	}
-	ids := []string{target.ExecutionID}
+	ids := []string{executionID}
 	if all {
 		ids = nil
 		for _, q := range m.run.queuedTurns {
@@ -385,11 +573,10 @@ func (m *tuiModel) cancelQueuedTurn(all bool) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	m.run.cancelingQueuedExecution = target.ExecutionID
+	m.run.cancelingQueuedExecution = executionID
 	entryID := m.addSystemEntry("Cancelling queued task")
 	m.updateLayout()
 	runtime := m.runtime
-	executionID := target.ExecutionID
 	bindingGeneration := m.bindingGeneration
 	ctx := m.boundContext
 	if ctx == nil {

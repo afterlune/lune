@@ -36,6 +36,22 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleToolPagerModalKeyPress(msg, keyStr)
 	case modalDiff:
 		return m.handleDiffModalKeyPress(msg, keyStr)
+	case modalTitle:
+		return m.handleTitleModalKeyPress(msg, keyStr)
+	case modalExport:
+		return m.handleExportModalKeyPress(msg, keyStr)
+	case modalGoal:
+		return m.handleGoalModalKeyPress(msg, keyStr)
+	case modalToolchains:
+		return m.handleToolchainsModalKeyPress(keyStr)
+	case modalInspector:
+		return m.handleInspectorModalKeyPress(keyStr)
+	case modalHelp:
+		return m.handleHelpModalKeyPress(msg, keyStr)
+	case modalMemory:
+		return m.handleMemoryModalKeyPress(keyStr)
+	case modalQueue:
+		return m.handleQueueModalKeyPress(keyStr)
 	}
 	if m.run.streamOffline {
 		switch keyStr {
@@ -126,6 +142,10 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.modals.active() != modalNone {
 			// Every overlay handler consumes Esc itself; this is the safety net
 			// for a modal opened by a path that never reached its handler.
+			if m.modals.theme != nil {
+				m.cancelThemePicker()
+				return m, nil
+			}
 			m.modals.close()
 			m.updateLayout()
 			return m, nil

@@ -17,7 +17,7 @@ func main() {
 
 func runCLI(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lune-tokenbench run|compare|cache|fixtures|check [options]")
+		return errors.New("usage: lune-tokenbench run|compare|cache|replay|fixtures|check [options]")
 	}
 	switch args[0] {
 	case "chatgpt-stdio":
@@ -45,7 +45,7 @@ func runCLI(args []string) error {
 		return checkFixture(*id, *workspace, *turn, *helper, os.Stdin, os.Stdout)
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
-		suite := flags.String("suite", "files", "files, projects (30 portable file tasks), or long (six isolated Linux CLI projects)")
+		suite := flags.String("suite", "files", "files, projects, overview (six project comprehension turns) or long (six isolated Linux CLI projects)")
 		helper := flags.String("sandbox-helper", "", "path to the matching lune-sandbox helper for long tasks")
 		paired := flags.Bool("paired", false, "run both long-task strategies in alternating order (twice as many runs); writes --out and a sibling .candidate.json")
 		resume := flags.Bool("resume", false, "continue matching long reports without repeating started runs")
@@ -70,6 +70,17 @@ func runCLI(args []string) error {
 		}
 		if !*live && (*configPath != "" || *profile != "" || *casesPath != "") {
 			return errors.New("custom cases, profiles and model configs require --live")
+		}
+		if *suite == "overview" {
+			if *paired || *pruneFirst || *scenarioID != "" || *casesPath != "" {
+				return errors.New("overview uses one fixed fixture and strategy")
+			}
+			if *live && *repeat < 3 {
+				return errors.New("live overview requires --repeat 3 or more")
+			}
+			*suite, *scenarioID = "long", "overview"
+		} else if *scenarioID == "overview" {
+			return errors.New("use --suite overview")
 		}
 		if *auth != "" || *oauthHelper != "" {
 			if *auth != "chatgpt" || *oauthHelper == "" || !*live || *suite != "long" || (*scenarioID == "" && !*paired) || *configPath != "" || *profile != "" {
@@ -103,6 +114,8 @@ func runCLI(args []string) error {
 			return runOffline(*outputPath, *repeat, nil)
 		}
 		return runBenchmark(*suite, *configPath, *casesPath, *profile, *outputPath, *repeat, nil)
+	case "replay":
+		return replayCLI(args[1:], os.Stdout)
 	case "cache":
 		flags := flag.NewFlagSet("cache", flag.ContinueOnError)
 		flags.Usage = func() {

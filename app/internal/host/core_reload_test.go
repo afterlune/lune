@@ -215,3 +215,46 @@ func TestReloadUsesFrozenHostBindings(t *testing.T) {
 		t.Fatal("published failed candidate", err)
 	}
 }
+
+func TestModelLimitsFollowReloadOnlyForNewTurns(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	writeSettingsConfig(t, dir, "http://127.0.0.1:1")
+	c := openSettingsCore(t, dir, t.TempDir())
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := loadSettingsProject(t, dir)
+	change := func(window, output int64) {
+		p := project.Models.Profiles["primary"]
+		p.ContextWindow, p.MaxOutputTokens = window, output
+		project.Models.Profiles["primary"] = p
+		if _, err := c.ReloadProjectConfig(ctx, *project, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepare := func() storedTurnRequest {
+		req, _, err := c.prepareTurnRequest(ctx, s.ID, TurnRequest{Input: mustSettingsTaskInput(t, "test")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	change(272000, 16000)
+	first := prepare()
+	change(1000000, 32000)
+	for i, req := range []storedTurnRequest{first, prepare()} {
+		setup, err := c.prepareTaskRun(ctx, s.ID, "queued", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if setup.taskOptions.MaxOutputTokens != []int64{16000, 32000}[i] || setup.taskOptions.ContextWindow != []int64{272000, 1000000}[i] {
+			t.Fatal("incorrect frozen limits", i)
+		}
+	}
+	saved, err := c.GetSession(ctx, s.ID)
+	if err != nil || saved.Settings.MaxOutputTokens != nil || saved.Settings.ContextWindow != nil {
+		t.Fatal("Auto was pinned to session", err)
+	}
+}

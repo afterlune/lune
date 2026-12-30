@@ -22,7 +22,9 @@ func TestModelPickerContinuousScroll(t *testing.T) {
 		profiles = append(profiles, core.ModelOption{Profile: id, Model: id, Provider: "test"})
 	}
 	p := newModelPicker(profiles, profiles[0].Profile)
-	p.key("enter", 8)
+	if !p.inModels {
+		t.Fatal("single-provider model picker should open the model list directly")
+	}
 	for range 8 {
 		p.key("down", 8)
 	}
@@ -138,7 +140,9 @@ func TestModelPickerOrdersOAuthModelsBySupplierCatalog(t *testing.T) {
 		profiles = append(profiles, core.ModelOption{Profile: account.ProfileID(id), Provider: item.Provider, Model: id, CatalogOrder: item.CatalogOrder, DisplayName: item.DisplayName})
 	}
 	picker := newModelPicker(profiles, profiles[0].Profile)
-	picker.key("enter", 8)
+	if !picker.inModels {
+		t.Fatal("single-provider picker should open directly into models")
+	}
 	var got []string
 	for _, p := range picker.groups[0].models {
 		got = append(got, p.Model)
@@ -152,9 +156,8 @@ func TestModelPickerOrdersOAuthModelsBySupplierCatalog(t *testing.T) {
 	if id, _ := picker.key("enter", 8); id != account.ProfileID("gpt-6.2-astra") {
 		t.Fatalf("search returned %q", id)
 	}
-	picker.key("left", 8)
-	if picker.inModels || picker.query != "" {
-		t.Fatal("failed to return to provider list")
+	if _, cancel := picker.key("left", 8); !cancel {
+		t.Fatal("left on a single-provider picker should close instead of returning to a 1-row provider menu")
 	}
 }
 

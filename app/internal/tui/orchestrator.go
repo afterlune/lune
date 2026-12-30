@@ -33,6 +33,7 @@ const (
 	orchestratorFieldEffort
 	orchestratorFieldContext
 	orchestratorFieldCompact
+	orchestratorFieldOutput
 	orchestratorFieldCount
 )
 
@@ -49,6 +50,7 @@ const orchestratorWideWidth = 52
 type orchestratorPicker struct {
 	workspaceRoles subagent.OrchestratorSettings
 	initial        subagent.OrchestratorSettings
+	seed           subagent.OrchestratorSettings
 	draft          subagent.OrchestratorSettings
 	profiles       []core.ModelOption
 	defaults       core.ContextDefaults
@@ -60,6 +62,25 @@ type orchestratorPicker struct {
 	effort         int
 	text           string
 	err            string
+}
+
+func cloneRoleModel(r subagent.RoleModel) subagent.RoleModel {
+	r.ContextWindow = cloneInt64Ptr(r.ContextWindow)
+	r.MaxOutputTokens = cloneInt64Ptr(r.MaxOutputTokens)
+	r.AutoCompact = cloneBoolPtr(r.AutoCompact)
+	r.AutoCompactThreshold = cloneFloat64Ptr(r.AutoCompactThreshold)
+	return r
+}
+
+func cloneOrchestratorSettings(src subagent.OrchestratorSettings) subagent.OrchestratorSettings {
+	src.Planning = cloneRoleModel(src.Planning)
+	src.Execution = cloneRoleModel(src.Execution)
+	src.Subagent = cloneRoleModel(src.Subagent)
+	return src
+}
+
+func orchestratorHasRoles(o subagent.OrchestratorSettings) bool {
+	return o.Planning.Profile != "" || o.Execution.Profile != "" || o.Subagent.Profile != ""
 }
 
 func orchestratorRoleName(row int) string {
@@ -82,6 +103,8 @@ func orchestratorFieldName(field int) string {
 		return "Effort"
 	case orchestratorFieldContext:
 		return "Context"
+	case orchestratorFieldOutput:
+		return "Output"
 	case orchestratorFieldCompact:
 		return "Compact"
 	}
@@ -126,15 +149,20 @@ func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Finish the pending interaction first")
 		return m, nil
 	}
-	p := &orchestratorPicker{draft: m.orchestrator, profiles: m.client.ListModelProfiles(), defaults: m.client.ProjectContextDefaults()}
-	p.initial = m.orchestrator
+	p := &orchestratorPicker{
+		initial:  cloneOrchestratorSettings(m.orchestrator),
+		draft:    cloneOrchestratorSettings(m.orchestrator),
+		profiles: m.client.ListModelProfiles(),
+		defaults: m.client.ProjectContextDefaults(),
+		session:  m.currentSessionBudgetSettings(),
+	}
 	if m.settingsStore != nil {
 		last, err := m.settingsStore.LastSessionSettings(m.workspace)
 		if err != nil {
 			m.addSystemEntry("Cannot load role preferences: " + err.Error())
 			return m, nil
 		}
-		p.workspaceRoles = last.Orchestrator
+		p.workspaceRoles = cloneOrchestratorSettings(last.Orchestrator)
 	}
 	if len(p.profiles) == 0 {
 		m.addSystemEntry("No model profiles")
@@ -152,19 +180,34 @@ func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 			m.addSystemEntry("Cannot load roles: " + err.Error())
 			return m, nil
 		}
-		p.draft = p.initial
+		p.initial = cloneOrchestratorSettings(p.initial)
+		p.draft = cloneOrchestratorSettings(p.initial)
 	}
-	if p.draft.Planning.Profile == "" {
-		for _, profile := range p.profiles {
-			if profile.Profile == m.currentModelProfile || profile.Model == m.currentModelProfile {
-				role := subagent.RoleModel{Profile: profile.Profile}
-				p.draft.Planning, p.draft.Execution, p.draft.Subagent = role, role, role
-				if profile.Profile == m.currentModelProfile {
-					break
-				}
-			}
+	fallbackProfile := p.profiles[0].Profile
+	for _, profile := range p.profiles {
+		if profile.Profile == m.currentModelProfile {
+			fallbackProfile = profile.Profile
+			break
+		}
+		if profile.Model == m.currentModelProfile {
+			fallbackProfile = profile.Profile
 		}
 	}
+	if !orchestratorHasRoles(p.draft) {
+		if orchestratorHasRoles(p.workspaceRoles) {
+			p.draft = cloneOrchestratorSettings(p.workspaceRoles)
+			p.draft.Enabled = false
+			for _, role := range p.roles() {
+				if _, ok := p.option(role.Profile); role.Profile == "" || !ok {
+					role.Profile = fallbackProfile
+				}
+			}
+		} else {
+			role := subagent.RoleModel{Profile: fallbackProfile}
+			p.draft.Planning, p.draft.Execution, p.draft.Subagent = role, role, role
+		}
+	}
+	p.seed = cloneOrchestratorSettings(p.draft)
 	m.modals.close()
 	m.input.autocompleteOpen = false
 	m.orchestratorPicker = p
@@ -191,7 +234,12 @@ func (m *tuiModel) handleOrchestratorKey(key string) (tea.Model, tea.Cmd) {
 		}
 		id, back := p.picker.key(key, m.modelVisibleRows())
 		if id != "" {
-			p.role().Profile = id
+			role := p.role()
+			changed := role.Profile != id
+			role.Profile = id
+			if changed {
+				role.ContextWindow, role.MaxOutputTokens = nil, nil
+			}
 			p.editing, p.picker = orchestratorEditNone, nil
 		} else if back {
 			p.editing, p.picker = orchestratorEditNone, nil
@@ -213,6 +261,10 @@ func (m *tuiModel) handleOrchestratorKey(key string) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 		return m, nil
 	case orchestratorEditText:
+		if p.orchestratorSliderStep(key) {
+			m.updateLayout()
+			return m, nil
+		}
 		p.typeKey(key)
 		m.updateLayout()
 		return m, nil
@@ -267,10 +319,14 @@ func (m *tuiModel) activateOrchestrator() {
 		case orchestratorFieldEffort:
 			p.effort = effortIndex(role.Effort)
 			p.editing = orchestratorEditEffort
-		case orchestratorFieldContext:
+		case orchestratorFieldContext, orchestratorFieldOutput:
 			p.text, p.err = "", ""
-			if role.ContextWindow != nil {
-				p.text = formatTokenCount(*role.ContextWindow)
+			ptr := role.ContextWindow
+			if p.field == orchestratorFieldOutput {
+				ptr = role.MaxOutputTokens
+			}
+			if ptr != nil {
+				p.text = formatTokenCount(*ptr)
 			}
 			p.editing = orchestratorEditText
 		case orchestratorFieldCompact:
@@ -306,6 +362,8 @@ func (p *orchestratorPicker) resetField() {
 		role.Effort = ""
 	case orchestratorFieldContext:
 		role.ContextWindow = nil
+	case orchestratorFieldOutput:
+		role.MaxOutputTokens = nil
 	case orchestratorFieldCompact:
 		role.AutoCompact, role.AutoCompactThreshold = nil, nil
 	}
@@ -315,6 +373,8 @@ func (p *orchestratorPicker) typeKey(key string) {
 	switch key {
 	case "esc":
 		p.editing, p.text, p.err = orchestratorEditNone, "", ""
+	case "ctrl+u":
+		p.text, p.err = "", ""
 	case "backspace":
 		if p.text != "" {
 			_, size := utf8.DecodeLastRuneInString(p.text)
@@ -327,11 +387,88 @@ func (p *orchestratorPicker) typeKey(key string) {
 		}
 		p.editing, p.text, p.err = orchestratorEditNone, "", ""
 	default:
-		if utf8.RuneCountInString(key) == 1 && len(p.text) < 12 {
+		if utf8.RuneCountInString(key) == 1 && len(p.text) < 16 {
 			p.text += key
 			p.err = ""
 		}
 	}
+}
+
+func (p *orchestratorPicker) textSliderSpec() (continuousSliderSpec, bool) {
+	role := p.role()
+	if role == nil {
+		return continuousSliderSpec{}, false
+	}
+	switch p.field {
+	case orchestratorFieldOutput:
+		opt, _ := p.option(role.Profile)
+		cur, _ := parseTokenCount(p.text)
+		return outputWindowSliderSpec(opt.MaxOutputTokens, cur), true
+	case orchestratorFieldContext:
+		cur, _ := parseTokenCount(p.text)
+		return contextWindowSliderSpec(p.inheritedContextWindow(*role), cur), true
+	case orchestratorFieldCompact:
+		return compactThresholdSliderSpec(), true
+	default:
+		return continuousSliderSpec{}, false
+	}
+}
+
+func (p *orchestratorPicker) textSliderValue() int64 {
+	raw := strings.TrimSpace(p.text)
+	if raw == "" || strings.EqualFold(raw, "auto") || strings.EqualFold(raw, "off") {
+		return 0
+	}
+	if p.field == orchestratorFieldCompact {
+		if pct, ok := parsePercent(raw); ok {
+			return int64(clamp(int(pct+0.5), 1, 100))
+		}
+		return 0
+	}
+	if v, ok := parseTokenCount(raw); ok {
+		return v
+	}
+	return 0
+}
+
+func (p *orchestratorPicker) setTextSliderValue(v int64) {
+	p.err = ""
+	if p.field == orchestratorFieldCompact {
+		if v <= 0 {
+			p.text = "off"
+		} else {
+			p.text = fmt.Sprintf("%d%%", clamp(int(v), 1, 100))
+		}
+		return
+	}
+	if v <= 0 {
+		p.text = ""
+	} else {
+		p.text = formatTokenCount(v)
+	}
+}
+
+func (p *orchestratorPicker) orchestratorSliderStep(key string) bool {
+	spec, ok := p.textSliderSpec()
+	if !ok {
+		return false
+	}
+	cur := p.textSliderValue()
+	switch key {
+	case "left":
+		p.setTextSliderValue(sliderStepValue(spec, cur, -1, false))
+		return true
+	case "right":
+		p.setTextSliderValue(sliderStepValue(spec, cur, 1, false))
+		return true
+	case "shift+left", "pgdown":
+		p.setTextSliderValue(sliderStepValue(spec, cur, -1, true))
+		return true
+	case "shift+right", "pgup":
+		p.setTextSliderValue(sliderStepValue(spec, cur, 1, true))
+		return true
+	}
+	return false
 }
 
 // commitText applies the typed context window or compaction policy. An empty
@@ -343,16 +480,20 @@ func (p *orchestratorPicker) commitText() error {
 	}
 	raw := strings.TrimSpace(p.text)
 	switch p.field {
-	case orchestratorFieldContext:
-		if raw == "" {
-			role.ContextWindow = nil
+	case orchestratorFieldContext, orchestratorFieldOutput:
+		ptr := &role.ContextWindow
+		if p.field == orchestratorFieldOutput {
+			ptr = &role.MaxOutputTokens
+		}
+		if raw == "" || strings.EqualFold(raw, "auto") {
+			*ptr = nil
 			return nil
 		}
 		value, ok := parseTokenCount(raw)
-		if !ok {
-			return fmt.Errorf("context window must be a positive token count such as 128K or 200000")
+		if !ok || value <= 0 {
+			return fmt.Errorf("%s must be a positive token count", orchestratorFieldName(p.field))
 		}
-		role.ContextWindow = &value
+		*ptr = &value
 		return nil
 	case orchestratorFieldCompact:
 		if raw == "" {
@@ -388,27 +529,56 @@ func effortIndex(effort string) int {
 	return -1
 }
 
-// parseTokenCount accepts a plain token count or a K/M suffix (K=1000, M=1000000).
+// parseTokenCount accepts a plain integer token count or a (possibly decimal)
+// number with a K/M suffix (K=1000, M=1000000). Optional ',' and '_' thousand
+// separators are ignored.
 func parseTokenCount(raw string) (int64, bool) {
 	text := strings.ToUpper(strings.TrimSpace(raw))
+	text = strings.ReplaceAll(text, ",", "")
+	text = strings.ReplaceAll(text, "_", "")
 	multiplier := int64(1)
+	hasSuffix := false
 	switch {
 	case strings.HasSuffix(text, "K"):
-		multiplier, text = 1000, strings.TrimSuffix(text, "K")
+		multiplier, hasSuffix, text = 1000, true, strings.TrimSuffix(text, "K")
 	case strings.HasSuffix(text, "M"):
-		multiplier, text = 1_000_000, strings.TrimSuffix(text, "M")
+		multiplier, hasSuffix, text = 1_000_000, true, strings.TrimSuffix(text, "M")
 	}
-	if text == "" || strings.ContainsAny(text, "+-.") {
+	if text == "" {
 		return 0, false
 	}
-	value, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || value <= 0 {
+	dots := 0
+	digits := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.' && hasSuffix && dots == 0:
+			dots++
+		default:
+			return 0, false
+		}
+	}
+	if digits == 0 {
 		return 0, false
 	}
-	if value > 100_000_000/multiplier {
+	if !hasSuffix {
+		value, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || value <= 0 || value > 100_000_000 {
+			return 0, false
+		}
+		return value, true
+	}
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
 		return 0, false
 	}
-	return value * multiplier, true
+	scaled := math.Round(f * float64(multiplier))
+	if scaled < 1 || scaled > 100_000_000 {
+		return 0, false
+	}
+	return int64(scaled), true
 }
 
 func parsePercent(raw string) (float64, bool) {
@@ -438,9 +608,19 @@ func formatPercent(ratio float64) string {
 	return strconv.FormatFloat(percent, 'f', -1, 64) + "%"
 }
 
-func (p *orchestratorPicker) defaultContextWindow(role subagent.RoleModel) int64 {
+func (p *orchestratorPicker) inheritedContextWindow(role subagent.RoleModel) int64 {
 	option, _ := p.option(role.Profile)
-	return p.defaults.WindowFor(option.ContextWindow, p.session.ContextWindow, role.ContextWindow)
+	if option.ContextWindow > 0 {
+		return option.ContextWindow
+	}
+	return p.defaults.WindowFor(0)
+}
+
+func (p *orchestratorPicker) defaultContextWindow(role subagent.RoleModel) int64 {
+	if role.ContextWindow != nil && *role.ContextWindow > 0 {
+		return *role.ContextWindow
+	}
+	return p.inheritedContextWindow(role)
 }
 
 func (p *orchestratorPicker) contextLabel(role subagent.RoleModel) (string, bool) {
@@ -517,7 +697,7 @@ func (m *tuiModel) applyOrchestrator(enable bool) {
 	m.orchestrator = next
 	m.orchestratorPicker = nil
 	m.remember(func(p settings.WorkspaceDefaults) error {
-		return p.SetRoles(picker.workspaceRoles, subagent.MergeRoleChanges(picker.workspaceRoles, picker.initial, next))
+		return p.SetRoles(picker.workspaceRoles, subagent.MergeRoleChanges(picker.workspaceRoles, picker.seed, next))
 	})
 	m.refreshMainContextWindow()
 	if enable {
@@ -569,10 +749,21 @@ func renderOrchestratorRow(cells []orchestratorCell) string {
 	return strings.Join(rendered, " ")
 }
 
+func (p *orchestratorPicker) outputLabel(r subagent.RoleModel) string {
+	opt, _ := p.option(r.Profile)
+	if r.MaxOutputTokens != nil {
+		return formatTokenCount(*r.MaxOutputTokens)
+	}
+	if opt.MaxOutputTokens > 0 {
+		return formatTokenCount(opt.MaxOutputTokens)
+	}
+	return "Auto"
+}
+
 func renderOrchestratorPanel(p *orchestratorPicker, width int) []string {
 	inner := max(8, width-4)
 	nameW, effortW, contextW, compactW := 9, 8, 8, 7
-	modelW := inner - nameW - effortW - contextW - compactW - 4
+	modelW := inner - nameW - effortW - contextW - compactW - 13
 	if modelW < 8 {
 		return renderOrchestratorList(p, inner)
 	}
@@ -583,6 +774,7 @@ func renderOrchestratorPanel(p *orchestratorPicker, width int) []string {
 		{text: "Effort", width: effortW, muted: true},
 		{text: "Context", width: contextW, muted: true},
 		{text: "Compact", width: compactW, muted: true},
+		{text: "Output", width: 8, muted: true},
 	})}
 	for row, role := range p.roles() {
 		contextText, contextMuted := p.contextLabel(*role)
@@ -593,6 +785,7 @@ func renderOrchestratorPanel(p *orchestratorPicker, width int) []string {
 			{text: effortLabel(role.Effort), width: effortW, selected: selected(row, orchestratorFieldEffort)},
 			{text: contextText, width: contextW, selected: selected(row, orchestratorFieldContext), muted: contextMuted},
 			{text: compactText, width: compactW, selected: selected(row, orchestratorFieldCompact), muted: compactMuted},
+			{text: p.outputLabel(*role), width: 8, selected: selected(row, orchestratorFieldOutput), muted: role.MaxOutputTokens == nil},
 		}))
 	}
 	planText := "Ask before executing"
@@ -630,6 +823,7 @@ func renderOrchestratorList(p *orchestratorPicker, inner int) []string {
 			{orchestratorFieldEffort, effortLabel(role.Effort), false},
 			{orchestratorFieldContext, contextText, contextMuted},
 			{orchestratorFieldCompact, compactText, compactMuted},
+			{orchestratorFieldOutput, p.outputLabel(*role), role.MaxOutputTokens == nil},
 		} {
 			line := fmt.Sprintf("  %-8s %s", orchestratorFieldName(item.field), item.text)
 			switch {
@@ -683,11 +877,16 @@ func renderOrchestrator(m *tuiModel, width int) string {
 	if p.editing == orchestratorEditText {
 		lines = append(lines, "")
 		lines = append(lines, styleTextPrimary().Bold(true).Render(clean(orchestratorRoleName(p.row)+" · "+orchestratorFieldName(p.field))))
-		lines = append(lines, clean("› "+p.text))
+		if spec, ok := p.textSliderSpec(); ok {
+			val := p.textSliderValue()
+			track, label := renderContinuousSlider(spec, val, true, false, "", activeTheme().AccentBlue, clamp(width-22, 10, 32))
+			lines = append(lines, track+"  "+label)
+		}
+		lines = append(lines, clean("› "+p.text+"▏"))
 		if p.err != "" {
 			lines = append(lines, styleTextMuted().Render(clean(p.err)))
 		}
-		lines = append(lines, styleTextMuted().Render(clean("Enter save · Esc cancel · Empty resets")))
+		lines = append(lines, styleTextMuted().Render(clean("←→ slide · type exact · Enter save · Esc cancel · Empty resets")))
 		return renderCardSurface(panelCardStyle(width), strings.Join(lines, "\n"))
 	}
 	lines = append(lines, "")

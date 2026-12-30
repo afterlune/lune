@@ -162,7 +162,7 @@ func (t delegate) destination(ctx context.Context, a assignment, mode string) (c
 	}
 	// Only model preferences and context limits may cross the session boundary.
 	settings := core.SessionSettings{ModelProfile: id.ModelProfile, PermissionMode: mode,
-		ContextWindow: parent.Settings.ContextWindow, ReserveOutputTokens: parent.Settings.ReserveOutputTokens,
+		MaxOutputTokens: parent.Settings.MaxOutputTokens, ContextWindow: parent.Settings.ContextWindow, ReserveOutputTokens: parent.Settings.ReserveOutputTokens,
 		AutoCompact: parent.Settings.AutoCompact, AutoCompactThreshold: parent.Settings.AutoCompactThreshold}
 	profiles := make(map[string]core.ModelOption)
 	for _, profile := range t.c.ListModelProfiles() {
@@ -175,6 +175,11 @@ func (t delegate) destination(ctx context.Context, a assignment, mode string) (c
 	if enabled {
 		settings.ModelProfile = role.Profile
 		settings.ReasoningEffort = role.Effort
+		settings.ContextWindow = nil
+		settings.MaxOutputTokens = nil
+		if role.MaxOutputTokens > 0 {
+			settings.MaxOutputTokens = &role.MaxOutputTokens
+		}
 		if role.ContextWindow > 0 {
 			settings.ContextWindow = &role.ContextWindow
 		}
@@ -185,6 +190,10 @@ func (t delegate) destination(ctx context.Context, a assignment, mode string) (c
 		}
 	}
 	if a.Model != "" {
+		if a.Model != settings.ModelProfile {
+			settings.ContextWindow = nil
+			settings.MaxOutputTokens = nil
+		}
 		settings.ModelProfile = a.Model
 	}
 	if _, ok := profiles[settings.ModelProfile]; !ok {

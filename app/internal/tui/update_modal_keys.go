@@ -147,6 +147,11 @@ func (m *tuiModel) handleSessionsModalKeyPress(msg tea.KeyPressMsg, keyStr strin
 			if m.client == nil || m.modals.sessions.all {
 				return m, nil
 			}
+			if m.modals.sessions.readOnly {
+				m.modals.sessions.notice = "Cannot delete sessions while a task is running."
+				m.updateLayout()
+				return m, nil
+			}
 			if len(m.modals.sessions.filtered) > 0 && m.modals.sessions.index >= 0 && m.modals.sessions.index < len(m.modals.sessions.filtered) {
 				if m.taskBusy() {
 					m.addSystemEntry("Cannot delete sessions while a task is running.")
@@ -187,6 +192,11 @@ func (m *tuiModel) handleSessionsModalKeyPress(msg tea.KeyPressMsg, keyStr strin
 			return m, nil
 		case "enter":
 			if len(m.modals.sessions.filtered) > 0 && m.modals.sessions.index >= 0 && m.modals.sessions.index < len(m.modals.sessions.filtered) {
+				if m.modals.sessions.readOnly {
+					m.modals.sessions.notice = "Cannot switch sessions while a task is running."
+					m.updateLayout()
+					return m, nil
+				}
 				targetID := m.modals.sessions.filtered[m.modals.sessions.index].ID
 				if m.modals.sessions.deleteMode {
 					if m.taskBusy() {
@@ -448,4 +458,51 @@ func (m *tuiModel) handleDiffModalKeyPress(msg tea.KeyPressMsg, keyStr string) (
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m *tuiModel) handleModalMouseWheel(delta int) bool {
+	switch m.modals.active() {
+	case modalInspector:
+		p := m.modals.inspector
+		if p == nil {
+			return false
+		}
+		lines := strings.Split(m.inspectorTabText(p.tab), "\n")
+		maxScroll := max(0, len(lines)-m.inspectorVisibleLines())
+		p.scroll = clamp(p.scroll+delta, 0, maxScroll)
+		m.updateLayout()
+		return true
+	case modalHelp:
+		p := m.modals.help
+		if p == nil || len(p.items) == 0 {
+			return true
+		}
+		rows := m.helpVisibleRows()
+		p.selected = clamp(p.selected+delta, 0, len(p.items)-1)
+		p.scroll = clamp(p.scroll, max(0, p.selected-rows+1), p.selected)
+		m.updateLayout()
+		return true
+	case modalToolchains:
+		p := m.modals.toolchains
+		if p == nil {
+			return false
+		}
+		p.scroll = max(0, p.scroll+delta)
+		m.updateLayout()
+		return true
+	case modalProcess:
+		p := &m.modals.process
+		if !p.open {
+			return false
+		}
+		if p.viewingLogs {
+			maxScroll := max(0, len(p.logLines)-m.processLogVisibleLines())
+			p.logScroll = clamp(p.logScroll+delta, 0, maxScroll)
+		} else if len(p.items) > 0 {
+			p.selected = clamp(p.selected+delta, 0, len(p.items)-1)
+		}
+		m.updateLayout()
+		return true
+	}
+	return false
 }

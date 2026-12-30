@@ -254,6 +254,18 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 			return storedTurnRequest{}, err
 		}
 	}
+	// Pin effective limits only on the queued turn. Session Auto remains unset.
+	budget, err := contextDefaultsFromSnapshot(snap).Resolve(resolvedTurn.SessionSettings, ModelOption{ContextWindow: resolvedTurn.profile.ContextWindow, MaxOutputTokens: resolvedTurn.profile.MaxOutputTokens})
+	if err != nil {
+		return storedTurnRequest{}, err
+	}
+	resolvedTurn.SessionSettings.ContextWindow = &budget.ContextWindow
+	resolvedTurn.SessionSettings.MaxOutputTokens = &budget.MaxOutputTokens
+	resolvedTurn.SessionSettings.ReserveOutputTokens = &budget.ReserveOutputTokens
+	resolvedTurn.SessionSettings.AutoCompact = &budget.AutoCompact
+	if budget.AutoCompactThreshold > 0 {
+		resolvedTurn.SessionSettings.AutoCompactThreshold = &budget.AutoCompactThreshold
+	}
 	request.Model = strings.TrimSpace(request.Model)
 	stored := storedTurnRequest{
 		Settings: resolvedTurn.SessionSettings, EnforceBudget: resolvedTurn.EnforceContextBudget,

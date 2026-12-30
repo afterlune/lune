@@ -81,18 +81,23 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 	case tea.MouseWheelMsg:
 		m.finishStreamReveal()
+		delta := 0
+		switch event.Button {
+		case tea.MouseWheelUp:
+			delta = -1
+		case tea.MouseWheelDown:
+			delta = 1
+		}
 		picker := m.modals.model
 		if m.modals.active() == modalNone && m.activeCardKind() == cardOrchestrator {
 			picker = m.orchestratorPicker.picker
 		}
-		if picker != nil {
-			switch event.Button {
-			case tea.MouseWheelUp:
-				picker.scroll(-1, m.modelVisibleRows())
-			case tea.MouseWheelDown:
-				picker.scroll(1, m.modelVisibleRows())
-			}
+		if picker != nil && delta != 0 {
+			picker.scroll(delta, m.modelVisibleRows())
 			m.updateLayout()
+			return m, nil
+		}
+		if delta != 0 && m.handleOverlayMouseWheel(event, delta) {
 			return m, nil
 		}
 		m.finishToolRevealForInput(0)
@@ -190,18 +195,74 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			return m, nil
 		}
 		if active := m.modals.active(); active != modalNone {
-			if p := m.modals.rewind; p != nil && !p.confirm {
-				p.search(p.query + cleanToolInline(msg.Content))
-				m.updateLayout()
-			}
-			if active == modalSessions && !m.modals.sessions.confirmDelete {
-				m.modals.sessions.filter += cleanToolInline(msg.Content)
-				m.filterSessions()
-				m.updateLayout()
+			cleaned := cleanToolInline(msg.Content)
+			switch active {
+			case modalRewind:
+				if p := m.modals.rewind; p != nil && !p.confirm {
+					p.search(p.query + cleaned)
+					m.updateLayout()
+				}
+			case modalSessions:
+				if !m.modals.sessions.confirmDelete {
+					m.modals.sessions.filter += cleaned
+					m.filterSessions()
+					m.updateLayout()
+				}
+			case modalTitle:
+				if m.modals.title != nil && cleaned != "" {
+					m.modals.title.value += cleaned
+					m.updateLayout()
+				}
+			case modalExport:
+				if m.modals.export != nil && m.modals.export.editingPath && cleaned != "" {
+					m.modals.export.customPath += cleaned
+					m.updateLayout()
+				}
+			case modalModel:
+				if p := m.modals.model; p != nil && p.withBudget && p.inModels && p.focus >= 1 && cleaned != "" {
+					if !p.editingCustom {
+						p.editingCustom = true
+						p.customText = ""
+					}
+					p.customText = appendCappedText(p.customText, cleaned, 16)
+					p.budgetErr = ""
+					m.updateLayout()
+				}
+			case modalGoal:
+				if p := m.modals.goal; p != nil && cleaned != "" {
+					if p.editingBudgetRaw || p.editingBudget || (m.run.goal == nil && !m.planMode && p.focus == 1) {
+						if !p.editingBudgetRaw {
+							p.editingBudgetRaw = true
+							p.budgetInput = ""
+						}
+						p.budgetInput = appendCappedText(p.budgetInput, cleaned, 16)
+						p.notice = ""
+						m.updateLayout()
+					} else if p.acceptsTextInput() {
+						p.objective += cleaned
+						p.notice = ""
+						m.updateLayout()
+					}
+				}
+			case modalHelp:
+				if m.modals.help != nil && cleaned != "" {
+					m.filterHelpCommands(m.modals.help.query + cleaned)
+					m.updateLayout()
+				}
 			}
 			return m, nil
 		}
-		if m.activeCardKind() == cardEffort || m.activeCardKind() == cardOrchestrator {
+		if m.activeCardKind() == cardEffort {
+			return m, nil
+		}
+		if m.activeCardKind() == cardOrchestrator {
+			if p := m.orchestratorPicker; p != nil && p.editing == orchestratorEditText {
+				if cleaned := cleanToolInline(msg.Content); cleaned != "" {
+					p.text = appendCappedText(p.text, cleaned, 16)
+					p.err = ""
+					m.updateLayout()
+				}
+			}
 			return m, nil
 		}
 		if m.activeCardKind() == cardQuestion && m.activeQuestion.Submitting {
@@ -631,6 +692,11 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.updateLayout()
 			return m, nil
 		}
+		if msg.Button == tea.MouseLeft {
+			if handled, cmd := m.handleOverlayMouseClick(msg); handled {
+				return m, cmd
+			}
+		}
 		if msg.Button == tea.MouseLeft && m.isComposerMousePoint(msg.X, msg.Y) {
 			m.clearTranscriptSelection()
 			m.input.composerSelecting = true
@@ -673,6 +739,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 
 	case tea.MouseMotionMsg:
+		if m.input.draggingSlider != nil {
+			m.applySliderAtRatio(m.input.draggingSlider.id, m.input.draggingSlider.ratio(msg.X))
+			return m, nil
+		}
 		if m.input.composerSelecting {
 			x, y := m.composerMousePosition(msg.X, msg.Y)
 			m.input.composer.ExtendSelection(x, y)
@@ -704,6 +774,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 
 	case tea.MouseReleaseMsg:
+		if m.input.draggingSlider != nil {
+			m.input.draggingSlider = nil
+			return m, nil
+		}
 		if m.input.composerSelecting {
 			m.input.composerSelecting = false
 			m.input.composer.EndSelection()

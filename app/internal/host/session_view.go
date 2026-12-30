@@ -109,6 +109,13 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 	}
 	current, _ := c.runningTask(id)
 	task := projectTask(id, data.Queue, current, taskCheckpoint{summary.State.ExecutionID, summary.Completed})
+	if task.Status != TaskRunning && task.ExecutionID != "" && task.ExecutionID == summary.State.ExecutionID && !summary.Completed {
+		frozen := summary.State.State
+		task.ModelProfile, task.Provider, task.Model = frozen.ModelProfile, frozen.Provider, frozen.Model
+		task.ReasoningEffort, task.ModelOverride = frozen.ReasoningEffort, frozen.ModelOverride
+		task.ContextWindow, task.MaxOutputTokens, task.ReserveOutputTokens = frozen.ContextWindow, frozen.MaxOutputTokens, frozen.ReserveOutputTokens
+		task.AutoCompact, task.AutoCompactThreshold = frozen.AutoCompact, frozen.AutoCompactThreshold
+	}
 	if data.Result != nil {
 		result, err := decodeTurnResult(*data.Result)
 		if err != nil {

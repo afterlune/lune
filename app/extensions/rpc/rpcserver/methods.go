@@ -44,6 +44,7 @@ type sessionSummary struct {
 }
 
 type sessionSettings struct {
+	MaxOutputTokens      *int64   `json:"maxOutputTokens,omitempty"`
 	ModelProfile         string   `json:"modelProfile"`
 	ReasoningEffort      string   `json:"reasoningEffort,omitempty"`
 	PermissionMode       *string  `json:"permissionMode,omitempty"`
@@ -60,6 +61,7 @@ type settingsChange struct {
 	ReasoningEffort      *string         `json:"reasoningEffort"`
 	PermissionMode       *string         `json:"permissionMode"`
 	ContextWindow        json.RawMessage `json:"contextWindow"`
+	MaxOutputTokens      json.RawMessage `json:"maxOutputTokens"`
 	ReserveOutputTokens  json.RawMessage `json:"reserveOutputTokens"`
 	AutoCompact          json.RawMessage `json:"autoCompact"`
 	AutoCompactThreshold json.RawMessage `json:"autoCompactThreshold"`
@@ -79,6 +81,11 @@ func (p settingsChange) apply(s *core.SessionSettings) error {
 	}
 	if len(p.ContextWindow) > 0 {
 		if err := json.Unmarshal(p.ContextWindow, &s.ContextWindow); err != nil {
+			return err
+		}
+	}
+	if len(p.MaxOutputTokens) > 0 {
+		if err := json.Unmarshal(p.MaxOutputTokens, &s.MaxOutputTokens); err != nil {
 			return err
 		}
 	}
@@ -111,8 +118,8 @@ func summarizeSession(session core.Session) sessionSummary {
 		Analysis: session.Analysis,
 		Settings: sessionSettings{
 			ModelProfile: session.Settings.ModelProfile, ReasoningEffort: session.Settings.ReasoningEffort,
-			PermissionMode: optionalString(session.Settings.PermissionMode),
-			ContextWindow:  session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
+			PermissionMode:  optionalString(session.Settings.PermissionMode),
+			MaxOutputTokens: session.Settings.MaxOutputTokens, ContextWindow: session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
 			AutoCompact: session.Settings.AutoCompact, AutoCompactThreshold: session.Settings.AutoCompactThreshold,
 		},
 		UsageRequests: session.UsageRequests, AgentUsage: session.AgentUsage,

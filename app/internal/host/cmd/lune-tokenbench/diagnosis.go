@@ -18,6 +18,7 @@ import (
 // The diagnostic report records what was observable, never prompt text,
 // reasoning, file contents, command lines or account identifiers.
 type turnEvidence struct {
+	ToolBytes         int                  `json:"toolBytes,omitempty"`
 	Turn              int                  `json:"turn"`
 	Reopened          bool                 `json:"reopened"`
 	Status            string               `json:"status"`
@@ -138,6 +139,9 @@ func (t *trialTrace) observeTranscript(saved core.Session, execution string) err
 			call, ok := calls[entry.CallEntryID]
 			if !ok || v.Status == model.ToolCallSkipped {
 				continue
+			}
+			if v.Output.Text != nil {
+				t.turn.ToolBytes += len(*v.Output.Text)
 			}
 			if v.Output.Text != nil && strings.Contains(*v.Output.Text, revisedFee) {
 				t.turn.EvidenceReturned = true

@@ -695,6 +695,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     .some(profile => profile && !models.some(option => option.profile === profile))
   const activeRole = planMode ? activeSession?.roles?.planning : activeSession?.roles?.execution
   const selectedModel = activeRole?.profile || sessionModelProfile
+  const effectiveEffort = (runtime.task.modelProfile ? runtime.task.reasoningEffort : activeRole ? activeRole.effort : activeSession?.settings.reasoningEffort) || ''
   const taskIsRunning = runtime.task.status === 'running'
   const taskIsQueued = runtime.task.status === 'queued'
   const taskIsPaused = runtime.task.status === 'paused'
@@ -705,10 +706,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setEditResendConfirmation(null)
     setSelectedAgentId('')
   }, [activeSessionId])
-  const modelOption = models.find((option) => option.profile === selectedModel)
+  const modelOption = models.find((option) => option.profile === (runtime.task.modelProfile || selectedModel))
   const usageMetrics = useMemo(
-    () => deriveSessionUsageMetrics({ session: activeSession, runtime, modelOption, liveContext: liveContextOverride }),
-    [activeSession, runtime, modelOption, liveContextOverride],
+    () => deriveSessionUsageMetrics({ session: activeSession, runtime, modelOption, role: activeRole, liveContext: liveContextOverride }),
+    [activeSession, runtime, modelOption, activeRole, liveContextOverride],
   )
 
   const terminalTarget = useMemo<TerminalTarget | null>(() => {
@@ -2711,9 +2712,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (await changeModel(args)) setInfo(`Model set to ${args}.`)
         return
       case '/effort': {
+        if (args && activeRole) { setActionError(t('Edit role effort in the TUI with /orchestrator.')); return }
         const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
         if (!args) {
-          setSlashNotice(`Current reasoning effort: \`${activeSession?.settings.reasoningEffort || 'default'}\`\n\nAvailable: ${levels.map((l) => `\`${l}\``).join(', ')}`)
+          setSlashNotice(`Current reasoning effort: \`${effectiveEffort || 'default'}\`\n\nAvailable: ${levels.map((l) => `\`${l}\``).join(', ')}`)
           return
         }
         const normalized = args.toLowerCase()
@@ -2776,7 +2778,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         const m = usageMetrics
         setSlashNotice([
           `**Session** \`${activeSessionId}\``,
-          `- **Model**: \`${selectedModel || '-'}\` (${activeSession?.settings.reasoningEffort || 'default'})`,
+          `- **Model**: \`${runtime.task.model || modelOption?.model || selectedModel || '-'}\` (${effectiveEffort || 'default'})`,
           `- **Task**: \`${runtime.task.status}\` · **Queued**: ${runtime.queue.length}`,
           m.hasUsage ? `- **Tokens**: ${formatTokenCount(m.input)} in / ${formatTokenCount(m.output)} out · cached ${formatCachedInput(m.cached, m.cachePct)} · ${formatTokenCount(m.total)} total` : '',
           m.hasUsage && m.contextWindow > 0 ? `- **Context**: ${formatTokenCount(m.usedContext)} / ${formatTokenCount(m.contextWindow)} (${m.contextPct}%)` : '',
@@ -4377,7 +4379,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           </div>
           <div className="composer-actions flex min-w-0 items-center gap-[5px] sm:gap-1.5">
             {(() => {
-              const currentEffort = (activeRole ? activeRole.effort : activeSession?.settings.reasoningEffort) || ''
+              const currentEffort = effectiveEffort
               const effortInfo = effortDisplayInfo(currentEffort)
               const isMaxEffort = models.length > 0 && Boolean(selectedModel) && effortInfo.isMax
               return (
@@ -4514,7 +4516,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <button
               type="button"
               className="telemetry-chip inline-flex min-h-[22px] cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 py-0.5 font-mono text-[11.5px] tabular-nums text-ink-muted transition-[background,color] duration-120 hover:bg-hover hover:text-ink"
-              title={`${t('input')} ${usageMetrics.input.toLocaleString()} · ${t('output')} ${usageMetrics.output.toLocaleString()} · ${t('Cache')} ${usageMetrics.cachePct === null ? '—' : usageMetrics.cached.toLocaleString()} · ${t('Total')} ${usageMetrics.total.toLocaleString()} · ${t('Context usage')} ${usageMetrics.usedContext.toLocaleString()} / ${usageMetrics.contextWindow.toLocaleString()}`}
+              title={`${runtime.task.model || modelOption?.model || selectedModel} · ${t('output')} ≤ ${usageMetrics.outputLimit ? usageMetrics.outputLimit.toLocaleString() : 'Auto'} · ${t('input')} ${usageMetrics.input.toLocaleString()} · ${t('output')} ${usageMetrics.output.toLocaleString()} · ${t('Cache')} ${usageMetrics.cachePct === null ? '—' : usageMetrics.cached.toLocaleString()} · ${t('Total')} ${usageMetrics.total.toLocaleString()} · ${t('Context usage')} ${usageMetrics.usedContext.toLocaleString()} / ${usageMetrics.contextWindow.toLocaleString()}`}
               onClick={() => openHarnessTab('context')}
             >
               <span>
@@ -4979,7 +4981,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             setSettingsOpen(true)
           }}
           onChangeReasoningEffort={(effort) => void changeSettings({ reasoningEffort: effort })}
-          liveContext={liveContextOverride}
+          activeRole={activeRole}
+          metrics={usageMetrics}
           terminalTarget={terminalTarget}
           permissionMode={permissionMode}
           allowedPermissionModes={allowedPermissionModes}

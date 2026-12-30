@@ -15,6 +15,7 @@ import (
 )
 
 type benchmarkReport struct {
+	Rows           []*replayRow `json:"rows,omitempty"`
 	Scenario       string       `json:"scenario,omitempty"`
 	PruneFirst     bool         `json:"pruneFirst,omitempty"`
 	Paired         bool         `json:"paired,omitempty"`
@@ -100,6 +101,12 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 	}
 	if baseline.Version != reportVersion || candidate.Version != reportVersion {
 		return errors.New("unsupported tokenbench report version")
+	}
+	if baseline.Scenario == "overview" || candidate.Scenario == "overview" {
+		return compareOverview(baseline, candidate, output)
+	}
+	if baseline.Suite == "replay" && candidate.Suite == "replay" {
+		return compareReplays(baseline, candidate, output)
 	}
 	if !baseline.matches(candidate) {
 		return errors.New("baseline and candidate must share the same suite, fixtures, provider, model, settings and budget")

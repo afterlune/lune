@@ -811,11 +811,11 @@ func TestMeasuredOutputCap(t *testing.T) {
 		first.Usage.InputTokens = 5000
 		req := &measuringRequester{}
 		req.responses = []*model.Response{first, subagentTextResponse("done")}
-		a, err := NewWithOptions(req, registry, AgentOptions{Provider: "test", Model: "test", MaxOutputTokens: 6000})
+		a, err := NewWithOptions(req, registry, AgentOptions{Provider: "test", Model: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := a.startTestTurn(t.Context(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first", ContextWindow: 8192}, newTestStore(), Options{})
+		result, err := a.startTestTurn(t.Context(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first", ContextWindow: 8192, MaxOutputTokens: 6000}, newTestStore(), Options{})
 		if err != nil || result.Final == nil || len(req.requests) != 2 {
 			t.Fatal(err, len(req.requests))
 		}

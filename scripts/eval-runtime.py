@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 CASES = {
+    "extensions/subagent": ["RoleModelLimitsDoNotInheritSingleModel"],
     "internal/a2a": ["ExistingSessionPermissionCeiling","RepliesStayBoundToTheirWait","DurableTaskResumesQuestionAfterCoreRestart"],
     "internal/modelruntime": ["EstimateRawPortableItems"],
     "internal/modelauth": ["SelectedChatGPTRequiresOneAvailableSelection", "SelectedChatGPTRetriesOnlyLostCatalogRead"],
@@ -26,7 +27,7 @@ CASES = {
     "adapters/model": ["PortableRejectsIncompleteBatches"],
     "adapters/model/responses": ["ResponsesReplayScopesReusedIDsToCompletedPairs", "ResponsesDoesNotRepairOverlappingCalls"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
-    "internal/bootstrap": ["WithdrawnPlanCannotBeImplemented", "RecoveredCommandEvidence", "DiagnosisUsesRetainedCommandEvidence", "CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
+    "internal/bootstrap": ["PlanExtensionStateSurvivesPauseAndRestart", "WithdrawnPlanCannotBeImplemented", "RecoveredCommandEvidence", "DiagnosisUsesRetainedCommandEvidence", "CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
         "SubagentReceipts", "RebindSessionReopensCodingToolsetAndClearsAuthorizations", "CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",

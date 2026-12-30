@@ -12,6 +12,7 @@ import (
 )
 
 type usageObservation struct {
+	outputLimit             int64
 	prefix                  cachewire.Prefix
 	failed                  bool
 	usage                   model.ResponseUsage
@@ -121,6 +122,9 @@ func (r *usageTrackingRequester) observeUsage(ctx context.Context, request model
 	// An attempted request is still evidence when the connection dies
 	// before usage arrives. It cannot settle a reservation.
 	o := usageObservation{modelName: r.modelName, prefix: cachewire.FromContext(ctx), failed: err != nil || !response.Complete()}
+	if request.MaxOutputTokens != nil {
+		o.outputLimit = *request.MaxOutputTokens
+	}
 	if response != nil {
 		o.usage = response.Usage
 	}

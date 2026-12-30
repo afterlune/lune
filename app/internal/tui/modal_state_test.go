@@ -28,6 +28,14 @@ func TestModalStateKeepsOneOverlay(t *testing.T) {
 		{modalProcess, func() { m.modals.process.open = true }},
 		{modalToolPager, func() { m.modals.toolPager.open = true }},
 		{modalDiff, func() { m.modals.diff.open = true }},
+		{modalTitle, func() { m.modals.title = &titleModalState{} }},
+		{modalExport, func() { m.modals.export = &exportModalState{} }},
+		{modalGoal, func() { m.modals.goal = &goalModalState{} }},
+		{modalToolchains, func() { m.modals.toolchains = &toolchainsModalState{} }},
+		{modalInspector, func() { m.modals.inspector = &inspectorModalState{} }},
+		{modalHelp, func() { m.modals.help = &helpModalState{} }},
+		{modalMemory, func() { m.modals.memory = &memoryModalState{} }},
+		{modalQueue, func() { m.modals.queue = &queueModalState{} }},
 	}
 
 	for i, opener := range openers {

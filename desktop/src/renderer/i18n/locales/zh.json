@@ -1,4 +1,7 @@
 {
+  "Edit role effort in the TUI with /orchestrator.": "请在终端界面中使用 /orchestrator 修改角色思考强度。",
+  "Last request": "上次请求",
+  "Output limit": "输出上限",
   "No queued tasks": "没有排队任务",
   "No active commands": "没有活动命令",
   "Task could not be paused": "未能暂停当前任务",

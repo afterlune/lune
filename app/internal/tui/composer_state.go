@@ -37,6 +37,7 @@ type composerState struct {
 	selecting             bool
 	composerSelecting     bool
 	workingSelecting      bool
+	draggingSlider        *sliderDragState
 	selectStartX          int
 	selectStartY          int
 	selectEndX            int

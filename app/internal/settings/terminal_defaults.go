@@ -49,3 +49,17 @@ func ApplyModelProfile(ctx context.Context, client sessionSettingsClient, sessio
 		return subagent.SelectModel(s, profile)
 	})
 }
+
+// ApplyModelAndBudget atomically updates the selected model and context/output/compaction overrides.
+func ApplyModelAndBudget(ctx context.Context, client sessionSettingsClient, sessionID, profile string, contextWindow, maxOutputTokens *int64, autoCompact *bool, autoCompactThreshold *float64) (core.SessionSettings, error) {
+	return client.ModifySessionSettings(ctx, sessionID, func(s *core.SessionSettings) error {
+		if err := subagent.SelectModel(s, profile); err != nil {
+			return err
+		}
+		s.ContextWindow = cloneInt64Ptr(contextWindow)
+		s.MaxOutputTokens = cloneInt64Ptr(maxOutputTokens)
+		s.AutoCompact = cloneBoolPtr(autoCompact)
+		s.AutoCompactThreshold = cloneFloat64Ptr(autoCompactThreshold)
+		return nil
+	})
+}

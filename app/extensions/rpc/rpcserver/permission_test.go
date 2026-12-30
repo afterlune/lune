@@ -397,16 +397,16 @@ func TestInteractiveWorkspacePreference(t *testing.T) {
 		decodeResult(t, target.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "settings": fields}), &result)
 		return result
 	}
-	patch("first", map[string]any{"contextWindow": 64000, "autoCompact": false})
+	patch("first", map[string]any{"contextWindow": 64000, "maxOutputTokens": 4096, "autoCompact": false})
 	after := patch("other", map[string]any{"reasoningEffort": ""})
-	if after.Settings.ModelProfile != "primary" || after.Settings.ReasoningEffort != "" || after.Settings.AutoCompact == nil || *after.Settings.AutoCompact || after.Settings.ContextWindow == nil || *after.Settings.ContextWindow != 64000 || stringValue(after.Settings.PermissionMode) != "read-only" {
+	if after.Settings.MaxOutputTokens == nil || *after.Settings.MaxOutputTokens != 4096 || after.Settings.ModelProfile != "primary" || after.Settings.ReasoningEffort != "" || after.Settings.AutoCompact == nil || *after.Settings.AutoCompact || after.Settings.ContextWindow == nil || *after.Settings.ContextWindow != 64000 || stringValue(after.Settings.PermissionMode) != "read-only" {
 		t.Fatal("partial edit lost other settings", after.Settings)
 	}
 	if reply := rpc.call(t, "session.setSettings", map[string]any{"sessionId": draft.ID, "settings": map[string]any{"permissionMode": "full-access", "modelProfile": "other"}}); reply.Error == nil {
 		t.Fatal("exceeded ceiling")
 	}
-	after = patch("first", map[string]any{"contextWindow": nil})
-	if after.Settings.ContextWindow != nil || after.Settings.ModelProfile != "primary" || after.Settings.AutoCompact == nil {
+	after = patch("first", map[string]any{"contextWindow": nil, "maxOutputTokens": nil})
+	if after.Settings.MaxOutputTokens != nil || after.Settings.ContextWindow != nil || after.Settings.ModelProfile != "primary" || after.Settings.AutoCompact == nil {
 		t.Fatal("invalid reset or partial unauthorized update")
 	}
 

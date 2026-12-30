@@ -249,3 +249,204 @@ func testPendingPlanReconnection(t *testing.T, ctx context.Context, m *tuiModel,
 		t.Fatal("replayed plan", err)
 	}
 }
+
+func TestOrchestratorRemembersLastRolesAcrossSessionsAndOverridesContextWindow(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	c, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
+		Workspace:        ws,
+		ModelConfig: &publicmodel.Config{
+			Providers: map[string]publicmodel.ProviderConfig{
+				"host": {Protocol: "responses", BaseURL: "https://example.invalid"},
+			},
+			Profiles: map[string]publicmodel.ModelProfile{
+				"plan": {Provider: "host", Model: "planner", ContextWindow: 1_000_000},
+				"work": {Provider: "host", Model: "executor", ContextWindow: 1_000_000},
+			},
+			DefaultProfile: "work",
+		},
+		SessionSettingsResolver: testTurnResolver(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+
+	store, err := settings.Open(filepath.Join(t.TempDir(), "preferences.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	planCtx, execCtx := int64(256_000), int64(2_000_000)
+	savedRoles := subagent.OrchestratorSettings{
+		Enabled:     true,
+		Planning:    subagent.RoleModel{Profile: "plan", Effort: "high", ContextWindow: &planCtx},
+		Execution:   subagent.RoleModel{Profile: "work", Effort: "medium", ContextWindow: &execCtx},
+		Subagent:    subagent.RoleModel{Profile: "work", Effort: "low"},
+		AutoExecute: true,
+	}
+	prefs, err := store.WorkspaceDefaults(ws, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SetRoles(subagent.OrchestratorSettings{}, savedRoles); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a single-model session whose explicit context window is 1M.
+	oneM := int64(1_000_000)
+	singleSession, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSessionSettings(ctx, singleSession.ID, core.SessionSettings{ModelProfile: "work", ContextWindow: &oneM}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newTUIModel(c, nil, "")
+	m.workspace = ws
+	m.settingsStore = store
+	if err := m.bindSessionRuntime(ctx, singleSession.ID); err != nil {
+		t.Fatal(err)
+	}
+	defer m.runtime.Close(ctx)
+
+	// Opening /orchestrator in the single-model session must seed from the remembered workspace roles.
+	m.handleSlashCommand("/orchestrator")
+	if m.orchestratorPicker == nil {
+		t.Fatal("expected orchestrator picker to open")
+	}
+	d := m.orchestratorPicker.draft
+	if d.Enabled {
+		t.Fatal("expected draft Enabled=false when session has orchestrator off")
+	}
+	if d.Planning.Profile != "plan" || d.Planning.ContextWindow == nil || *d.Planning.ContextWindow != planCtx ||
+		d.Execution.Profile != "work" || d.Execution.ContextWindow == nil || *d.Execution.ContextWindow != execCtx ||
+		!d.AutoExecute {
+		t.Fatalf("picker did not restore remembered orchestrator roles: %+v", d)
+	}
+
+	// Toggle AutoExecute off and save (enabling Orchestrator on this session).
+	m.handleOrchestratorKey("down")
+	m.handleOrchestratorKey("down")
+	m.handleOrchestratorKey("down")
+	m.handleOrchestratorKey("enter")
+	m.handleOrchestratorKey("ctrl+s")
+	if m.orchestratorPicker != nil {
+		t.Fatal("expected picker to close after save")
+	}
+	if !m.orchestrator.Enabled || m.orchestrator.AutoExecute {
+		t.Fatalf("expected Enabled=true and AutoExecute=false after toggle, got %+v", m.orchestrator)
+	}
+	if m.usage.contextWindow != execCtx {
+		t.Fatalf("execution context window = %d, want %d (upward override over 1M)", m.usage.contextWindow, execCtx)
+	}
+
+	// applyUsageSnapshot with a prior 1M usage record must not clobber the role's 2M window.
+	sess, err := c.GetSession(ctx, singleSession.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.UsageRequests = []core.UsageRecord{{AgentID: "lead", Purpose: core.UsagePurposeMain, ContextWindow: 1_000_000}}
+	m.applyUsageSnapshot(sess)
+	if m.usage.contextWindow != execCtx {
+		t.Fatalf("applyUsageSnapshot overwrote role context window: got %d, want %d", m.usage.contextWindow, execCtx)
+	}
+
+	// Switching to Plan mode displays Planning role's 256K window; switching back restores 2M.
+	m.togglePlanMode()
+	if m.usage.contextWindow != planCtx {
+		t.Fatalf("plan-mode context window = %d, want %d", m.usage.contextWindow, planCtx)
+	}
+	m.togglePlanMode()
+	if m.usage.contextWindow != execCtx {
+		t.Fatalf("execution-mode context window = %d, want %d", m.usage.contextWindow, execCtx)
+	}
+
+	// Verify workspace preference retained the updated AutoExecute=false as well.
+	last, err := store.LastSessionSettings(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last.Orchestrator.AutoExecute {
+		t.Fatalf("expected persisted workspace AutoExecute=false, got %+v", last.Orchestrator)
+	}
+}
+
+func TestOrchestratorModelPickFillsAndAutoUsesBuiltInContextWindow(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	c, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
+		Workspace:        ws,
+		ModelConfig: &publicmodel.Config{
+			Providers: map[string]publicmodel.ProviderConfig{
+				"host": {Protocol: "responses", BaseURL: "https://example.invalid"},
+			},
+			Profiles: map[string]publicmodel.ModelProfile{
+				"big":   {Provider: "host", Model: "big-model", ContextWindow: 1_000_000},
+				"small": {Provider: "host", Model: "small-model", ContextWindow: 272_000},
+			},
+			DefaultProfile: "big",
+		},
+		SessionSettingsResolver: testTurnResolver(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+
+	oneM := int64(1_000_000)
+	sess, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSessionSettings(ctx, sess.ID, core.SessionSettings{ModelProfile: "big", ContextWindow: &oneM}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newTUIModel(c, nil, "")
+	m.workspace = ws
+	if err := m.bindSessionRuntime(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	defer m.runtime.Close(ctx)
+
+	m.handleSlashCommand("/orchestrator")
+	p := m.orchestratorPicker
+	if p == nil {
+		t.Fatal("expected orchestrator picker")
+	}
+	// Switch Execution role model from "big" (1M) to "small" (272K).
+	p.row, p.field = orchestratorRowExecution, orchestratorFieldModel
+	m.handleOrchestratorKey("enter") // open model sub-picker
+	for i := 0; i < len(p.picker.rows()); i++ {
+		if opt, ok := p.picker.highlightedOption(); ok && opt.Profile == "small" {
+			break
+		}
+		m.handleOrchestratorKey("down")
+	}
+	m.handleOrchestratorKey("enter") // pick "small"
+	if p.draft.Execution.ContextWindow != nil {
+		t.Fatalf("picking small model should keep Auto, got %v", p.draft.Execution.ContextWindow)
+	}
+	// Reset Context to Auto (nil) -> table label, slider default, and saved usage window must still be 272K (not 1M).
+	p.field = orchestratorFieldContext
+	m.handleOrchestratorKey("r")
+	if p.draft.Execution.ContextWindow != nil {
+		t.Fatalf("expected r to reset role ContextWindow to nil, got %v", p.draft.Execution.ContextWindow)
+	}
+	if label, muted := p.contextLabel(p.draft.Execution); label != "272K" || !muted {
+		t.Fatalf("Auto label for small model = (%q, muted=%v), want (\"272K\", true)", label, muted)
+	}
+	spec, ok := p.textSliderSpec()
+	if !ok || spec.DefaultValue != 272_000 {
+		t.Fatalf("slider Auto default for small model = %+v ok=%v, want DefaultValue=272000", spec, ok)
+	}
+	m.handleOrchestratorKey("ctrl+s")
+	if m.usage.contextWindow != 272_000 {
+		t.Fatalf("saved Auto execution context window = %d, want 272000 (not stale 1M)", m.usage.contextWindow)
+	}
+}

@@ -112,6 +112,9 @@ func benchmarkProject(path, name string) (core.ProjectConfig, error) {
 }
 
 func selectedScenarios(id string) ([]scenario, error) {
+	if id == "overview" {
+		return []scenario{overviewScenario()}, nil
+	}
 	tasks := longScenarios()
 	if id == "" {
 		return tasks, nil
@@ -166,6 +169,9 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 	profile = project.Models.DefaultProfile
 	m := project.Models.Profiles[profile]
 	p := project.Models.Providers[m.Provider]
+	if opts.scenario == "overview" && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < 24576) {
+		return longSuite{}, errors.New("overview requires local compaction and a 24576 token window")
+	}
 	if slices.ContainsFunc(tasks, scenario.pressure) && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < pressureWindow) {
 		return longSuite{}, errors.New("pressure trials require local compaction and a sufficient model window")
 	}
@@ -190,6 +196,7 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 		return longSuite{}, err
 	}
 	runner := fmt.Sprintf("%x", digest.Sum(nil))
+	build := runner
 	if opts.oauthHelper != "" {
 		helper, err := os.Open(opts.oauthHelper)
 		if err != nil {
@@ -200,6 +207,9 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 			return longSuite{}, err
 		}
 		runner = fmt.Sprintf("%x", digest.Sum(nil))
+	}
+	if opts.scenario == "overview" {
+		runner = build
 	}
 	if report.Scenario != "" || opts.oauthHelper != "" {
 		// Never pool runs from different logins or native helper builds.
@@ -303,6 +313,12 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 
 func (s longSuite) settings(task scenario) core.SessionSettings {
 	settings := core.SessionSettings{ModelProfile: s.report.Profile, PermissionMode: string(core.PermissionWorkspace), ReasoningEffort: s.report.Reasoning}
+	if task.ID == "overview" {
+		settings.ContextWindow = new(int64(24576))
+		settings.ReserveOutputTokens = new(int64(2048))
+		settings.AutoCompact = new(true)
+		settings.AutoCompactThreshold = new(0.4)
+	}
 	if task.pressure() {
 		window, reserve, ratio, auto := pressureWindow, pressureReserve, pressureThreshold, true
 		settings.ContextWindow, settings.ReserveOutputTokens, settings.AutoCompactThreshold, settings.AutoCompact = &window, &reserve, &ratio, &auto
@@ -331,6 +347,11 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 	}
 	if err := installFiles(e.workspace, task.Files); err != nil {
 		return c, err
+	}
+	if task.ID == "overview" {
+		if err := initOverview(ctx, e.workspace); err != nil {
+			return c, err
+		}
 	}
 	e.tests = newTestRuns(task)
 	state := filepath.Join(dir, "state")
@@ -451,6 +472,14 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 			c.ErrorType = "unverified_or_exhausted_budget"
 			break
 		}
+		if task.ID == "overview" {
+			correct := strings.TrimSpace(finalText(result.Response)) == step.Want && overviewIntact(e.workspace, task)
+			if index == 0 {
+				correct = correct && len(c.Attempts) == 1
+			}
+			c.Checks = append(c.Checks, checkResult{Description: fmt.Sprintf("turn %d exact answer and intact source", index+1), Passed: correct})
+			continue
+		}
 		files, valid := submission(e.workspace, task)
 		if valid {
 			e.tests.submitted[result.ExecutionID] = fingerprint(files)
@@ -474,6 +503,10 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 	}
 	if c.ErrorType == "" {
 		c.Status = "completed"
+	}
+	if task.ID == "overview" {
+		c.Checks = append(c.Checks, checkResult{Description: "compacted before final answer", Passed: c.Compactions > 0 && c.Turns == len(task.Turns)})
+		return c, nil
 	}
 	c.Checks = append(c.Checks, checkResult{Description: commandCheck, Passed: c.Turns == len(task.Turns) && c.VerifiedTurns == c.Turns})
 	if task.pressure() {

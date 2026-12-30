@@ -116,6 +116,22 @@ func (m *tuiModel) overlaySection(contentWidth int) (string, int) {
 		view = renderToolPagerModal(m, contentWidth)
 	case active == modalDiff:
 		view = renderDiffModal(m, contentWidth)
+	case active == modalTitle:
+		view = renderTitleModal(m, contentWidth)
+	case active == modalExport:
+		view = renderExportModal(m, contentWidth)
+	case active == modalGoal:
+		view = renderGoalModal(m, contentWidth)
+	case active == modalToolchains:
+		view = renderToolchainsModal(m, contentWidth)
+	case active == modalInspector:
+		view = renderInspectorModal(m, contentWidth)
+	case active == modalHelp:
+		view = renderHelpModal(m, contentWidth)
+	case active == modalMemory:
+		view = renderMemoryModal(m, contentWidth)
+	case active == modalQueue:
+		view = renderQueueModal(m, contentWidth)
 	case m.activeCardKind() != cardNone:
 		switch m.activeCardKind() {
 		case cardRecovery:

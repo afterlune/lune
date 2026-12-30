@@ -515,6 +515,147 @@ pre {
 		targetPath, formatTokens(int64(len(content))), userTurns, toolCount), nil
 }
 
+type exportFormatOption struct {
+	key string
+	ext string
+	lbl string
+}
+
+var exportFormatOptions = []exportFormatOption{
+	{key: "md", ext: ".md", lbl: "Markdown"},
+	{key: "html", ext: ".html", lbl: "HTML"},
+	{key: "jsonl", ext: ".jsonl", lbl: "JSONL"},
+}
+
+type exportModalState struct {
+	formatIndex int
+	customPath  string
+	editingPath bool
+	previewBase string
+}
+
+func (p *exportModalState) resolvedArg() string {
+	opt := exportFormatOptions[clamp(p.formatIndex, 0, len(exportFormatOptions)-1)]
+	if trimmed := strings.TrimSpace(p.customPath); trimmed != "" {
+		return opt.key + " " + trimmed
+	}
+	return opt.key
+}
+
+func (p *exportModalState) previewPath() string {
+	if trimmed := strings.TrimSpace(p.customPath); trimmed != "" {
+		return trimmed
+	}
+	opt := exportFormatOptions[clamp(p.formatIndex, 0, len(exportFormatOptions)-1)]
+	return p.previewBase + opt.ext
+}
+
+func (m *tuiModel) openExportModal() (tea.Model, tea.Cmd) {
+	shortID := m.sessionID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	if shortID == "" {
+		shortID = "current"
+	}
+	base := filepath.Join(exportDirectory, fmt.Sprintf("export-%s-%s", shortID, time.Now().Format("20060102-150405")))
+	m.modals.open()
+	m.modals.export = &exportModalState{previewBase: base}
+	m.input.autocompleteOpen = false
+	m.updateLayout()
+	return m, nil
+}
+
+func (m *tuiModel) startExport(targetPath string) (tea.Model, tea.Cmd) {
+	snapshot := m.snapshotForExport()
+	return m, func() tea.Msg {
+		text, err := snapshot.exportTranscript(targetPath)
+		return exportResultMsg{text: text, err: err}
+	}
+}
+
+func (m *tuiModel) handleExportModalKeyPress(msg tea.KeyPressMsg, keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.export
+	if p == nil {
+		return m, nil
+	}
+	if p.editingPath {
+		switch keyStr {
+		case "esc":
+			if p.customPath != "" {
+				p.editingPath = false
+			} else {
+				m.modals.export = nil
+			}
+			m.updateLayout()
+			return m, nil
+		case "tab":
+			p.editingPath = false
+			m.updateLayout()
+			return m, nil
+		case "enter":
+			arg := p.resolvedArg()
+			m.modals.export = nil
+			m.updateLayout()
+			return m.startExport(arg)
+		case "ctrl+u":
+			p.customPath = ""
+			m.updateLayout()
+			return m, nil
+		case "backspace":
+			if len(p.customPath) > 0 {
+				runes := []rune(p.customPath)
+				p.customPath = string(runes[:len(runes)-1])
+				m.updateLayout()
+			}
+			return m, nil
+		default:
+			text := msg.Key().Text
+			if text == "" && msg.Key().Code >= ' ' && msg.Key().Code <= '~' && msg.Key().Mod == 0 {
+				text = string(msg.Key().Code)
+			}
+			if text != "" {
+				p.customPath += cleanToolInline(text)
+				m.updateLayout()
+			}
+			return m, nil
+		}
+	}
+
+	switch strings.ToLower(keyStr) {
+	case "esc", "q":
+		m.modals.export = nil
+		m.updateLayout()
+		return m, nil
+	case "left", "h":
+		p.formatIndex = max(0, p.formatIndex-1)
+		m.updateLayout()
+		return m, nil
+	case "right", "l":
+		p.formatIndex = min(len(exportFormatOptions)-1, p.formatIndex+1)
+		m.updateLayout()
+		return m, nil
+	case "1", "2", "3":
+		idx := int(keyStr[0] - '1')
+		if idx >= 0 && idx < len(exportFormatOptions) {
+			p.formatIndex = idx
+			m.updateLayout()
+		}
+		return m, nil
+	case "tab":
+		p.editingPath = true
+		m.updateLayout()
+		return m, nil
+	case "enter":
+		arg := p.resolvedArg()
+		m.modals.export = nil
+		m.updateLayout()
+		return m.startExport(arg)
+	default:
+		return m, nil
+	}
+}
+
 // handleExportCommand starts the transcript export. Rendering and the file write
 // run in a command so a large transcript cannot stall the interface.
 func (m *tuiModel) handleExportCommand(parts []string) (tea.Model, tea.Cmd) {
@@ -522,15 +663,11 @@ func (m *tuiModel) handleExportCommand(parts []string) (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Transcript export is unavailable while a task is running or queued.")
 		return m, nil
 	}
-	targetPath := ""
-	if len(parts) > 1 {
-		targetPath = strings.TrimSpace(strings.Join(parts[1:], " "))
+	if len(parts) == 1 {
+		return m.openExportModal()
 	}
-	snapshot := m.snapshotForExport()
-	return m, func() tea.Msg {
-		text, err := snapshot.exportTranscript(targetPath)
-		return exportResultMsg{text: text, err: err}
-	}
+	targetPath := strings.TrimSpace(strings.Join(parts[1:], " "))
+	return m.startExport(targetPath)
 }
 
 // handleExportResult reports the export outcome written by the export command.

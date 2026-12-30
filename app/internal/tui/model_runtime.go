@@ -11,6 +11,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
 // bindSessionRuntime loads a complete replacement snapshot before switching session state.
@@ -56,6 +57,12 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 	m.sessionID = sessionID
 	m.currentModel = m.client.ModelForSession(ctx, sessionID)
 	m.applySessionView(snapshot)
+	// Remember the last opened non-analysis session so /new inherits its preferences
+	// (never permissions).
+	if snapshot.Session.Analysis == nil {
+		savedSettings := snapshot.Session.Settings
+		m.remember(func(p settings.WorkspaceDefaults) error { return p.RememberSession(savedSettings) })
+	}
 	m.updateLayout()
 	return nil
 }
@@ -129,12 +136,13 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 
 	last, hasLast := latestLeadUsageRecord(saved.UsageRequests)
 	if hasLast {
+		resolved := m.resolvedWindow(saved.Settings)
 		window := int64(0)
 		switch {
 		case m.run.processing && m.run.taskSnapshot.ContextWindow > 0:
 			window = m.run.taskSnapshot.ContextWindow
-		case saved.Settings.ContextWindow != nil && *saved.Settings.ContextWindow > 0:
-			window = *saved.Settings.ContextWindow
+		case resolved > 0:
+			window = resolved
 		default:
 			window = last.ContextWindow
 		}
@@ -193,6 +201,11 @@ func (m *tuiModel) draftSettings() (core.SessionSettings, error) {
 	}
 	next.ReasoningEffort = m.reasoningEffort
 	next.FastMode = m.fastMode
+	next.ContextWindow = cloneInt64Ptr(m.sessionContextWindow)
+	next.MaxOutputTokens = cloneInt64Ptr(m.sessionMaxOutputTokens)
+	next.ReserveOutputTokens = cloneInt64Ptr(m.sessionReserveOutput)
+	next.AutoCompact = cloneBoolPtr(m.sessionAutoCompact)
+	next.AutoCompactThreshold = cloneFloat64Ptr(m.sessionAutoCompactThreshold)
 	if m.pendingPlanPermission != "" {
 		var err error
 		next.Extensions, err = workflowplan.SetPreferredPermissionMode(next.Extensions, m.pendingPlanPermission)

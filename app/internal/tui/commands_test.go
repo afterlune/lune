@@ -24,14 +24,14 @@ import (
 func TestTitleCommand(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
 
-	// 1. Inspect initial title (should be untitled or none)
+	// 1. Bare /title opens interactive title editor modal
 	m.handleSlashCommand("/title")
-	lastSys := m.entries[len(m.entries)-1].Text
-	if !strings.Contains(lastSys, "Current session title") {
-		t.Errorf("expected current session title message, got: %s", lastSys)
+	if m.modals.title == nil {
+		t.Fatal("expected /title to open interactive title editor modal")
 	}
+	m.modals.close()
 
-	// 2. Set new title
+	// 2. Set new title directly with argument
 	m.handleSlashCommand("/title Refactor Architecture")
 	if m.sessionTitle != "Refactor Architecture" {
 		t.Errorf("expected sessionTitle to be 'Refactor Architecture', got: %s", m.sessionTitle)
@@ -441,7 +441,10 @@ func TestContextCommand(t *testing.T) {
 	m.usage.estimatedInputTokens = 12000
 
 	m.handleSlashCommand("/context")
-	lastEntry := m.entries[len(m.entries)-1].Text
+	if m.modals.inspector == nil || m.modals.inspector.tab != 1 {
+		t.Fatalf("expected /context to open inspector modal on Context tab, got %+v", m.modals.inspector)
+	}
+	lastEntry := m.inspectorTabText(m.modals.inspector.tab)
 
 	if !strings.Contains(lastEntry, "Context Status & Diagnostics") {
 		t.Errorf("expected Context Status title, got: %s", lastEntry)
@@ -458,6 +461,7 @@ func TestContextCommand(t *testing.T) {
 	if !strings.Contains(lastEntry, "Session Commands:") {
 		t.Errorf("expected Session Commands in context diagnostics, got: %s", lastEntry)
 	}
+	m.modals.close()
 }
 
 func TestContextDiagnosticsShowsLastPromptCacheBreakdown(t *testing.T) {
@@ -886,6 +890,12 @@ func TestToolchainsCommand(t *testing.T) {
 	m.toolchains = &fakeToolchainController{}
 
 	m.handleSlashCommand("/toolchains")
+	if m.modals.toolchains == nil {
+		t.Fatal("expected bare /toolchains to open interactive toolchains modal")
+	}
+	m.modals.close()
+
+	m.handleSlashCommand("/toolchains list")
 	last := m.entries[len(m.entries)-1].Text
 	if !strings.Contains(last, "toolchains") {
 		t.Errorf("expected toolchains output, got: %s", last)

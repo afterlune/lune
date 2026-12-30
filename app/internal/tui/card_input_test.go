@@ -29,12 +29,12 @@ func TestInteractionCardsLetComposerCommandsThrough(t *testing.T) {
 			if got := m.input.composer.Value(); got != "/status" {
 				t.Fatalf("composer = %q, want /status", got)
 			}
-			before := len(m.entries)
 			m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
-			if m.input.composer.Value() != "" || len(m.entries) <= before {
+			if m.input.composer.Value() != "" || m.modals.inspector == nil {
 				t.Fatal("Enter did not dispatch the composer command")
 			}
-			if m.activeCardKind() != kind || m.run.processing {
+			m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEscape})
+			if m.modals.inspector != nil || m.activeCardKind() != kind || m.run.processing {
 				t.Fatal("Enter activated or resolved the interaction instead of /status")
 			}
 		})

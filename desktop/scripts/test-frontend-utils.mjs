@@ -975,3 +975,15 @@ test('a late lookup cannot undo confirmation from a retry', async () => {
   await pending
   assert.deepEqual(recovery.snapshot(), [])
 })
+
+test('role budgets are independent of prior requests and the single model', () => {
+  const session = { settings: { contextWindow: 1000000, maxOutputTokens: 32000 },
+    usageRequests: [{ purpose: 'main', agent_id: 'lead', context_window: 1000000, model_profile: 'old', usage: { input_tokens: 50 } }] }
+  const modelOption = { profile: 'new', contextWindow: 272000, maxOutputTokens: 16000 }
+  const read = (role, task = {}) => deriveSessionUsageMetrics({ session, role, runtime: { task }, modelOption })
+  assert.equal(read({}).contextWindow, 272000)
+  assert.equal(read({}).outputLimit, 16000)
+  assert.equal(read({ max_output_tokens: 2048 }).outputLimit, 2048)
+  assert.equal(read({}, { contextWindow: 32000 }).contextWindow, 32000)
+  assert.equal(read(undefined).outputLimit, 32000)
+})

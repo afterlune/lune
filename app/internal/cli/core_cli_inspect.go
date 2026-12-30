@@ -133,27 +133,50 @@ func handleCoreCLIToolchains(workspace string, opts LaunchOptions, line string, 
 	}
 }
 
-func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMode bool, stdout io.Writer) {
+func cliModelView(client cliCore, id, title string, planning bool) (core.Session, string, string, bool) {
 	ctx := context.Background()
-	workspace := client.Workspace()
-	model := client.ModelForSession(ctx, sessionID)
-	mode := client.PermissionMode()
-	if sessionTitle == "" {
-		if s, err := client.GetSession(ctx, sessionID); err == nil && s.Title != "" {
-			sessionTitle = s.Title
-		} else {
-			sessionTitle = "<untitled>"
+	saved, err := client.GetSession(ctx, id)
+	if title == "" {
+		title = saved.Title
+	}
+	if title == "" {
+		title = "<untitled>"
+	}
+	if err == nil {
+		if roles, e := subagent.OrchestratorFromSession(saved.Settings); e == nil && roles.Enabled {
+			lead := roles.Lead(planning)
+			saved.Settings = subagent.RoleBudgetSettings(saved.Settings, lead)
+			saved.Settings.ModelProfile, saved.Settings.ReasoningEffort = lead.Profile, lead.Effort
+		}
+		if opt, ok := settings.FindProfile(client.ListModelProfiles(), saved.Settings.ModelProfile); ok {
+			return saved, opt.Model, title, true
 		}
 	}
+	return saved, client.ModelForSession(ctx, id), title, err == nil
+}
+
+func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMode bool, stdout io.Writer) {
+	workspace, mode := client.Workspace(), client.PermissionMode()
+	saved, model, sessionTitle, loaded := cliModelView(client, sessionID, sessionTitle, planMode)
 	fmt.Fprintf(stdout, "Session ID:  %s\n", sessionID)
 	fmt.Fprintf(stdout, "Title:       %s\n", sessionTitle)
 	fmt.Fprintf(stdout, "Model:       %s\n", model)
 	fmt.Fprintf(stdout, "Workspace:   %s\n", workspace)
 	fmt.Fprintf(stdout, "Permissions: %s (Plan mode: %v)\n", mode, planMode)
-	if saved, err := client.GetSession(ctx, sessionID); err == nil {
+	if loaded {
 		if o, err := subagent.OrchestratorFromSession(saved.Settings); err == nil && o.Enabled {
 			lead := o.Lead(planMode)
 			fmt.Fprintf(stdout, "Orchestrator: %s (%s)\n", cleanCLIInlineText(lead.Profile), settings.StoredEffort(lead.Effort))
+		}
+		if last, ok := latestMainUsage(saved); ok {
+			fmt.Fprintf(stdout, "Last request: %s", cleanCLIInlineText(last.Model))
+			if last.ContextWindow > 0 {
+				fmt.Fprintf(stdout, " · context %d", last.ContextWindow)
+			}
+			if last.MaxOutputTokens > 0 {
+				fmt.Fprintf(stdout, " · output limit %d", last.MaxOutputTokens)
+			}
+			fmt.Fprintln(stdout)
 		}
 		usage := saved.SessionUsage
 		fmt.Fprintf(stdout, "Session tokens: %d input (%s cached), %d output, %d total, %d model requests\n", usage.Input, cacheCountLabel(usage), usage.Output, usage.Total, usage.Requests)
@@ -252,17 +275,8 @@ func handleCoreCLISessions(client cliCore, currentSessionID, line string, stdout
 }
 
 func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMode bool, stdout io.Writer) {
-	ctx := context.Background()
-	workspace := client.Workspace()
-	model := client.ModelForSession(ctx, sessionID)
-	mode := client.PermissionMode()
-	if sessionTitle == "" {
-		if s, err := client.GetSession(ctx, sessionID); err == nil && s.Title != "" {
-			sessionTitle = s.Title
-		} else {
-			sessionTitle = "<untitled>"
-		}
-	}
+	workspace, mode := client.Workspace(), client.PermissionMode()
+	saved, model, sessionTitle, loaded := cliModelView(client, sessionID, sessionTitle, planMode)
 
 	fmt.Fprintln(stdout, "Context Status & Diagnostics")
 	fmt.Fprintln(stdout, "")
@@ -316,15 +330,14 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 	}
 
 	// Session token usage and the last model request's context budget.
-	if s, err := client.GetSession(ctx, sessionID); err == nil {
-		if o, orchErr := subagent.OrchestratorFromSession(s.Settings); orchErr == nil && o.Enabled {
-			role := o.Lead(planMode)
-			s.Settings.ModelProfile = role.Profile
-			if role.ContextWindow != nil && (s.Settings.ContextWindow == nil || *role.ContextWindow < *s.Settings.ContextWindow) {
-				s.Settings.ContextWindow = role.ContextWindow
+	if loaded {
+		s := saved
+		contextWindow := configuredContextWindow(client, s, model)
+		if opt, ok := settings.FindProfile(client.ListModelProfiles(), s.Settings.ModelProfile); ok {
+			if cap := s.Settings.OutputLimit(opt.MaxOutputTokens); cap > 0 {
+				fmt.Fprintf(stdout, "  Output limit: %d\n", cap)
 			}
 		}
-		contextWindow := configuredContextWindow(client, s, model)
 		if contextWindow > 0 {
 			fmt.Fprintf(stdout, "\nContext Window:\n  Configured:  %s tokens\n", compactCLITokens(contextWindow))
 		} else {
@@ -412,7 +425,7 @@ func normalizeCLIEffort(raw string) (string, bool) {
 	return "", false
 }
 
-func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr io.Writer) *core.SessionSettings {
+func handleCoreCLIEffort(client cliCore, sessionID, line string, planMode bool, stdout, stderr io.Writer) *core.SessionSettings {
 	fields := strings.Fields(line)
 	ctx := context.Background()
 	if len(fields) == 1 {
@@ -422,6 +435,9 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 			return nil
 		}
 		current := saved.Settings.ReasoningEffort
+		if roles, err := subagent.OrchestratorFromSession(saved.Settings); err == nil && roles.Enabled {
+			current = roles.Lead(planMode).Effort
+		}
 		if current == "" {
 			current = "auto"
 		}
@@ -434,7 +450,17 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 		fmt.Fprintf(stderr, "Invalid reasoning effort %q. Available levels: %s\n", fields[1], strings.Join(validCLIEffortLevels, ", "))
 		return nil
 	}
-	settings, err := client.ModifySessionSettings(ctx, sessionID, func(s *core.SessionSettings) error { s.ReasoningEffort = target; return nil })
+	settings, err := client.ModifySessionSettings(ctx, sessionID, func(s *core.SessionSettings) error {
+		roles, err := subagent.OrchestratorFromSession(*s)
+		if err != nil {
+			return err
+		}
+		if roles.Enabled {
+			return fmt.Errorf("change the active role effort with /orchestrator in the TUI")
+		}
+		s.ReasoningEffort = target
+		return nil
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: set reasoning effort: %v\n", err)
 		return nil

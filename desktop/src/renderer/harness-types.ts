@@ -86,6 +86,8 @@ export interface UsageRecord {
   usage?: ModelUsage
   estimated_input_tokens?: number
   available: boolean
+  max_output_tokens?: number
+  reasoning_effort?: string
   context_window?: number
   agent_id?: string
   purpose?: string
@@ -94,7 +96,7 @@ export interface UsageRecord {
   model?: string
 }
 
-type RoleChoice = { profile: string; effort?: string }
+export type RoleChoice = { profile: string; effort?: string; context_window?: number; max_output_tokens?: number }
 export interface SessionSummary {
   roles?: { planning: RoleChoice; execution: RoleChoice; subagent: RoleChoice }
   id: string
@@ -113,6 +115,8 @@ export interface SessionSummary {
     modelProfile: string
     reasoningEffort?: string
     permissionMode?: string
+    maxOutputTokens?: number
+    reserveOutputTokens?: number
     contextWindow?: number
     autoCompact?: boolean
     autoCompactThreshold?: number
@@ -129,6 +133,7 @@ export interface AnalysisMetadata {
 }
 
 export interface ModelOption {
+  maxOutputTokens?: number
   profile: string
   provider: string
   model: string
@@ -138,6 +143,8 @@ export interface ModelOption {
 }
 
 export interface TaskState {
+  maxOutputTokens?: number
+  reserveOutputTokens?: number
   goalId?: string
   goalRevision?: number
   automaticGoal?: boolean

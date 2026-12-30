@@ -5,7 +5,6 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/internal/settings"
 	"slices"
-	"strings"
 	"testing"
 
 	core "github.com/afterlune/lune/app/internal/host"
@@ -41,9 +40,15 @@ func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 		t.Fatal("Fast is suggested for DeepSeek")
 	}
 	m.handleSlashCommand("/help")
-	if strings.Contains(m.entries[len(m.entries)-1].Text, "/fast") {
-		t.Fatal("Fast is shown in help for DeepSeek")
+	if m.modals.help == nil {
+		t.Fatal("expected /help to open command palette")
 	}
+	for _, item := range m.modals.help.items {
+		if item.Name == "/fast" {
+			t.Fatal("Fast is shown in help for DeepSeek")
+		}
+	}
+	m.modals.close()
 	m.handleSlashCommand("/model gpt")
 	if !hasCompletion() {
 		t.Fatal("Fast is missing for the configured GPT profile")

@@ -32,6 +32,7 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	model, profile := m.currentModel, m.currentModelProfile
 	effort := m.reasoningEffort
 	orchestrator := m.orchestrator
+	budget := m.currentSessionBudgetSettings()
 
 	m.roundsCollapsedByUser = false
 	m.resetSessionState()
@@ -45,10 +46,16 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.currentModel, m.currentModelProfile = model, profile
 	m.reasoningEffort = effort
 	m.orchestrator = orchestrator
+	m.setSessionBudgetFields(budget)
 	if m.client != nil && m.settingsStore != nil {
 		m.setProfile(m.client.DefaultModelProfile())
 		m.reasoningEffort = settings.DefaultReasoningEffort
 		m.fastMode = false
+		m.sessionContextWindow = nil
+		m.sessionMaxOutputTokens = nil
+		m.sessionReserveOutput = nil
+		m.sessionAutoCompact = nil
+		m.sessionAutoCompactThreshold = nil
 		m.applyLastSessionDefaults()
 	}
 	m.refreshMainContextWindow()
@@ -324,78 +331,92 @@ func (m *tuiModel) handleSessionsCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 	query := ""
 	if len(parts) > 1 {
-		query = strings.ToLower(strings.TrimSpace(strings.Join(parts[1:], " ")))
+		query = strings.TrimSpace(strings.Join(parts[1:], " "))
 	}
-	sessions, err := m.client.ListSessions(context.Background(), 100, false)
-	if err != nil {
-		m.addSystemEntry("Failed to list sessions: " + err.Error())
-		return m, nil
+	mod, cmd := m.openSessionsModalWithFilter(query)
+	if m.modals.sessions.open {
+		m.modals.sessions.readOnly = m.taskBusy()
+		m.updateLayout()
 	}
-	var lines []string
-	if query == "" {
-		lines = append(lines, fmt.Sprintf("**Recent sessions (%d):**", len(sessions)))
-	} else {
-		lines = append(lines, fmt.Sprintf("**Sessions matching %q:**", query))
-	}
-	count := 0
-	for _, session := range sessions {
-		if query != "" && !strings.Contains(strings.ToLower(session.ID), query) && !strings.Contains(strings.ToLower(session.Title), query) {
-			continue
-		}
-		shortID := session.ID
-		if len(shortID) > 12 {
-			shortID = shortID[:12]
-		}
-		title := session.Title
-		if title == "" {
-			title = "<untitled>"
-		}
-		marker := "  "
-		if session.ID == m.sessionID {
-			marker = "› "
-		}
-		lines = append(lines, fmt.Sprintf("%s`%s` %s · %s", marker, shortID, title, session.UpdatedAt.Format("2006-01-02 15:04")))
-		count++
-	}
-	if count == 0 {
-		m.addSystemEntry("No matching sessions")
-		return m, nil
-	}
-	lines = append(lines, "\nUse `/resume <id>` to switch sessions.")
-	m.addSystemEntry(strings.Join(lines, "\n"))
+	return mod, cmd
+}
+
+type titleModalState struct {
+	value string
+}
+
+func (m *tuiModel) openTitleModal() (tea.Model, tea.Cmd) {
+	m.modals.open()
+	m.modals.title = &titleModalState{value: m.sessionTitle}
+	m.input.autocompleteOpen = false
+	m.updateLayout()
 	return m, nil
+}
+
+func (m *tuiModel) applySessionTitle(newTitle string) {
+	newTitle = strings.TrimSpace(newTitle)
+	if m.sessionID == "" {
+		m.pendingTitle = newTitle
+		m.sessionTitle = newTitle
+		m.updateLayout()
+		m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
+		return
+	}
+	if m.client != nil {
+		if err := m.client.SetSessionTitle(context.Background(), m.sessionID, newTitle); err != nil {
+			m.addSystemEntry("Failed to set session title: " + err.Error())
+			return
+		}
+	}
+	m.sessionTitle = newTitle
+	m.updateLayout()
+	m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
+}
+
+func (m *tuiModel) handleTitleModalKeyPress(msg tea.KeyPressMsg, keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.title
+	if p == nil {
+		return m, nil
+	}
+	switch keyStr {
+	case "esc":
+		m.modals.title = nil
+		m.updateLayout()
+		return m, nil
+	case "enter":
+		value := p.value
+		m.modals.title = nil
+		m.applySessionTitle(value)
+		return m, nil
+	case "ctrl+u":
+		p.value = ""
+		m.updateLayout()
+		return m, nil
+	case "backspace":
+		if len(p.value) > 0 {
+			runes := []rune(p.value)
+			p.value = string(runes[:len(runes)-1])
+			m.updateLayout()
+		}
+		return m, nil
+	default:
+		text := msg.Key().Text
+		if text == "" && msg.Key().Code >= ' ' && msg.Key().Code <= '~' && msg.Key().Mod == 0 {
+			text = string(msg.Key().Code)
+		}
+		if text != "" {
+			p.value += cleanToolInline(text)
+			m.updateLayout()
+		}
+		return m, nil
+	}
 }
 
 // handleTitleCommand handles the /title command.
 func (m *tuiModel) handleTitleCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) > 1 {
-		newTitle := strings.TrimSpace(strings.Join(parts[1:], " "))
-		if m.sessionID == "" {
-			m.pendingTitle = newTitle
-			m.sessionTitle = newTitle
-			m.updateLayout()
-			m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
-			return m, nil
-		}
-		if m.client != nil {
-			if err := m.client.SetSessionTitle(context.Background(), m.sessionID, newTitle); err != nil {
-				m.addSystemEntry("Failed to set session title: " + err.Error())
-				return m, nil
-			}
-		}
-		m.sessionTitle = newTitle
-		m.updateLayout()
-		m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
-	} else {
-		title := m.sessionTitle
-		if title == "" {
-			title = "<untitled>"
-		}
-		sessionID := m.sessionID
-		if sessionID == "" {
-			sessionID = "(pending)"
-		}
-		m.addSystemEntry(fmt.Sprintf("Current session title: `%s` (ID: `%s`)", title, sessionID))
+		m.applySessionTitle(strings.Join(parts[1:], " "))
+		return m, nil
 	}
-	return m, nil
+	return m.openTitleModal()
 }

@@ -254,7 +254,7 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 	}
 	state := TaskState{
 		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
-		ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
+		MaxOutputTokens: taskOptions.MaxOutputTokens, ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
 		ModelOverride: taskOptions.Model,
 		ModelProfile:  settings.ModelProfile, Provider: profile.Provider, Model: modelName,
@@ -335,10 +335,10 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 	if !ok || identity.TaskID != "" && identity.TaskID != state.TaskID {
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID}
 	}
-	c.onAgentUsageForTask(state, usageObservation{usage: usage, modelName: modelID, estimate: estimatedInputTokens}, agentID, profile, provider, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
+	c.onAgentUsageForTask(state, usageObservation{usage: usage, modelName: modelID, estimate: estimatedInputTokens}, agentID, profile, provider, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx), 0)
 }
 
-func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID, profile, provider string, purpose UsagePurpose, trace modelruntime.RequestTrace, timing modelruntime.UsageTiming) {
+func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID, profile, provider string, purpose UsagePurpose, trace modelruntime.RequestTrace, timing modelruntime.UsageTiming, overrideWindow int64) {
 	usage := o.usage
 	totalTokens := usage.TotalTokens
 	if totalTokens <= 0 {
@@ -351,7 +351,9 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		OutputTokens: usage.OutputTokens, OutputTokensDetails: TokenOutputDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}, TotalTokens: totalTokens}
 	ctx := context.Background()
 	contextWindow := state.ContextWindow
-	if agentID != "" && agentID != "lead" {
+	if overrideWindow > 0 {
+		contextWindow = overrideWindow
+	} else if agentID != "" && agentID != "lead" {
 		if snap := c.currentConfig(); snap != nil && snap.models != nil {
 			if workerProfile, ok := snap.models.Profile(profile); ok {
 				if workerProfile.ContextWindow > 0 {
@@ -372,7 +374,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		TaskID: state.TaskID, ExecutionID: state.ExecutionID, AgentID: agentID,
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
 		ModelProfile: profile, Provider: provider, Model: o.modelName, Usage: value, Purpose: purpose,
-		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, o.estimate),
+		MaxOutputTokens: o.outputLimit, ReasoningEffort: state.ReasoningEffort, ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, o.estimate),
 		Timing: measured,
 	}
 	// Retry only the idempotent usage transaction, never the provider request.

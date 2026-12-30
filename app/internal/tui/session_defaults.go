@@ -31,6 +31,11 @@ func (m *tuiModel) applyLastSessionDefaults() {
 	if last.FastProfile != "" && (last.FastProfile == m.currentModelProfile || m.client == nil) {
 		m.fastMode = true
 	}
+	m.sessionContextWindow = cloneInt64Ptr(last.ContextWindow)
+	m.sessionMaxOutputTokens = cloneInt64Ptr(last.MaxOutputTokens)
+	m.sessionReserveOutput = cloneInt64Ptr(last.ReserveOutputTokens)
+	m.sessionAutoCompact = cloneBoolPtr(last.AutoCompact)
+	m.sessionAutoCompactThreshold = cloneFloat64Ptr(last.AutoCompactThreshold)
 }
 
 func (m *tuiModel) remember(change func(settings.WorkspaceDefaults) error) {

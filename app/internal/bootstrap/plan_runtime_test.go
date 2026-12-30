@@ -336,7 +336,7 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 	runtime := newPlanCodingRuntime(t, workspace, stateDir, provider, sessions, planPauseRegistration())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	session, err := runtime.CreateSession(ctx, json.RawMessage("null"))
+	session, err := runtime.CreateSessionWithSettings(ctx, json.RawMessage("null"), core.SessionSettings{MaxOutputTokens: new(int64(4321))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,6 +347,17 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 	paused, err := runtime.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, Extensions: workflowplan.TurnExtensions(true)})
 	if !errors.Is(err, core.ErrTaskPaused) || paused.Status != core.TaskPaused {
 		t.Fatalf("paused result = %#v, error=%v", paused, err)
+	}
+	sr, err := runtime.OpenSessionRuntimeReadOnly(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := sr.ControlView(ctx)
+	if err != nil || view.State.Task.MaxOutputTokens != 4321 {
+		t.Fatal("incorrect paused limits", err)
+	}
+	if err := sr.Close(ctx); err != nil {
+		t.Fatal(err)
 	}
 	waits, err := runtime.PendingExternalWaits(ctx, session.ID)
 	if err != nil || len(waits) != 1 {
@@ -366,6 +377,11 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 		t.Fatalf("resumed Plan task = %#v, error=%v", result, err)
 	}
 	requests := provider.snapshotRequests()
+	for _, req := range requests {
+		if req.MaxOutputTokens == nil || *req.MaxOutputTokens != 4321 {
+			t.Fatal("output limit lost across checkpoint")
+		}
+	}
 	if len(requests) != 2 || strings.Count(modelRequestText(requests[1]), workflowplan.ModeInstructions) != 1 ||
 		strings.Count(modelRequestText(requests[1]), "Execution permissions: workspace") != 1 ||
 		strings.Count(modelRequestText(requests[1]), "Shell: ") != 1 {

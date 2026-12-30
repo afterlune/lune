@@ -214,7 +214,7 @@ func (snap *runtimeSnapshot) newTaskOptions(settings SessionSettings, profile pu
 	return agentloop.TaskOptions{
 		ExecutionID: executionID, ReasoningEffort: settings.ReasoningEffort, FastMode: settings.FastMode,
 		PersonalInstructions: snap.personalInstructions, Goal: budget.Goal,
-		ContextWindow: budget.ContextWindow, ReserveOutputTokens: budget.ReserveOutputTokens,
+		MaxOutputTokens: settings.OutputLimit(profile.MaxOutputTokens), ContextWindow: budget.ContextWindow, ReserveOutputTokens: budget.ReserveOutputTokens,
 		AutoCompact: budget.AutoCompact, AutoCompactThreshold: budget.AutoCompactThreshold,
 	}, nil
 }

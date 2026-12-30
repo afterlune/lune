@@ -46,6 +46,19 @@ func projectReplay(task benchmarkCase) *scenarioReplay {
 
 func (p *scenarioReplay) begin(index int) {
 	p.turn, p.step, p.calls = index, 0, nil
+	if p.scenario.ID == "overview" {
+		p.answer = p.scenario.Turns[index].Want
+		for _, file := range [][]string{nil, {"README.md", "api.py"}, {"settings.py", "rates.py"}, {"check.py"}, {"release.log"}, nil}[index] {
+			p.add("read_file", map[string]any{"path": file, "limit": 500})
+			if file == "release.log" {
+				p.add("read_file", map[string]any{"path": file, "start_line": 501, "limit": 500})
+			}
+		}
+		if index == 1 {
+			p.add("command", map[string]any{"command": "git status --porcelain"})
+		}
+		return
+	}
 	test := func() { p.add("command", map[string]any{"command": "go test ./...", "timeout_ms": 60000}) }
 	if p.scenario.ID == "durations" && index == 0 {
 		test()
@@ -74,6 +87,29 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		return nil, errors.New("missing replay history")
 	}
 	if modelruntime.UsagePurposeFromContext(ctx) == modelruntime.UsagePurposeCompaction {
+		if p.scenario.ID == "overview" {
+			var ids []string
+			b, _ := json.Marshal(req.Input)
+			summary := "Examined parcel sources."
+			if strings.Contains(string(b), "violet-72") {
+				summary += " Release violet-72."
+			}
+			last, ok := req.Input.Items[len(req.Input.Items)-1].(model.InputMessage)
+			if ok && last.Content.Text != nil {
+				if _, text, found := strings.Cut(*last.Content.Text, "Requested call IDs: "); found {
+					if err := json.NewDecoder(strings.NewReader(text)).Decode(&ids); err != nil {
+						return nil, err
+					}
+					results := map[string]string{}
+					for _, id := range ids {
+						results[id] = summary
+					}
+					payload, _ := json.Marshal(map[string]any{"handoff": summary, "tool_results": results})
+					summary = string(payload)
+				}
+			}
+			return respond(summary), nil
+		}
 		var contracts []string
 		for _, item := range req.Input.Items {
 			var text string
@@ -125,7 +161,10 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 			read := model.OutputFunctionCall{CallID: "check_fee", Name: "read_file", Arguments: fmt.Sprintf(`{"path":"audit-2.log","start_line":%d,"limit":1}`, auditContractLine)}
 			p.calls = append([]model.OutputFunctionCall{read}, p.calls...)
 		}
-		if p.turn > 0 && !strings.Contains(string(encoded), fmt.Sprintf("verified step %d", p.turn)) {
+		if p.scenario.ID == "overview" && p.turn == 5 && !strings.Contains(string(encoded), "violet-72") {
+			return nil, errors.New("lost release identifier")
+		}
+		if p.scenario.ID != "overview" && p.turn > 0 && !strings.Contains(string(encoded), fmt.Sprintf("verified step %d", p.turn)) {
 			return nil, errors.New("missing previous turn in replay")
 		}
 	} else {

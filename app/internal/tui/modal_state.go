@@ -25,6 +25,14 @@ const (
 	modalProcess
 	modalToolPager
 	modalDiff
+	modalTitle
+	modalExport
+	modalGoal
+	modalToolchains
+	modalInspector
+	modalHelp
+	modalMemory
+	modalQueue
 )
 
 // modalState owns every overlay the model can show at once: at most one of them
@@ -43,6 +51,14 @@ type modalState struct {
 	theme      *ActiveThemePicker
 	model      *ActiveModelPicker
 	permission *ActivePermissionPicker
+	title      *titleModalState
+	export     *exportModalState
+	goal       *goalModalState
+	toolchains *toolchainsModalState
+	inspector  *inspectorModalState
+	help       *helpModalState
+	memory     *memoryModalState
+	queue      *queueModalState
 }
 
 // A list belongs to one scope for the lifetime of the picker.
@@ -65,6 +81,7 @@ type sessionsModalState struct {
 	sessionList
 	other          sessionList
 	open, all      bool
+	readOnly       bool
 	filter, prefix string
 	confirmDelete  bool
 	deletingID     string
@@ -80,10 +97,19 @@ type mcpModalState struct {
 }
 
 type processModalState struct {
-	open     bool
-	mode     processPickerMode
-	items    []core.CommandInfo
-	selected int
+	open            bool
+	mode            processPickerMode
+	items           []core.CommandInfo
+	selected        int
+	notice          string
+	viewingLogs     bool
+	singleEntryLogs bool
+	logCommand      core.CommandInfo
+	logDisplayID    string
+	logLines        []string
+	logRaw          string
+	logNote         string
+	logScroll       int
 }
 
 type agentsModalState struct {
@@ -136,6 +162,22 @@ func (s *modalState) active() modalKind {
 		return modalToolPager
 	case s.diff.open:
 		return modalDiff
+	case s.title != nil:
+		return modalTitle
+	case s.export != nil:
+		return modalExport
+	case s.goal != nil:
+		return modalGoal
+	case s.toolchains != nil:
+		return modalToolchains
+	case s.inspector != nil:
+		return modalInspector
+	case s.help != nil:
+		return modalHelp
+	case s.memory != nil:
+		return modalMemory
+	case s.queue != nil:
+		return modalQueue
 	}
 	return modalNone
 }
@@ -150,6 +192,9 @@ func (s *modalState) open() {
 // cards, the autocomplete popup, the memory input mode and a running MCP
 // authentication are owned elsewhere and survive.
 func (s *modalState) close() {
+	if s.theme != nil && s.theme.Original != "" && CurrentThemeMode() != s.theme.Original {
+		SetThemeMode(s.theme.Original)
+	}
 	s.shortcuts = false
 	s.sessions.stop()
 	s.sessions.other.stop()
@@ -163,4 +208,12 @@ func (s *modalState) close() {
 	s.theme = nil
 	s.model = nil
 	s.permission = nil
+	s.title = nil
+	s.export = nil
+	s.goal = nil
+	s.toolchains = nil
+	s.inspector = nil
+	s.help = nil
+	s.memory = nil
+	s.queue = nil
 }

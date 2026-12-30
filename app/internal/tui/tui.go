@@ -184,11 +184,16 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	}()
 	model.settingsStore = userSettings
 	model.applyLastSessionDefaults()
+	if opts.PlanMode {
+		model.planMode = true
+	}
 	if sessionID == "" {
 		if opts.ModelProfile != "" {
 			model.orchestrator.Enabled = false
 			model.setProfile(opts.ModelProfile)
 		}
+		model.refreshMainContextWindow()
+	} else if opts.PlanMode && model.orchestrator.Enabled {
 		model.refreshMainContextWindow()
 	}
 	if opts.ModelConnectionNotice != "" {
@@ -198,9 +203,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		model.addSystemEntry("Could not load the saved TUI theme; using `auto`: " + settingsErr.Error())
 	}
 
-	if opts.PlanMode {
-		model.planMode = true
-	}
 	if opts.ModelProfile != "" && sessionID != "" {
 		model.currentModel = client.ModelForSession(ctx, sessionID)
 	}

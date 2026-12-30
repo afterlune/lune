@@ -109,6 +109,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.PersonalInstructions = taskOptions.PersonalInstructions
 	state.ProjectInstructionsReady = taskOptions.ProjectInstructionsReady
 	state.ProjectInstructions = cloneProjectInstructions(taskOptions.ProjectInstructions)
+	state.MaxOutputTokens = taskOptions.MaxOutputTokens
 	state.ContextWindow = taskOptions.ContextWindow
 	state.ReserveOutputTokens = taskOptions.ReserveOutputTokens
 	state.AutoCompact = taskOptions.AutoCompact

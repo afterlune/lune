@@ -7,11 +7,116 @@ import (
 	"path/filepath"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
 	"github.com/afterlune/lune/app/internal/goalcmd"
 )
 
+type inspectorModalState struct {
+	tab    int // 0 = Status, 1 = Context
+	scroll int
+}
+
+func (m *tuiModel) inspectorVisibleLines() int {
+	if m.height <= 0 {
+		return 12
+	}
+	return clamp(m.height-12, 5, 20)
+}
+
+func (m *tuiModel) openInspectorModal(tab int) (tea.Model, tea.Cmd) {
+	m.modals.open()
+	m.modals.inspector = &inspectorModalState{tab: clamp(tab, 0, 1)}
+	m.input.autocompleteOpen = false
+	m.updateLayout()
+	return m, nil
+}
+
+func (m *tuiModel) inspectorTabText(tab int) string {
+	if tab == 1 {
+		return m.renderContextDiagnostics()
+	}
+	return m.renderStatusTable()
+}
+
+func (m *tuiModel) handleInspectorModalKeyPress(keyStr string) (tea.Model, tea.Cmd) {
+	p := m.modals.inspector
+	if p == nil {
+		return m, nil
+	}
+	lines := strings.Split(m.inspectorTabText(p.tab), "\n")
+	visible := m.inspectorVisibleLines()
+	maxScroll := max(0, len(lines)-visible)
+
+	switch keyStr {
+	case "esc", "q":
+		m.modals.inspector = nil
+		m.updateLayout()
+		return m, nil
+	case "left", "h", "1":
+		if keyStr == "1" || p.tab != 0 {
+			p.tab = 0
+			p.scroll = 0
+			m.updateLayout()
+		}
+		return m, nil
+	case "right", "l", "2":
+		if keyStr == "2" || p.tab != 1 {
+			p.tab = 1
+			p.scroll = 0
+			m.updateLayout()
+		}
+		return m, nil
+	case "tab", "shift+tab":
+		p.tab = 1 - p.tab
+		p.scroll = 0
+		m.updateLayout()
+		return m, nil
+	case "up", "k":
+		p.scroll = max(0, p.scroll-1)
+	case "down", "j":
+		p.scroll = min(maxScroll, p.scroll+1)
+	case "pgup":
+		p.scroll = max(0, p.scroll-visible)
+	case "pgdown":
+		p.scroll = min(maxScroll, p.scroll+visible)
+	case "home", "g":
+		p.scroll = 0
+	case "end", "G":
+		p.scroll = maxScroll
+	case "c":
+		text := m.inspectorTabText(p.tab)
+		name := "status"
+		if p.tab == 1 {
+			name = "context diagnostics"
+		}
+		cmd := m.copyTextToClipboardAs(text, func(count int) string {
+			return fmt.Sprintf("Copied %s (%d chars) to clipboard", name, count)
+		})
+		m.updateLayout()
+		return m, cmd
+	}
+	m.updateLayout()
+	return m, nil
+}
+
 // renderStatusTable renders a status table matching Screenshot 12.
+func (m *tuiModel) outputBudgetLabel() string {
+	cap := m.modelProfileMaxOutputTokens(m.activeProfile())
+	settings := m.currentSessionBudgetSettings()
+	if m.orchestrator.Enabled {
+		settings.MaxOutputTokens = m.orchestrator.Lead(m.planMode).MaxOutputTokens
+	}
+	limit := settings.OutputLimit(cap)
+	if m.run.processing && m.run.taskSnapshot.MaxOutputTokens > 0 {
+		limit = m.run.taskSnapshot.MaxOutputTokens
+	}
+	if limit == 0 {
+		return "Auto"
+	}
+	return formatTokenCount(limit)
+}
+
 func (m *tuiModel) renderStatusTable() string {
 	modelName := m.currentModelDisplayName()
 	if modelName == "" {
@@ -32,6 +137,7 @@ func (m *tuiModel) renderStatusTable() string {
 
 	lines := []string{
 		fmt.Sprintf("Model:          %s", modelName),
+		"Output limit:   " + m.outputBudgetLabel(),
 		fmt.Sprintf("Reasoning Effort: %s", effort),
 		fmt.Sprintf("Directory:      %s", m.workspace),
 		fmt.Sprintf("Permissions:    %s", permStr),
@@ -172,7 +278,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 		title = "<none>"
 	}
 	lines = append(lines, "\n**Session & Model:**")
-	lines = append(lines, fmt.Sprintf("- Active Model: `%s`", modelName))
+	lines = append(lines, fmt.Sprintf("- Active Model: `%s`", modelName), "- Output limit: "+m.outputBudgetLabel())
 	sessionIDLabel := m.sessionID
 	if sessionIDLabel == "" {
 		sessionIDLabel = "(pending — created with your first message)"

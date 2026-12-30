@@ -124,19 +124,20 @@ func TestSessionsCommandAndResumeGeneratedTools(t *testing.T) {
 	m.height = 30
 	m.updateLayout()
 
-	// 1. /sessions without arguments lists sessions without switching modes.
+	// 1. /sessions without arguments opens the interactive session switcher.
 	mod, _ := m.handleSlashCommand("/sessions")
 	m = mod.(*tuiModel)
-	if m.modals.sessions.open || !strings.Contains(m.entries[len(m.entries)-1].Text, s2.ID[:12]) {
-		t.Fatalf("expected /sessions to list the second session without opening a modal: modal=%v entry=%q", m.modals.sessions.open, m.entries[len(m.entries)-1].Text)
+	if !m.modals.sessions.open || len(m.modals.sessions.filtered) < 2 {
+		t.Fatalf("expected /sessions to open the interactive switcher with both sessions: open=%v count=%d", m.modals.sessions.open, len(m.modals.sessions.filtered))
 	}
 
-	// 2. /sessions with a query lists matching sessions without switching.
+	// 2. /sessions with a query opens the interactive switcher pre-filtered.
 	mod, _ = m.handleSlashCommand("/sessions Beta")
 	m = mod.(*tuiModel)
-	if m.modals.sessions.open || !strings.Contains(m.entries[len(m.entries)-1].Text, "Sessions matching \"beta\"") || m.sessionID != s1.ID {
-		t.Fatalf("expected /sessions Beta to list matches without switching: modal=%v session=%s entry=%q", m.modals.sessions.open, m.sessionID, m.entries[len(m.entries)-1].Text)
+	if !m.modals.sessions.open || m.modals.sessions.filter != "Beta" || len(m.modals.sessions.filtered) != 1 || m.modals.sessions.filtered[0].ID != s2.ID || m.sessionID != s1.ID {
+		t.Fatalf("expected /sessions Beta to filter without switching: open=%v filter=%q count=%d session=%s", m.modals.sessions.open, m.modals.sessions.filter, len(m.modals.sessions.filtered), m.sessionID)
 	}
+	m.modals.close()
 
 	// 3. /resume with a unique prefix switches directly without starting a model turn.
 	s2Prefix := s2.ID

@@ -17,10 +17,12 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 	if err != nil {
 		return nil, err
 	}
-	requester := &usageTrackingRequester{inner: client, modelName: profile.Model, maxOutputTokens: profile.MaxOutputTokens}
+	maxOutputTokens := setup.taskOptions.MaxOutputTokens
+	requester := &usageTrackingRequester{inner: client, modelName: profile.Model, maxOutputTokens: maxOutputTokens}
 	requester.observe = func(ctx context.Context, o usageObservation) {
 		agentID := "lead"
 		state := taskState
+		childWindow := int64(0)
 		purpose := modelruntime.UsagePurposeFromContext(ctx)
 		if link := taskState.delegation; link != nil {
 			root, ok := c.runningTask(link.RootSessionID)
@@ -28,20 +30,21 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 				c.logger.Error("missing root execution for child usage")
 				return
 			}
+			childWindow = taskState.ContextWindow
 			state, agentID = root, link.AgentID
+			state.ReasoningEffort = taskState.ReasoningEffort
 			if purpose == modelruntime.UsagePurposeMain {
 				purpose = "subagent"
 			}
 		}
-		c.onAgentUsageForTask(state, o, agentID, profileID, profile.Provider, purpose, modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
+		c.onAgentUsageForTask(state, o, agentID, profileID, profile.Provider, purpose, modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx), childWindow)
 	}
 	compactor, _ := c.extensions.compactor.Get()
 	contextBuilder, _ := c.extensions.context.Get()
 	retryPolicy, _ := c.extensions.retry.Get()
 	tracer, _ := c.extensions.tracer.Get()
 	agent, err := agentloop.NewWithOptions(requester, c.registry, agentloop.AgentOptions{
-		MaxOutputTokens: profile.MaxOutputTokens,
-		ID:              "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
+		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger:              c.logger,
 		Tracer:              tracer,
 		BeforeFinalizeHooks: c.extensions.beforeFinalizeHooks,

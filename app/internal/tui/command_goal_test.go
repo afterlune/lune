@@ -64,12 +64,16 @@ func TestTUIGoalPlanModeRestrictions(t *testing.T) {
 		t.Fatalf("expected plan mode warning, got: %s", lastSys)
 	}
 
-	// But showing or pausing or clearing goal shouldn't trigger the plan mode blocker error
+	// But showing or pausing or clearing goal opens the interactive goal panel cleanly
 	m.handleSlashCommand("/goal")
-	lastSys = m.entries[len(m.entries)-1].Text
-	if strings.Contains(lastSys, "Exit Plan mode") {
-		t.Fatalf("unexpected plan mode warning on /goal: %s", lastSys)
+	if m.modals.goal == nil {
+		t.Fatal("expected /goal to open interactive goal modal")
 	}
+	view := renderGoalModal(m, 80)
+	if !strings.Contains(view, "Exit Plan mode before starting a goal.") {
+		t.Fatalf("expected plan mode read-only note in goal modal, got: %s", view)
+	}
+	m.modals.close()
 }
 
 func TestTUIGoalEditPrefill(t *testing.T) {
