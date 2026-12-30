@@ -194,9 +194,10 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 	if err != nil || !ok || json.Unmarshal(doc.Data, &links) != nil || len(links) != 1 {
 		t.Fatalf("child link missing: %v", err)
 	}
+	workspace := rt.Workspace()
 	for _, link := range links {
 		if creating {
-			_, err := store.Get(ctx, link.SessionID, cfg.Workspace)
+			_, err := store.Get(ctx, link.SessionID, workspace)
 			if scenario == "reserved" && !errors.Is(err, storage.ErrNotFound) || scenario == "created" && err != nil {
 				t.Fatal("wrong child creation boundary", err)
 			}
@@ -205,7 +206,7 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 			t.Fatal("opened managed child independently")
 		}
 		t.Cleanup(func() {
-			if _, err := store.Get(context.Background(), link.SessionID, cfg.Workspace); !errors.Is(err, storage.ErrNotFound) {
+			if _, err := store.Get(context.Background(), link.SessionID, workspace); !errors.Is(err, storage.ErrNotFound) {
 				t.Fatalf("child not removed: %v", err)
 			}
 		})

@@ -58,7 +58,12 @@ func TestModelSourceAcrossEntrypoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeUserProjectConfigForTest(t, string(raw))
-	store, err := settings.OpenUser()
+	// Seed the temporary settings database without writing to the OS keyring.
+	path, err := settings.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := settings.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

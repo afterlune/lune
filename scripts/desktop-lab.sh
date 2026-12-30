@@ -23,6 +23,10 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
   xvfb-run -s "-screen 0 1280x900x24 -extension GLX" -a dbus-run-session -- bash -ec '
     mode=$1; shift
     if [[ $mode == --ui ]]; then exec /driver scripts/eval-ui.mjs electron >&3; fi
+    # Headless sessions may start with accessibility disabled. Enable it on
+    # this private bus before GTK decides whether to register its widgets.
+    dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
+      org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true >/dev/null
     "$@" </dev/null 3>&- &
     pid=$!
     # The driver binds to the live process identity after its window opens.

@@ -307,6 +307,12 @@ func TestChatGPTPoolEviction(t *testing.T) {
 		s, _ := pool.acquire(ctx, key, false)
 		if i != 0 {
 			pool.release(key, s, true)
+			// Consecutive releases can share a clock tick on Windows.
+			if i == 1 {
+				pool.mu.Lock()
+				s.idleSince = s.idleSince.Add(-time.Second)
+				pool.mu.Unlock()
+			}
 		}
 	}
 	defer func() {

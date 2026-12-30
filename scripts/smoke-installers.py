@@ -100,10 +100,12 @@ def check_target(release, target, native):
         install_env.update(LUNE_TEST_VERSION=version, LUNE_TEST_ARCHIVE=archive.name)
 
         if target.startswith("windows"):
+            # Start Windows PowerShell with its own inbox modules, not the CI shell's pwsh paths.
+            install_env.pop("PSMODULEPATH", None)
             install_env.update(LOCALAPPDATA=str(home / "local"), APPDATA=str(home / "roaming"), USERPROFILE=str(home))
             install_env["LUNE_TEST_INSTALLER"] = str(SCRIPTS / "install-release.ps1")
             command = [
-                "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                "powershell.exe", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand",
                 base64.b64encode(WINDOWS_RUNNER.encode("utf-16-le")).decode("ascii"),
             ]
             script = None

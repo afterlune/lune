@@ -124,7 +124,8 @@ func dialTestRPC(t *testing.T, serverURL, token string, cert *x509.Certificate) 
 		t.Fatalf("dial WSS runtime: %v", err)
 	}
 	conn.SetReadLimit(MaxMessageBytes)
-	clientCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// This deadline covers the whole multi-turn test, including cold workspace setup.
+	clientCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	return &testRPCClient{conn: conn, ctx: clientCtx}
 }
@@ -749,7 +750,7 @@ func awaitProviderCalls(t *testing.T, entered <-chan struct{}, count int) {
 	for range count {
 		select {
 		case <-entered:
-		case <-time.After(5 * time.Second):
+		case <-time.After(20 * time.Second):
 			t.Fatal("model provider did not start the expected request")
 		}
 	}

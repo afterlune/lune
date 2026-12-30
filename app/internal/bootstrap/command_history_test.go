@@ -37,6 +37,7 @@ func TestCommandHistoryReadAuthority(t *testing.T) {
 			dir, state := t.TempDir(), t.TempDir()
 			project, _ := testProjectWithProvider()
 			p, executor := &queuedToolProvider{}, &historyExecutor{}
+			var sqliteStore *session.Store
 			open := func() *Runtime {
 				t.Helper()
 				var db core.SessionStore = memory.NewSessionStore()
@@ -45,6 +46,8 @@ func TestCommandHistoryReadAuthority(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					sqliteStore = s
+					t.Cleanup(func() { _ = s.Close() })
 					db = s
 				}
 				r, err := New(Config{Config: core.Config{Workspace: dir, StateDir: state, ProjectConfig: &project,
@@ -119,6 +122,9 @@ func TestCommandHistoryReadAuthority(t *testing.T) {
 			}
 			if backend == "sqlite" {
 				if err := rt.Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := sqliteStore.Close(); err != nil {
 					t.Fatal(err)
 				}
 				rt = open()

@@ -239,9 +239,14 @@ func (s *safeBuffer) String() string {
 
 func waitForOutputSubstring(t *testing.T, out *safeBuffer, substr string, timeout time.Duration) {
 	t.Helper()
+	waitForOutputSince(t, out, 0, substr, timeout)
+}
+
+func waitForOutputSince(t *testing.T, out *safeBuffer, offset int, substr string, timeout time.Duration) {
+	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		raw := out.String()
+		raw := out.String()[offset:]
 		stripped := ansi.Strip(raw)
 		if strings.Contains(raw, substr) || strings.Contains(stripped, substr) {
 			return
@@ -270,15 +275,24 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 		// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
 		waitForOutputSubstring(t, output, "›", 8*time.Second)
 
+		closeModal := func() {
+			t.Helper()
+			offset := len(output.String())
+			if _, err := inFile.WriteString("\x1b"); err != nil {
+				t.Fatal(err)
+			}
+			waitForOutputSince(t, output, offset, "›", 5*time.Second)
+		}
+
 		// 2. Open '?' keyboard shortcuts modal and close with Esc
 		_, _ = inFile.WriteString("?")
 		waitForOutputSubstring(t, output, "Keyboard Shortcuts", 5*time.Second)
-		_, _ = inFile.WriteString("\x1b")
-		time.Sleep(150 * time.Millisecond)
+		closeModal()
 
 		// 3. Run /status command in TUI (waits for the status table "Permissions:" row)
 		_, _ = inFile.WriteString("/status\r")
 		waitForOutputSubstring(t, output, "Permissions:", 5*time.Second)
+		closeModal()
 
 		// 4. Submit a real turn to the mock Responses SSE server and verify streamed markdown & inline code
 		_, _ = inFile.WriteString(typed)
