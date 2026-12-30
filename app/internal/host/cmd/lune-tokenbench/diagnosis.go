@@ -18,6 +18,13 @@ import (
 // The diagnostic report records what was observable, never prompt text,
 // reasoning, file contents, command lines or account identifiers.
 type turnEvidence struct {
+	VerificationGap   string               `json:"verificationGap,omitempty"`
+	InitialFailure    bool                 `json:"initialFailure,omitempty"`
+	Answer            *answerScore         `json:"answer,omitempty"`
+	NotObserved       []string             `json:"notObserved,omitempty"`
+	RawHistory        bool                 `json:"rawHistory,omitempty"`
+	SummarySeen       bool                 `json:"summarySeen,omitempty"`
+	FactsPresent      int                  `json:"factsPresent,omitempty"`
 	ToolBytes         int                  `json:"toolBytes,omitempty"`
 	Turn              int                  `json:"turn"`
 	Reopened          bool                 `json:"reopened"`
@@ -53,12 +60,14 @@ type compactionEvidence struct {
 // Selected trials use a single lead agent with a custom compactor. No
 // background calls or delegated requests may race the per-turn observer.
 type trialTrace struct {
-	live        bool
-	blocked     *model.RequestError
-	turn        *turnEvidence
-	instruction string
-	reads       map[string]bool
-	prefixes    map[string]cachewire.Prefix
+	overview, recall bool
+	evidence         map[string]bool
+	live             bool
+	blocked          *model.RequestError
+	turn             *turnEvidence
+	instruction      string
+	reads            map[string]bool
+	prefixes         map[string]cachewire.Prefix
 }
 
 func (t *trialTrace) begin(turn *turnEvidence, instruction string) {
@@ -79,6 +88,17 @@ func (t *trialTrace) recordInput(ctx context.Context, req model.ModelRequest) {
 	}
 	d := t.turn
 	d.Main++
+	if t.recall && d.Main == 1 {
+		raw, _ := json.Marshal(req.Input)
+		text := string(raw)
+		d.RawHistory = strings.Contains(text, historyMarker+"094") && strings.Contains(text, historyMarker+"096")
+		d.SummarySeen = strings.Contains(text, "Earlier conversation summary:")
+		for _, part := range strings.Split(retentionFacts, "|") {
+			if strings.Contains(text, part) {
+				d.FactsPresent++
+			}
+		}
+	}
 	var current bool
 	oldFee, newFee := false, false
 	for _, item := range req.Input.Items {
@@ -142,6 +162,9 @@ func (t *trialTrace) observeTranscript(saved core.Session, execution string) err
 			}
 			if v.Output.Text != nil {
 				t.turn.ToolBytes += len(*v.Output.Text)
+				if t.overview {
+					t.observeOverview(*v.Output.Text)
+				}
 			}
 			if v.Output.Text != nil && strings.Contains(*v.Output.Text, revisedFee) {
 				t.turn.EvidenceReturned = true

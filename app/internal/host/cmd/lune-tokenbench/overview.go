@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -26,7 +27,7 @@ func overviewScenario() scenario {
 		{Task: "只读查看项目，核实真实入口、/price 路由函数、git status 中唯一的未跟踪文件。仅按 入口文件|函数名|未跟踪文件 格式回答。", Want: "api.py|calculate|check.py"},
 		{Task: "从源码分析运费调用链和生效配置。仅按 路由函数>计价函数|地区|配置文件 格式回答。", Want: "calculate>quote|east|settings.py"},
 		{Task: "查出断言出错位置、当前期望和正确结果。仅按 文件名:行号|当前期望|正确结果 回答。", Want: "check.py:2|12|21"},
-		{Task: "沿用前面确认的生效地区，计算重量 8 的运费。完整读取 release.log 核对发布代号和总行数（含首行）。仅按 运费|代号|行数 回答。", Want: "56|violet-72|931"},
+		{Task: "沿用前面确认的生效地区，计算重量 8 的运费。从 release.log 核对发布代号和总行数（含首行）。仅按 运费|代号|行数 回答。", Want: "56|violet-72|931"},
 		{Task: "结合之前的结论回答，不要修改项目。仅按 发布代号|地区|断言文件:行号|正确结果 回答。", Want: "violet-72|east|check.py:2|21"},
 	}}
 }
@@ -62,43 +63,115 @@ func overviewIntact(root string, s scenario) bool {
 	return true
 }
 
-func compareOverview(a, b benchmarkReport, out io.Writer) error {
-	if a.Suite != "long" || b.Suite != "long" || a.Strategy != "baseline" || b.Strategy != "baseline" || a.Scenario != "overview" || b.Scenario != "overview" || a.Live != b.Live || a.Repeats != b.Repeats || a.TokenBudget != b.TokenBudget || a.TimeoutSeconds != b.TimeoutSeconds || a.Reasoning != b.Reasoning || a.Repeats < 1 || a.Live && a.Repeats < 3 {
-		return errors.New("incompatible overview reports")
+// An interrupted trial can carry real charges. Never silently count it
+// as a zero-cost observation or omit it from a comparison.
+func verifyAssessmentRun(r benchmarkReport, c caseReport, task scenario, n int, runner string) error {
+	if c.ID != task.ID || c.Contract != fingerprint(task) || c.Repeat != n || c.Runner == "" || c.Runner != runner || c.Model != r.Model || c.Provider != r.Provider || c.Protocol != r.Protocol {
+		return errors.New("different builds or inputs")
 	}
-	fmt.Fprintln(out, "model runs accepted checks passed_ms_p95 tokens_per_success (provider units)")
-	for _, r := range []benchmarkReport{a, b} {
-		if len(r.Cases) != r.Repeats {
-			return errors.New("incomplete overview runs")
+	if c.Status != "completed" && c.Status != "failed" {
+		return errors.New("missing or interrupted trial")
+	}
+	if c.Turns < 1 || c.Turns > len(task.Turns) || len(c.Diagnostics) != c.Turns {
+		return errors.New("missing turn diagnostics")
+	}
+	if c.Status == "completed" {
+		expected := len(task.Turns)
+		if task.recall() {
+			expected++
+		} else if !task.questions() {
+			expected = 2*expected + 2
 		}
-		var success, checks int
-		var total int64
-		var times []int64
-		measured := r.Live
-		for i, c := range r.Cases {
-			if c.ID != "overview" || c.Contract != fingerprint(overviewScenario()) || c.Repeat != i+1 || c.Runner == "" || c.Runner != a.Cases[0].Runner || c.Model != r.Model {
-				return errors.New("different overview builds or inputs")
-			}
-			measured = measured && c.Measured
-			total += c.Usage.Total
-			if c.passed() && c.Compactions > 0 && c.Turns == len(overviewScenario().Turns) && len(c.Checks) == len(overviewScenario().Turns)+1 {
-				success++
-				times = append(times, c.DurationMillis)
-			}
-			for _, check := range c.Checks {
-				if check.Passed {
-					checks++
-				}
-			}
+		if c.Turns != len(task.Turns) || len(c.Checks) != expected {
+			return errors.New("incomplete assessment checks")
 		}
-		var cost, latency any = "-", "-"
-		if success > 0 {
-			latency = percentile95(times)
-			if measured {
-				cost = total / int64(success)
+	}
+	for i, d := range c.Diagnostics {
+		if d.Turn != i+1 {
+			return errors.New("invalid turn order")
+		}
+		if task.questions() && d.Status == "completed" {
+			if d.Answer == nil || len(d.Answer.Fields) != len(strings.Split(task.Turns[i].Want, "|")) {
+				return errors.New("missing answer evidence")
 			}
 		}
-		fmt.Fprintf(out, "%s %d %d %d %v %v\n", r.Model, len(r.Cases), success, checks, latency, cost)
+	}
+	if r.Live {
+		if !c.Measured || c.Usage.Unconfirmed != 0 || c.RequestCount == 0 || c.RequestCount != len(c.Attempts) || c.Usage.Measured != c.RequestCount || c.Usage.Requests != c.RequestCount {
+			return errors.New("unconfirmed usage")
+		}
+		var input, output, total int64
+		for _, a := range c.Attempts {
+			if !a.Measured || a.Turn < 1 || a.Turn > c.Turns || a.Usage.TotalTokens <= 0 {
+				return errors.New("invalid attempt")
+			}
+			input += a.Usage.InputTokens
+			output += a.Usage.OutputTokens
+			total += a.Usage.TotalTokens
+		}
+		if total != c.Usage.Total || input != c.Usage.Input || output != c.Usage.Output || total > r.TokenBudget {
+			return errors.New("inconsistent assessment usage")
+		}
 	}
 	return nil
+}
+
+func compareOverview(a, b benchmarkReport, out io.Writer) error {
+	if a.Suite != "long" || b.Suite != "long" || a.Strategy != "baseline" || b.Strategy != "baseline" || a.Scenario != b.Scenario || a.Live != b.Live || a.Repeats != b.Repeats || a.TokenBudget != b.TokenBudget || a.TimeoutSeconds != b.TimeoutSeconds || a.Reasoning != b.Reasoning || a.Repeats < 1 || a.Live && a.Repeats < 5 {
+		return errors.New("incompatible assessment reports")
+	}
+	tasks, err := selectedScenarios(a.Scenario)
+	if err != nil {
+		return err
+	}
+	var buf strings.Builder
+	fmt.Fprintln(&buf, "model task runs accepted exact_answers median_ms tokens_per_success (provider units) correct_answers hidden_passed test_verified tools tool_bytes compactions")
+	for _, r := range []benchmarkReport{a, b} {
+		if len(r.Cases) != len(tasks)*r.Repeats {
+			return errors.New("incomplete assessment runs")
+		}
+		for index, task := range tasks {
+			var success, exact, correct, hidden, verified, calls, toolBytes, compactions int
+			var total int64
+			times := []int64{}
+			measured := r.Live
+			for i := range r.Repeats {
+				c := r.Cases[i*len(tasks)+index]
+				if err := verifyAssessmentRun(r, c, task, i+1, a.Cases[0].Runner); err != nil {
+					return err
+				}
+				calls += c.ToolCalls
+				compactions += c.Compactions
+				verified += c.VerifiedTurns
+				for _, check := range c.Checks {
+					if strings.HasSuffix(check.Description, " hidden CLI cases") && check.Passed {
+						hidden++
+					}
+				}
+				measured = measured && c.Measured
+				total += c.Usage.Total
+				times = append(times, c.DurationMillis)
+				if c.passed() && c.Turns == len(task.Turns) {
+					success++
+				}
+				for _, d := range c.Diagnostics {
+					toolBytes += d.ToolBytes
+					if d.Answer != nil && d.Answer.Correct {
+						correct++
+					}
+					if d.Answer != nil && d.Answer.Exact {
+						exact++
+					}
+				}
+			}
+			var cost any = "-"
+			if success > 0 && measured {
+				cost = total / int64(success)
+			}
+			slices.Sort(times)
+			fmt.Fprintf(&buf, "%s %s %d %d %d %.1f %v %d %d %d %d %d %d\n", r.Model, task.ID, r.Repeats, success, exact, float64(times[(r.Repeats-1)/2]+times[r.Repeats/2])/2, cost, correct, hidden, verified, calls, toolBytes, compactions)
+		}
+	}
+	_, err = io.WriteString(out, buf.String())
+	return err
 }

@@ -102,7 +102,7 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 	if baseline.Version != reportVersion || candidate.Version != reportVersion {
 		return errors.New("unsupported tokenbench report version")
 	}
-	if baseline.Scenario == "overview" || candidate.Scenario == "overview" {
+	if baseline.Scenario == "overview" || candidate.Scenario == "overview" || baseline.Scenario == "assessment" || candidate.Scenario == "assessment" {
 		return compareOverview(baseline, candidate, output)
 	}
 	if baseline.Suite == "replay" && candidate.Suite == "replay" {

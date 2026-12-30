@@ -116,6 +116,14 @@ func selectedScenarios(id string) ([]scenario, error) {
 		return []scenario{overviewScenario()}, nil
 	}
 	tasks := longScenarios()
+	if id == "assessment" {
+		for _, s := range tasks {
+			if s.ID == "durations" {
+				return []scenario{overviewScenario(), retentionScenario(false), retentionScenario(true), s}, nil
+			}
+		}
+		return nil, errors.New("missing repair scenario")
+	}
 	if id == "" {
 		return tasks, nil
 	}
@@ -169,7 +177,7 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 	profile = project.Models.DefaultProfile
 	m := project.Models.Profiles[profile]
 	p := project.Models.Providers[m.Provider]
-	if opts.scenario == "overview" && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < 24576) {
+	if (opts.scenario == "overview" || opts.scenario == "assessment") && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < 24576) {
 		return longSuite{}, errors.New("overview requires local compaction and a 24576 token window")
 	}
 	if slices.ContainsFunc(tasks, scenario.pressure) && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < pressureWindow) {
@@ -208,7 +216,7 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 		}
 		runner = fmt.Sprintf("%x", digest.Sum(nil))
 	}
-	if opts.scenario == "overview" {
+	if opts.scenario == "overview" || opts.scenario == "assessment" {
 		runner = build
 	}
 	if report.Scenario != "" || opts.oauthHelper != "" {
@@ -252,6 +260,9 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 		_ = set.Close(ctx)
 		_ = db.Close()
 		return nil, err
+	}
+	if replay.scenario.recall() {
+		available = nil
 	}
 	cfg := core.Config{Logger: slog.New(slog.DiscardHandler), Workspace: e.workspace, StateDir: state, ProjectConfig: &s.project, Tools: available,
 		SessionStore: db.Session(), LeaseGuard: db, PermissionCeiling: core.PermissionWorkspace, PermissionPolicy: set.PermissionPolicy(nil), ProtocolAdapters: modeladapters.Adapters()}
@@ -313,15 +324,18 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 
 func (s longSuite) settings(task scenario) core.SessionSettings {
 	settings := core.SessionSettings{ModelProfile: s.report.Profile, PermissionMode: string(core.PermissionWorkspace), ReasoningEffort: s.report.Reasoning}
-	if task.ID == "overview" {
-		settings.ContextWindow = new(int64(24576))
-		settings.ReserveOutputTokens = new(int64(2048))
-		settings.AutoCompact = new(true)
-		settings.AutoCompactThreshold = new(0.4)
-	}
-	if task.pressure() {
+	if task.pressure() && s.report.Scenario != "assessment" {
 		window, reserve, ratio, auto := pressureWindow, pressureReserve, pressureThreshold, true
 		settings.ContextWindow, settings.ReserveOutputTokens, settings.AutoCompactThreshold, settings.AutoCompact = &window, &reserve, &ratio, &auto
+	}
+	if task.ID == "overview" || s.report.Scenario == "assessment" {
+		settings.ContextWindow = new(int64(24576))
+		settings.ReserveOutputTokens = new(int64(2048))
+		settings.AutoCompact = new(task.ID != "recall")
+		settings.AutoCompactThreshold = new(0.4)
+		if task.ID == "retention" {
+			settings.AutoCompactThreshold = new(0.15)
+		}
 	}
 	return settings
 }
@@ -354,11 +368,14 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 		}
 	}
 	e.tests = newTestRuns(task)
+	if s.report.Scenario == "assessment" && task.ID == "durations" {
+		e.tests.initial = e.tests.revision(e.workspace)
+	}
 	state := filepath.Join(dir, "state")
 	replay := &scenarioReplay{scenario: task}
 	var trace *trialTrace
 	if s.report.Scenario != "" || s.oauthHelper != "" {
-		trace = &trialTrace{live: s.report.Live}
+		trace = &trialTrace{live: s.report.Live, overview: task.ID == "overview", recall: task.recall()}
 	}
 	host, err := s.open(ctx, e, state, replay, trace)
 	if err != nil {
@@ -472,12 +489,13 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 			c.ErrorType = "unverified_or_exhausted_budget"
 			break
 		}
-		if task.ID == "overview" {
-			correct := strings.TrimSpace(finalText(result.Response)) == step.Want && overviewIntact(e.workspace, task)
-			if index == 0 {
-				correct = correct && len(c.Attempts) == 1
+		if task.questions() {
+			intact := task.recall() || overviewIntact(e.workspace, task)
+			trace.scoreQuestion(&c, task, index, finalText(result.Response), intact)
+			if !intact {
+				c.ErrorType = "fixture_changed"
+				break
 			}
-			c.Checks = append(c.Checks, checkResult{Description: fmt.Sprintf("turn %d exact answer and intact source", index+1), Passed: correct})
 			continue
 		}
 		files, valid := submission(e.workspace, task)
@@ -504,8 +522,10 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 	if c.ErrorType == "" {
 		c.Status = "completed"
 	}
-	if task.ID == "overview" {
-		c.Checks = append(c.Checks, checkResult{Description: "compacted before final answer", Passed: c.Compactions > 0 && c.Turns == len(task.Turns)})
+	if s.report.Scenario == "assessment" {
+		finishAssessment(&c, task)
+	}
+	if task.questions() {
 		return c, nil
 	}
 	c.Checks = append(c.Checks, checkResult{Description: commandCheck, Passed: c.Turns == len(task.Turns) && c.VerifiedTurns == c.Turns})

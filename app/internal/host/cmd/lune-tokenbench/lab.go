@@ -198,6 +198,7 @@ type testAttempt struct {
 }
 
 type testRuns struct {
+	initial   string
 	task      scenario
 	mu        sync.Mutex
 	tested    map[[2]string]testAttempt
@@ -218,6 +219,47 @@ func (r *testRuns) record(execution, invocation, revision string, status testSta
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tested[[2]string{execution, invocation}] = testAttempt{revision, status}
+}
+
+func (r *testRuns) failedOriginal(execution, invocation string) bool {
+	if r == nil || r.initial == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := r.tested[[2]string{execution, invocation}]
+	return a.revision == r.initial && a.status == testFailed
+}
+
+// Classify missing proof without interpreting shell text or accepting
+// a successful test of another revision. Only used after the turn settles.
+func (r *testRuns) verificationGap(execution string, d turnEvidence) string {
+	if r == nil || r.initial == "" || d.Verified {
+		return ""
+	}
+	if len(d.Tests) > 0 {
+		switch d.Tests[len(d.Tests)-1] {
+		case testFailed:
+			return "submitted_test_failed"
+		case testUnknown:
+			return "unknown_exit"
+		default:
+			return "later_edit"
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	gap := "no_standalone_test"
+	for key, a := range r.tested {
+		if key[0] != execution {
+			continue
+		}
+		if a.revision == "" || a.status == testUnknown {
+			return "unconfirmed_revision_or_exit"
+		}
+		gap = "different_revision"
+	}
+	return gap
 }
 
 // Only a designated test of the submitted bytes can change its verdict.
@@ -265,6 +307,9 @@ func (e commandEvidence) observe(c *caseReport, d *turnEvidence, event core.Even
 		failed = failed || event.CommandExitCode == nil || event.CommandStatus.Active()
 		if !failed {
 			c.CommandsOK++
+		}
+		if d != nil && len(d.Tests) == 0 && e.tests.failedOriginal(event.ExecutionID, t.InvocationID) {
+			d.InitialFailure = true
 		}
 		if status, matched := e.tests.forSubmission(event.ExecutionID, t.InvocationID); matched {
 			if failed && status == testPassed {
@@ -323,7 +368,9 @@ func collectEvents(ctx context.Context, client *core.Core, session string, c *ca
 			c.VerifiedTurns = len(evidence.verified)
 			for id, n := range turns {
 				if n > 0 && n <= len(c.Diagnostics) {
-					c.Diagnostics[n-1].Verified = evidence.verified[id]
+					d := &c.Diagnostics[n-1]
+					d.Verified = evidence.verified[id]
+					d.VerificationGap = tests.verificationGap(id, *d)
 				}
 			}
 			return nil

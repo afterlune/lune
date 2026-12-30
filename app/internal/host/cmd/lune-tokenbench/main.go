@@ -45,7 +45,7 @@ func runCLI(args []string) error {
 		return checkFixture(*id, *workspace, *turn, *helper, os.Stdin, os.Stdout)
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
-		suite := flags.String("suite", "files", "files, projects, overview (six project comprehension turns) or long (six isolated Linux CLI projects)")
+		suite := flags.String("suite", "files", "files, projects, overview (six comprehension turns), assessment (overview, two recall trials and repair) or long (six isolated Linux CLI projects)")
 		helper := flags.String("sandbox-helper", "", "path to the matching lune-sandbox helper for long tasks")
 		paired := flags.Bool("paired", false, "run both long-task strategies in alternating order (twice as many runs); writes --out and a sibling .candidate.json")
 		resume := flags.Bool("resume", false, "continue matching long reports without repeating started runs")
@@ -71,16 +71,16 @@ func runCLI(args []string) error {
 		if !*live && (*configPath != "" || *profile != "" || *casesPath != "") {
 			return errors.New("custom cases, profiles and model configs require --live")
 		}
-		if *suite == "overview" {
+		if *suite == "overview" || *suite == "assessment" {
 			if *paired || *pruneFirst || *scenarioID != "" || *casesPath != "" {
-				return errors.New("overview uses one fixed fixture and strategy")
+				return errors.New("assessment suites use fixed fixtures and strategy")
 			}
-			if *live && *repeat < 3 {
-				return errors.New("live overview requires --repeat 3 or more")
+			if *live && *repeat < 5 {
+				return errors.New("live assessment requires --repeat 5 or more")
 			}
-			*suite, *scenarioID = "long", "overview"
-		} else if *scenarioID == "overview" {
-			return errors.New("use --suite overview")
+			*suite, *scenarioID = "long", *suite
+		} else if *scenarioID == "overview" || *scenarioID == "assessment" {
+			return errors.New("use --suite overview or assessment")
 		}
 		if *auth != "" || *oauthHelper != "" {
 			if *auth != "chatgpt" || *oauthHelper == "" || !*live || *suite != "long" || (*scenarioID == "" && !*paired) || *configPath != "" || *profile != "" {

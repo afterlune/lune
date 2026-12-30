@@ -57,7 +57,7 @@ func TestOverviewRejectsIncompleteOrMixedReports(t *testing.T) {
 	if runCLI([]string{"run", "--suite", "overview", "--live", "--repeat", "2"}) == nil {
 		t.Fatal("short live run")
 	}
-	a := benchmarkReport{Suite: "long", Scenario: "overview", Strategy: "baseline", Repeats: 1, Model: "one", Cases: []caseReport{{ID: "overview", Runner: "a", Model: "one", Contract: fingerprint(overviewScenario()), Repeat: 1}}}
+	a := benchmarkReport{Suite: "long", Scenario: "overview", Strategy: "baseline", Repeats: 1, Model: "one", Cases: []caseReport{{ID: "overview", Runner: "a", Model: "one", Status: "failed", Turns: 1, Diagnostics: []turnEvidence{{Turn: 1, Status: "failed"}}, Contract: fingerprint(overviewScenario()), Repeat: 1}}}
 	b := a
 	b.Cases = append([]caseReport(nil), a.Cases...)
 	b.Model = "two"

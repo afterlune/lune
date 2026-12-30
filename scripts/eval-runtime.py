@@ -30,7 +30,7 @@ CASES = {
     "internal/bootstrap": ["PlanExtensionStateSurvivesPauseAndRestart", "WithdrawnPlanCannotBeImplemented", "RecoveredCommandEvidence", "DiagnosisUsesRetainedCommandEvidence", "CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
         "SubagentReceipts", "RebindSessionReopensCodingToolsetAndClearsAuthorizations", "CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
-    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
+    "internal/host/cmd/lune-tokenbench": ["AssessmentAnswerDiagnostics", "AssessmentHistoryTreatment", "AssessmentWithoutCompaction", "OverviewRejectsIncompleteOrMixedReports", "ReplayUsesActualRequests", "OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
                                             "OldTextCompactorPreservesRecentEvidence", "OldTextCompactorFallsBackWithoutMutation",
                                             "BenchmarkIdentityIsExplicitAndIsolated", "RateRevisionContract", "RevisedFeeNeedsCurrentEvidence",
                                             "LastVerificationForSubmittedRevision", "UnrelatedFailurePreservesVerification", "VerificationBindsCommandToSubmittedRevision", "CommandEvidenceRequiresVerificationAfterEdits","LongCLIRequiresExplicitScope",
@@ -193,6 +193,9 @@ def main():
             subprocess.run(["go", "test", "-count=1", "-run", "^Test(SingleCommandAuditSummary|LabIsolationAndOracle|RateRevisionPublicChecks|LongLiveAdapterWithLocalServer|OAuthSuiteAdmission|SelectedPairThroughNativeHelper|SelectedPairStopsOnProviderFailure)$",
                             "./app/internal/host/cmd/lune-tokenbench"], check=True, cwd=root,
                            env=dict(os.environ, LUNE_TEST_SANDBOX=str(helper)), stdout=sys.stderr)
+            subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run", "--suite", "assessment",
+                            "--sandbox-helper", str(helper), "--out", str(pathlib.Path(tmp) / "assessment.json")],
+                           check=True, cwd=root, stdout=sys.stderr)
             long_report = pathlib.Path(tmp) / "long.json"
             subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run", "--suite", "long",
                             "--sandbox-helper", str(helper), "--paired", "--out", str(long_report)],

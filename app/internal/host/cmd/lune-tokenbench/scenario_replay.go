@@ -46,6 +46,9 @@ func projectReplay(task benchmarkCase) *scenarioReplay {
 
 func (p *scenarioReplay) begin(index int) {
 	p.turn, p.step, p.calls = index, 0, nil
+	if p.scenario.recall() {
+		return
+	}
 	if p.scenario.ID == "overview" {
 		p.answer = p.scenario.Turns[index].Want
 		for _, file := range [][]string{nil, {"README.md", "api.py"}, {"settings.py", "rates.py"}, {"check.py"}, {"release.log"}, nil}[index] {
@@ -154,6 +157,14 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		encoded, err := json.Marshal(req.Input)
 		if err != nil {
 			return nil, err
+		}
+		if p.scenario.recall() {
+			for _, part := range strings.Split(retentionFacts, "|") {
+				if !strings.Contains(string(encoded), part) {
+					return respond("unknown"), nil
+				}
+			}
+			return respond(retentionFacts), nil
 		}
 		if p.scenario.ID == "rate-revision" && !strings.Contains(string(encoded), revisedFee) {
 			// A clipped audit may omit the decision in its middle. Re-read
