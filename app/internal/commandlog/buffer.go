@@ -31,8 +31,8 @@ func Append(head, tail, data []byte) ([]byte, []byte) {
 		tail = tail[:0]
 	} else {
 		n := room - len(data)
-		copy(tail, tail[len(tail)-n:])
-		tail = tail[:n]
+		// Slide the window. append copies only when spare capacity runs out.
+		tail = tail[len(tail)-n:]
 	}
 	tail = append(tail, data...)
 	// A cut through a rune belongs to the lost interval.
@@ -76,8 +76,8 @@ func Valid(head, tail []byte, end int64) bool {
 		n <= Limit && Limit-n < utf8.UTFMax
 }
 
-// Buffer serializes stdout and stderr, including the optional streaming
-// callback. A rejected write is not part of the captured output.
+// Buffer serializes stdout and stderr. A streaming consumer owns retention.
+// Without one, the buffer keeps a bounded standalone result.
 type Buffer struct {
 	OnOutput   func([]byte) error
 	Cancel     func()
@@ -101,6 +101,7 @@ func (b *Buffer) Write(p []byte) (int, error) {
 			}
 			return 0, err
 		}
+		return len(p), nil
 	}
 	b.head, b.tail = Append(b.head, b.tail, p)
 	b.end += int64(len(p))

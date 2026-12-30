@@ -43,10 +43,11 @@ type StartCondition struct {
 }
 
 type DerivedTurn struct {
-	Check      *StartCondition
-	NewSession bool
-	Title      string
-	Analysis   *AnalysisMetadata
+	ExpectedModelBinding string
+	Check                *StartCondition
+	NewSession           bool
+	Title                string
+	Analysis             *AnalysisMetadata
 }
 
 // SubmitDerivedTurn commits the target snapshot, first turn, queued event
@@ -202,6 +203,13 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	return stored, saved, err
 }
 
+func (c *Core) sessionPermission(saved Session) PermissionMode {
+	if saved.Settings.PermissionMode != "" {
+		return PermissionMode(saved.Settings.PermissionMode)
+	}
+	return c.PermissionMode()
+}
+
 func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTurnRequest, error) {
 	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
 		return storedTurnRequest{}, errors.New("task input must be valid JSON")
@@ -230,11 +238,7 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 		return storedTurnRequest{}, err
 	}
 	if request.PermissionMode == "" {
-		if saved.Settings.PermissionMode != "" {
-			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
-		} else {
-			request.PermissionMode = c.PermissionMode()
-		}
+		request.PermissionMode = c.sessionPermission(saved)
 	}
 	request.PermissionLimit, err = c.limitAnalysis(saved, request.PermissionLimit)
 	if err != nil {
@@ -244,7 +248,7 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 	if err != nil {
 		return storedTurnRequest{}, err
 	}
-	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
+	resolvedTurn, err := c.resolveTurnModel(snap, saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions})
 	if err != nil {
 		return storedTurnRequest{}, err
 	}
@@ -253,19 +257,11 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 			return storedTurnRequest{}, err
 		}
 	}
-	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, resolvedTurn.SessionSettings)
-	if err != nil {
-		return storedTurnRequest{}, err
-	}
-	profile, _ := snap.models.Profile(settings.ModelProfile)
-	provider, ok := snap.models.ProviderConfig(profile.Provider)
-	if !ok {
-		return storedTurnRequest{}, fmt.Errorf("provider %q is not configured", profile.Provider)
-	}
 	request.Model = strings.TrimSpace(request.Model)
 	stored := storedTurnRequest{
-		Settings: settings, EnforceBudget: resolvedTurn.EnforceContextBudget, ModelBinding: modelBinding(profile, provider, request.Model),
-		Input: append(json.RawMessage(nil), request.Input.Raw...), Attachments: request.Input.attachments,
+		Settings: resolvedTurn.SessionSettings, EnforceBudget: resolvedTurn.EnforceContextBudget,
+		ModelBinding: modelBinding(resolvedTurn.profile, resolvedTurn.provider, request.Model),
+		Input:        append(json.RawMessage(nil), request.Input.Raw...), Attachments: request.Input.attachments,
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
 		PermissionOverride: string(mode), PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),
@@ -302,6 +298,9 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	stored, err := c.prepareSessionTurn(saved, request)
 	if err != nil {
 		return TurnSubmission{}, nil, err
+	}
+	if spec := opts.target; spec != nil && spec.ExpectedModelBinding != "" && spec.ExpectedModelBinding != stored.ModelBinding {
+		return TurnSubmission{}, nil, storage.ErrSourceChanged
 	}
 	if opts.check != nil {
 		stored.Check = opts.check

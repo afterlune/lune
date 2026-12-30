@@ -284,16 +284,57 @@ func checkContextBudget(options agentloop.TaskOptions, transcript *publicmodel.R
 	return fmt.Errorf("session history is about %d tokens, above the %d-token budget of the selected model settings; enable automatic compaction, raise the context window, or continue in a new context", estimated, usable)
 }
 
-// Only the root task may consult its session's retained observations. Use
-// the frozen service (including account), independent of the model name.
-func (c *Core) withInvocationHistory(ctx context.Context, setup *taskRunSetup) context.Context {
-	saved := &setup.saved
-	if saved.Delegation != nil || saved.ID == "" || setup.profile.Provider == "" {
+// Resolve the same recipient for evidence collection and turn admission.
+type turnModel struct {
+	ResolvedTurnSettings
+	profile  publicmodel.ModelProfile
+	provider modelruntime.ProviderConfig
+}
+
+func (c *Core) resolveTurnModel(snap *runtimeSnapshot, settings SessionSettings, intent TurnSettingsIntent) (turnModel, error) {
+	resolved, err := c.resolveTurnSettings(settings, intent, snap)
+	if err != nil {
+		return turnModel{}, err
+	}
+	resolved.SessionSettings, err = c.normalizeSessionSettingsWithSnapshot(snap, resolved.SessionSettings)
+	if err != nil {
+		return turnModel{}, err
+	}
+	profile, _ := snap.models.Profile(resolved.SessionSettings.ModelProfile)
+	provider, ok := snap.models.ProviderConfig(profile.Provider)
+	if !ok {
+		return turnModel{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+	}
+	return turnModel{resolved, profile, provider}, nil
+}
+
+// DiagnosisContext scopes a read to the source session and the requesting
+// client's ceiling. The independent turn still executes read-only. Admission
+// must match the returned binding, including across catalog reloads.
+func (c *Core) DiagnosisContext(ctx context.Context, view SessionView, limit PermissionMode) (context.Context, string, error) {
+	saved := view.Session
+	effective, err := c.restrictPermissions(limit, string(c.sessionPermission(saved)))
+	if err != nil {
+		return nil, "", err
+	}
+	target, err := c.resolveTurnModel(c.currentConfig(), saved.Settings, TurnSettingsIntent{})
+	if err != nil {
+		return nil, "", err
+	}
+	active := view.State.Task.ExecutionID
+	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: saved.ID, ExecutionID: active, AgentID: "lead", PermissionMode: string(effective)})
+	ctx = c.withInvocationHistory(ctx, saved, active, target.profile.Provider, target.provider)
+	return ctx, modelBinding(target.profile, target.provider, ""), nil
+}
+
+// Only the active execution can use observations before transcript commit.
+// The frozen service includes the account and is independent of model name.
+func (c *Core) withInvocationHistory(ctx context.Context, saved Session, execution, provider string, cfg modelruntime.ProviderConfig) context.Context {
+	if saved.Delegation != nil || saved.ID == "" || provider == "" {
 		return publictool.WithInvocationHistory(ctx, publictool.InvocationHistory{})
 	}
-	session, execution := saved.ID, setup.taskOptions.ExecutionID
-	workspace := saved.WorkspaceIdentity
-	service := modelBinding(publicmodel.ModelProfile{Provider: setup.profile.Provider}, setup.provider, "")
+	session, workspace := saved.ID, saved.WorkspaceIdentity
+	service := modelBinding(publicmodel.ModelProfile{Provider: provider}, cfg, "")
 	identity, _ := json.Marshal([]string{service, c.workspace, workspace, c.PermissionProvider().Fingerprint()})
 	return publictool.WithInvocationHistory(ctx, publictool.InvocationHistory{
 		Binding: fmt.Sprintf("%x", sha256.Sum256(identity)),

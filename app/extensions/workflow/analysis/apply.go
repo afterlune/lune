@@ -18,8 +18,15 @@ const ApplyCapability = "analysis.apply"
 var ErrStale = errors.New("analysis evidence changed; run a fresh analysis before applying it")
 
 type Commands interface {
-	ListCommands(context.Context, string) ([]core.CommandInfo, error)
-	ReadCommand(context.Context, string, string, core.CommandReadOptions) (core.CommandOutput, error)
+	CommandEvidence(ctx context.Context, session, execution string, limit int) ([]core.CommandOutput, error)
+}
+
+func commandDigest(logs []diagnosisCommandLog) (string, error) {
+	data, err := json.Marshal(logs)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 type evidenceCheck struct {
@@ -51,11 +58,10 @@ func Scope(workspace string, commands Commands) ext.TurnScope {
 			if err != nil {
 				return err
 			}
-			data, err := json.Marshal(logs)
+			current, err = commandDigest(logs)
 			if err != nil {
 				return err
 			}
-			current = fmt.Sprintf("%x", sha256.Sum256(data))
 		default:
 			return ErrStale
 		}

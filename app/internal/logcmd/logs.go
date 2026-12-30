@@ -23,8 +23,7 @@ type View struct {
 }
 
 func Read(args []string, commands []tool.CommandInfo, read func(string, tool.CommandReadOptions) (tool.CommandOutput, error)) (View, error) {
-	opts := tool.CommandReadOptions{Tail: true}
-	lines := 50
+	opts := tool.CommandReadOptions{Tail: true, TailLines: 50}
 	if len(args) == 3 {
 		switch args[1] {
 		case "--tail", "-n":
@@ -32,7 +31,7 @@ func Read(args []string, commands []tool.CommandInfo, read func(string, tool.Com
 			if err != nil || n <= 0 {
 				return View{}, usageError()
 			}
-			lines = n
+			opts.TailLines = n
 		case "--cursor":
 			cursor, err := strconv.ParseInt(args[2], 10, 64)
 			if err != nil || cursor < 0 {
@@ -74,12 +73,11 @@ func Read(args []string, commands []tool.CommandInfo, read func(string, tool.Com
 	if out.Gap != nil {
 		notes = append(notes, fmt.Sprintf("Bytes [%d, %d) no longer retained.", out.Gap.From, out.Gap.To))
 	}
+	if out.Truncated && out.Gap == nil {
+		notes = append(notes, "Captured output is incomplete.")
+	}
 	if opts.Tail && out.Screen == nil {
-		parts := tool.SplitOutputLines(v.Text)
-		if len(parts) > lines {
-			v.Text = strings.Join(parts[len(parts)-lines:], "")
-		}
-		if out.Cursor > 0 || len(parts) > lines {
+		if out.Cursor > 0 {
 			notes = append(notes, fmt.Sprintf("From start: /logs %s --cursor 0", v.ID))
 		}
 	} else if out.Screen == nil {

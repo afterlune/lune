@@ -105,7 +105,10 @@ func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (
 }
 
 func recoveryContext(ctx context.Context, row storage.ToolInvocation) context.Context {
-	return publictool.WithCallIdentity(ctx, publictool.CallIdentity{RunID: row.RunID, SessionID: row.SessionID, ExecutionID: row.ExecutionID, AgentID: row.AgentID, InvocationID: row.InvocationID})
+	return publictool.WithCallIdentity(ctx, publictool.CallIdentity{
+		RunID: row.RunID, SessionID: row.SessionID, ExecutionID: row.ExecutionID,
+		AgentID: row.AgentID, InvocationID: row.InvocationID, PermissionMode: publictool.PermissionModeFromContext(ctx),
+	})
 }
 
 func retryMatches(row storage.ToolInvocation, binding tool.ExecutionBinding) bool {

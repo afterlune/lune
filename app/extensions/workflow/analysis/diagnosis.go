@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -61,30 +60,50 @@ type DiagnosisEvidence struct {
 	Omitted           string                    `json:"omitted,omitempty"`
 }
 
-func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID string) (core.Session, []byte, error) {
+type DiagnosisSnapshot struct {
+	Source   core.Session
+	Evidence DiagnosisEvidence
+	binding  string
+}
+
+func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID string) (DiagnosisSnapshot, error) {
 	runtime, err := s.Core.OpenSessionRuntimeReadOnly(ctx, sessionID)
 	if err != nil {
-		return core.Session{}, nil, err
+		return DiagnosisSnapshot{}, err
 	}
 	defer runtime.Close(context.Background())
 	// Use the same store revision for the transcript, task and pending
 	// decisions. Never attach a later event to that snapshot.
 	view, err := runtime.View(ctx)
 	if err != nil {
-		return core.Session{}, nil, err
+		return DiagnosisSnapshot{}, err
+	}
+	// Receipts and runtime events deliberately survive rewind. Only a
+	// live task or a retained turn may become the default target.
+	if executionID == "" {
+		executionID = view.State.Task.ExecutionID
+		for i := len(view.Session.Origins) - 1; executionID == "" && i >= 0; i-- {
+			if origin := view.Session.Origins[i]; origin.Count > 0 {
+				executionID = origin.ExecutionID
+			}
+		}
+	}
+	ctx, binding, err := s.Core.DiagnosisContext(ctx, view, s.Limit)
+	if err != nil {
+		return DiagnosisSnapshot{}, err
 	}
 	history, err := view.Session.PortableTranscript()
 	if err != nil {
-		return core.Session{}, nil, err
+		return DiagnosisSnapshot{}, err
 	}
 	const eventWindow = 200
 	events, err := runtime.RecentRuntimeEvents(ctx, eventWindow)
 	if err != nil {
-		return core.Session{}, nil, err
+		return DiagnosisSnapshot{}, err
 	}
 	filteredEvents := make([]diagnosisEvent, 0, len(events))
 	for _, event := range events {
-		if event.Cursor > view.Cursor || executionID != "" && event.ExecutionID != executionID {
+		if executionID == "" || event.Cursor > view.Cursor || event.ExecutionID != executionID {
 			continue
 		}
 		switch event.Kind {
@@ -112,7 +131,7 @@ func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID st
 
 	logs, err := s.commandLogs(ctx, sessionID, executionID)
 	if err != nil {
-		return core.Session{}, nil, err
+		return DiagnosisSnapshot{}, err
 	}
 	conversation := make([]diagnosisTranscriptItem, 0, 12)
 	for _, item := range assistanttext.Transcript(history) {
@@ -135,8 +154,7 @@ func (s Service) CollectDiagnosis(ctx context.Context, sessionID, executionID st
 	if executionID != "" && len(filteredEvents) == 0 {
 		evidence.Omitted = fmt.Sprintf("No diagnostic events for the selected execution were found in the most recent %d session events.", eventWindow)
 	}
-	encoded, err := json.Marshal(evidence)
-	return view.Session, encoded, err
+	return DiagnosisSnapshot{Source: view.Session, Evidence: evidence, binding: binding}, nil
 }
 
 func taskDiagnosisPrompt(evidence []byte, sessionID, executionID string) string {
@@ -168,45 +186,21 @@ func truncateRunes(value string, limit int) string {
 }
 
 func (s Service) commandLogs(ctx context.Context, sessionID, executionID string) ([]diagnosisCommandLog, error) {
-	var err error
-	var commands []core.CommandInfo
-	if s.Commands != nil {
-		commands, err = s.Commands.ListCommands(ctx, sessionID)
-		if err != nil {
-			return nil, err
-		}
+	if s.Commands == nil || executionID == "" {
+		return []diagnosisCommandLog{}, nil
 	}
-
-	selectedCommands := commands
-	if executionID != "" {
-		matched := make([]core.CommandInfo, 0, len(commands))
-		for _, command := range commands {
-			if command.ExecutionID == executionID {
-				matched = append(matched, command)
-			}
-		}
-		selectedCommands = matched
+	pages, err := s.Commands.CommandEvidence(ctx, sessionID, executionID, 10)
+	if err != nil {
+		return nil, err
 	}
-	if len(selectedCommands) > 10 {
-		selectedCommands = selectedCommands[len(selectedCommands)-10:]
+	logs := make([]diagnosisCommandLog, 0, len(pages))
+	for _, page := range pages {
+		text, truncated := page.PreviewText()
+		logs = append(logs, diagnosisCommandLog{
+			Command: page.Command.Command, Status: string(page.Command.Status), ExitCode: page.Command.ExitCode,
+			Output: text, Truncated: truncated, Gap: page.Gap,
+			NetworkDisabled: page.NetworkDisabled, Error: truncateRunes(page.Error, 800),
+		})
 	}
-	logs := make([]diagnosisCommandLog, 0, len(selectedCommands))
-	for _, command := range selectedCommands {
-		output, readErr := s.Commands.ReadCommand(ctx, sessionID, command.ID, core.CommandReadOptions{})
-		row := diagnosisCommandLog{Command: command.Command, Status: string(command.Status), ExitCode: command.ExitCode}
-		if readErr != nil {
-			row.Error = truncateRunes(readErr.Error(), 800)
-		} else {
-			// The process may have exited between listing and reading the log.
-			if output.Command.Status != "" {
-				row.Status, row.ExitCode = string(output.Command.Status), output.Command.ExitCode
-			}
-			row.Output, row.Truncated = output.PreviewText()
-			row.Gap, row.NetworkDisabled = output.Gap, output.NetworkDisabled
-			row.Error = truncateRunes(output.Error, 800)
-		}
-		logs = append(logs, row)
-	}
-
 	return logs, nil
 }

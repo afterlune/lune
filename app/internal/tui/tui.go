@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/charmbracelet/colorprofile"
@@ -26,6 +27,7 @@ type MCPController interface {
 
 // CommandController exposes externalized background/foreground command control to the TUI.
 type CommandController interface {
+	analysis.Commands
 	ListCommands(ctx context.Context, sessionID string) ([]core.CommandInfo, error)
 	ReadCommand(ctx context.Context, sessionID, id string, opts core.CommandReadOptions) (core.CommandOutput, error)
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)

@@ -14,6 +14,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/logcmd"
 )
 
 type memoryStore struct {
@@ -680,6 +681,29 @@ func TestExecutorReportedLossIsNotACursorGap(t *testing.T) {
 		got, found, err := m.Recover(ctx, publictool.CallIdentityFromContext(ctx), "test")
 		if err != nil || !found || got.Output != "retained" || !got.Truncated || got.Gap != nil || got.Clipped {
 			t.Fatalf("supervised=%v: %+v, %v", supervised, got, err)
+		}
+	}
+}
+
+func TestLogTailSpansPages(t *testing.T) {
+	line := strings.Repeat("文", 665) + "1234\n"
+	for _, incomplete := range []bool{false, true} {
+		m, _ := managerForTest(t, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			return publictool.CommandResult{Output: strings.Repeat(line, 100), ExitCode: new(0), OutputTruncated: incomplete}, nil
+		}), publictool.CommandOptions{})
+		page, err := m.Start(identityContext(), publictool.CommandRequest{Command: "build"}, 0, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(id string, opts publictool.CommandReadOptions) (publictool.CommandOutput, error) {
+			return m.Read(t.Context(), "session", id, "", "", opts)
+		}
+		v, err := logcmd.Read([]string{page.Command.ID, "--tail", "50"}, []publictool.CommandInfo{page.Command}, read)
+		if _, err := m.ReadStatus(identityContext(), page.Command.ID, publictool.CommandReadOptions{Tail: true, TailLines: 50}); err == nil {
+			t.Fatal("host line request reached the model read path")
+		}
+		if err != nil || v.Text != strings.Repeat(line, 50) || strings.Contains(v.Note, "incomplete") != incomplete {
+			t.Errorf("tail bytes %d, incomplete %v, err %v", len(v.Text), incomplete, err)
 		}
 	}
 }

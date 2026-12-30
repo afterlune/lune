@@ -121,6 +121,9 @@ type CommandReadOptions struct {
 	AfterRevision uint64
 	// Tail returns the last page of this snapshot. It excludes a partial live rune.
 	Tail bool
+	// TailLines asks a human log viewer for lines from one retained tail.
+	// Zero keeps the ordinary byte page. Unavailable to model calls.
+	TailLines int
 	// LimitBytes bounds the contiguous raw bytes read. Zero uses the full page.
 	LimitBytes int
 	Cursor     int64

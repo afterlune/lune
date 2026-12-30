@@ -2,6 +2,7 @@ package commandlog
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -43,5 +44,33 @@ func TestSuffixStartPreservesInvalidBytes(t *testing.T) {
 				t.Fatalf("dropped invalid bytes at %d: %x", i, raw)
 			}
 		}
+	}
+}
+
+func TestStreamHasOneCollector(t *testing.T) {
+	var seen int
+	b := Buffer{OnOutput: func(data []byte) error { seen += len(data); return nil }}
+	chunk := bytes.Repeat([]byte("a"), 4096)
+	for range 300 {
+		if n, err := b.Write(chunk); n != len(chunk) || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if seen != 300*len(chunk) || len(b.head)+len(b.tail) != 0 {
+		t.Fatal("stream was lost or captured twice")
+	}
+}
+
+func BenchmarkAppendRollingLog(b *testing.B) {
+	for _, n := range []int{256, 4096, 32768} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			chunk := bytes.Repeat([]byte("x"), n)
+			var head, tail []byte
+			tail = make([]byte, Limit)
+			b.SetBytes(int64(n))
+			for b.Loop() {
+				head, tail = Append(head, tail, chunk)
+			}
+		})
 	}
 }

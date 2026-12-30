@@ -35,6 +35,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
   let queued
   let draft
   let delayedLog
+  let failedList = false, retriedList = false, retryReads = 0
   const logReads = []
   page.on('pageerror', error => errors.push(error.message))
   await serveAssets(page, origin)
@@ -56,14 +57,30 @@ export async function exerciseWorkbench(browser, serveAssets) {
           result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'command.control'], permissionMode: 'workspace' }
           break
         case 'command.list':
-          result = ['build', 'delayed', 'other', 'scroll'].map(name => ({ id: name, status: 'succeeded', command_text: name, session_id: p.sessionId }))
+          if (retryReads && !failedList) {
+            failedList = true
+            send({ error: { code: -32000, message: 'temporary list failure' } })
+            return
+          }
+          if (failedList) retriedList = true
+          result = ['build', 'delayed', 'other', 'scroll', 'retry'].map(name => ({
+            id: name, status: name === 'retry' ? 'running' : 'succeeded', command_text: name, session_id: p.sessionId,
+          }))
           break
         case 'command.read': {
+          if (p.commandId === 'retry' && ++retryReads === 1) {
+            send({ error: { code: -32000, message: 'temporary log failure' } })
+            return
+          }
           logReads.push(p)
           const command = { id: p.commandId, session_id: p.sessionId, status: 'succeeded' }
           if (p.commandId !== 'build') {
             const text = p.commandId === 'scroll' ? 'scroll line\n'.repeat(200) : p.commandId
             result = { command, output: text, cursor: 0, next_cursor: text.length, end_cursor: text.length }
+            if (p.commandId === 'retry') {
+              command.command_text = 'retry'
+              result.truncated = true
+            }
             if (p.commandId === 'delayed') {
               delayedLog = () => send({ result })
               return
@@ -301,6 +318,17 @@ export async function exerciseWorkbench(browser, serveAssets) {
   assert.equal(await log.evaluate(el => el.scrollTop), 90)
   await follow.click()
   await until(() => log.evaluate(el => el.scrollTop > 100), 'follow again')
+  // One failed list refresh and a failed initial page must recover.
+  // The late list intentionally still shows running after the final page.
+  const retryRow = page.locator('.process-row').filter({ hasText: 'retry' })
+  await retryRow.locator('.process-select').click()
+  await expectLog('retry')
+  await until(() => retriedList, 'list retried')
+  await until(async () => (await retryRow.locator('.process-meta').textContent()) === 'succeeded' &&
+    (await page.locator('.inspector-pane .form-error').count()) === 0, 'terminal status after late list')
+  assert.equal(await retryRow.getByRole('button', { name: 'Stop' }).count(), 0)
+  assert.equal(await page.locator('.process-log-title').textContent(), 'retry · succeeded')
+  await page.getByText('Captured output is incomplete.').waitFor()
   assert.equal(submissions.length, count)
   assert.deepEqual(errors, [])
   await page.close()

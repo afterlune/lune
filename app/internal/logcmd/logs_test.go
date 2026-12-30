@@ -15,8 +15,8 @@ func TestLogsReadTailOrExplicitPage(t *testing.T) {
 		if id != "a1" {
 			t.Fatal(id)
 		}
-		if opt.Tail {
-			return tool.CommandOutput{Output: "old\n\x1b]52;\aend\r!\n  last\n", Cursor: 99000, NextCursor: 99024, EndCursor: 99024}, nil
+		if opt.Tail && opt.TailLines == 2 {
+			return tool.CommandOutput{Output: "\x1b]52;\aend\r!\n  last\n", Cursor: 99000, NextCursor: 99024, EndCursor: 99024}, nil
 		}
 		if opt.Cursor != 6 {
 			t.Fatal(opt)

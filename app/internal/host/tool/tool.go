@@ -212,6 +212,7 @@ func IdempotencyKey(ctx context.Context) string {
 type CommandRequest struct {
 	Terminal *TerminalSize `json:"terminal,omitempty"`
 	// OnOutput receives transient stdout/stderr bytes during Execute only.
+	// The consumer owns retention. A streaming executor may leave Output empty.
 	// Implementations must stop on errors and finish callbacks before returning.
 	OnOutput     func([]byte) error `json:"-"`
 	Command      string

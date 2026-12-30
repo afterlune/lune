@@ -60,12 +60,15 @@ func (m *Manager) AuthorizeControl(ctx context.Context, id string, stop bool) er
 		return err
 	}
 	if len(headers) != 1 || headers[0].Info.ID != id {
-		return errors.New("command does not belong to this owner")
+		return errUnreadableCommand
 	}
 	return authorizeRead(ctx, headers[0].Info, who.SessionID, who.ExecutionID, who.AgentID, !stop)
 }
 
 func (m *Manager) read(ctx context.Context, sessionID, id, executionID, agentID string, options publictool.CommandReadOptions, allowHistory bool) (publictool.CommandOutput, error) {
+	if options.TailLines < 0 || options.TailLines > 0 && (!options.Tail || options.LimitBytes != 0 || executionID != "" || agentID != "" || allowHistory) {
+		return publictool.CommandOutput{}, errors.New("line tails require a host log read")
+	}
 	if ctx == nil || options.Cursor < 0 || options.Tail && options.Cursor != 0 ||
 		options.LimitBytes != 0 && (options.LimitBytes < utf8.UTFMax || options.LimitBytes > ReadLimit) ||
 		options.Wait < 0 || options.Wait > MaxWait {
@@ -101,12 +104,15 @@ func (m *Manager) read(ctx context.Context, sessionID, id, executionID, agentID 
 			return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 		}
 		changed := j.changed
-		_, page := retainedPage(j.record, options)
-		unchanged := len(page) == 0
-		if j.record.Request.Terminal != nil {
-			unchanged = j.record.Screen == nil || j.record.Screen.Revision == options.AfterRevision
+		wait := j.record.Info.Status.Active() && options.Wait > 0
+		if wait {
+			if j.record.Request.Terminal != nil {
+				wait = j.record.Screen == nil || j.record.Screen.Revision == options.AfterRevision
+			} else {
+				_, page := retainedPage(j.record, options)
+				wait = len(page) == 0
+			}
 		}
-		wait := j.record.Info.Status.Active() && options.Wait > 0 && unchanged
 		j.mu.Unlock()
 		if wait {
 			timer := time.NewTimer(options.Wait)
@@ -143,8 +149,9 @@ func (m *Manager) read(ctx context.Context, sessionID, id, executionID, agentID 
 	return output(record, options)
 }
 
-// Recheck the current permission ceiling even when resuming the same
-// execution. Unscoped host inspection keeps its existing ownership rules.
+var errUnreadableCommand = errors.New("command does not belong to this owner")
+
+// Check the current ceiling even when resuming the same execution.
 func authorizeRead(ctx context.Context, info storage.CommandMetadata, session, execution, agent string, allowHistory bool) error {
 	same := info.ReadableBy(session, execution, agent)
 	if same && (execution == "" || agent == "" || info.HistoryBinding == "") {
@@ -159,7 +166,7 @@ func authorizeRead(ctx context.Context, info storage.CommandMetadata, session, e
 			}
 		}
 	}
-	return errors.New("command does not belong to this owner")
+	return errUnreadableCommand
 }
 
 func confirmedLog(status publictool.CommandStatus) bool {
@@ -186,6 +193,24 @@ func retainedPage(record Record, options publictool.CommandReadOptions) (int64, 
 	limit := options.LimitBytes
 	if limit == 0 {
 		limit = ReadLimit
+	}
+	if options.TailLines > 0 {
+		// Work within the bounded retained slice. Fetching several byte pages
+		// separately can mix snapshots of a running job.
+		raw := record.Output
+		if record.Info.Status.Active() {
+			raw = raw[:commandlog.CompletePrefix(raw)]
+		}
+		before := bytes.TrimSuffix(raw, []byte{'\n'})
+		start := 0
+		for range options.TailLines {
+			start = bytes.LastIndexByte(before, '\n') + 1
+			if start == 0 {
+				break
+			}
+			before = before[:start-1]
+		}
+		return record.End - int64(len(record.Output)-start), raw[start:]
 	}
 	if options.Tail {
 		offset := commandlog.SuffixStart(record.Output, max(0, len(record.Output)-limit))
@@ -257,6 +282,7 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 	if err != nil {
 		return nil, err
 	}
+	newestFirst(records)
 	result := make([]publictool.CommandInfo, 0, len(records))
 	for _, record := range records {
 		m.mu.Lock()

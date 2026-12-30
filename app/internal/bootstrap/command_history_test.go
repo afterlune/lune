@@ -13,8 +13,10 @@ import (
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -336,5 +338,214 @@ func TestCommandLogResumeCeiling(t *testing.T) {
 				t.Fatalf("ceiling %s refs=%.130s find=%.130s", ceiling, results["refs"], results["find"])
 			}
 		})
+	}
+}
+
+// Recovery must settle the original invocation exactly once, even when
+// a lower ceiling withholds the log from the new model request.
+func TestRecoveredCommandEvidence(t *testing.T) {
+	for _, limit := range []core.PermissionMode{core.PermissionReadOnly, core.PermissionFullAccess} {
+		t.Run(string(limit), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			project, _ := testProjectWithProvider()
+			p := &planRuntimeProvider{responses: []*model.ModelResponse{
+				{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "build", Name: "command", Arguments: `{"command":"build","yield_time_ms":5000}`}}},
+				completedText("done")}}
+			executor := &historyExecutor{}
+			dir := t.TempDir()
+			open := func() *session.Store {
+				t.Helper()
+				db, err := session.Open(filepath.Join(dir, "history.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { db.Close() })
+				return db
+			}
+			db := open()
+			store := &receiptFailureStore{SessionStore: db, suffix: ":build"}
+			cfg := Config{Config: core.Config{
+				Workspace: t.TempDir(), StateDir: dir, ProjectConfig: &project,
+				ModelProviders: map[string]model.Provider{"stub": p}, SessionStore: store, CommandExecutor: executor,
+			}, Memory: mcp.MemoryConfig{Disabled: true}}
+			rt, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := mustCreatePlanSession(t, rt)
+			if err = rt.SetSessionPermissionMode(ctx, id, core.PermissionFullAccess); err != nil {
+				t.Fatal(err)
+			}
+			input, _ := core.NewTaskInput("verify")
+			if _, err = rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input}); err == nil || !store.failed.Load() {
+				t.Fatalf("expected receipt interruption: %v", err)
+			}
+			if err = rt.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			cfg.SessionStore = open()
+			rt, err = New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rt.Close(context.Background())
+			sr, err := rt.OpenSessionRuntime(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sr.Close(context.Background())
+			sub, err := sr.RecoverWithPermissionLimit(ctx, limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := sr.WaitTurn(ctx, sub.ExecutionID)
+			if err != nil || done.Status != core.TaskCompleted || executor.runs.Load() != 1 {
+				t.Fatalf("recovery: %s %v, runs %d", done.Status, err, executor.runs.Load())
+			}
+			reqs := p.snapshotRequests()
+			for _, item := range reqs[len(reqs)-1].Input.Items {
+				if out, ok := item.(model.InputFunctionCallOutput); ok && out.CallID == "build" {
+					var page tool.CommandOutput
+					if out.Output.Text == nil || json.Unmarshal([]byte(*out.Output.Text), &page) != nil || page.Command.ExitCode == nil || *page.Command.ExitCode != 7 {
+						t.Fatal("lost recorded outcome")
+					}
+					if strings.Contains(page.Output, "START") != (limit == core.PermissionFullAccess) {
+						t.Fatal("recovery ignored current log visibility")
+					}
+					return
+				}
+			}
+			t.Fatal("missing command receipt")
+		})
+	}
+}
+
+type beforeDiagnosisAdmission struct {
+	analysis.Commands
+	reload func() error
+}
+
+func (c beforeDiagnosisAdmission) CommandEvidence(ctx context.Context, session, execution string, limit int) ([]tool.CommandOutput, error) {
+	logs, err := c.Commands.CommandEvidence(ctx, session, execution, limit)
+	if err != nil {
+		return nil, err
+	}
+	return logs, c.reload()
+}
+
+func TestDiagnosisUsesRetainedCommandEvidence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	project, _ := testProjectWithProvider()
+	p := &planRuntimeProvider{responses: []*model.ModelResponse{
+		{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "build", Name: "command", Arguments: `{"command":"build","yield_time_ms":5000}`}}},
+		completedText("done"), completedText("first report"), completedText("applied"), completedText("empty report")}}
+	rt, err := New(Config{Config: core.Config{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project,
+		ModelProviders: map[string]model.Provider{"stub": p}, SessionStore: memory.NewSessionStore(), CommandExecutor: &historyExecutor{},
+	}, Memory: mcp.MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	id := mustCreatePlanSession(t, rt)
+	if err = rt.SetSessionPermissionMode(ctx, id, core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	input, _ := core.NewTaskInput("build")
+	if _, err = rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := rt.ListCommands(ctx, id)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("missing command", err)
+	}
+	svc := analysis.Service{Core: rt.Core, Commands: rt}
+	check := func(want bool) {
+		t.Helper()
+		snapshot, err := svc.CollectDiagnosis(ctx, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev := snapshot.Evidence
+		if ev.SourceExecutionID != rows[0].ExecutionID {
+			t.Fatal("wrong default execution")
+		}
+		if (len(ev.CommandLogs) > 0) != want {
+			t.Errorf("wrong evidence with ceiling %q: %d logs", svc.Limit, len(ev.CommandLogs))
+		}
+	}
+	check(true)
+	svc.Limit = core.PermissionReadOnly
+	check(false)
+	svc.Limit = core.PermissionFullAccess
+	original := project.Models.Providers["stub"]
+	changed := original
+	changed.BaseURL = "https://other-service.invalid"
+	switching := svc
+	switching.Commands = beforeDiagnosisAdmission{Commands: rt, reload: func() error {
+		project.Models.Providers["stub"] = changed
+		_, err := rt.ReloadProjectConfig(ctx, project, "")
+		return err
+	}}
+	_, err = switching.Start(ctx, analysis.Request{Kind: "diagnosis", SourceSessionID: id, SubmissionID: "switch-service"})
+	if !errors.Is(err, storage.ErrSourceChanged) {
+		t.Fatalf("service change at admission: %v", err)
+	}
+	check(false)
+	project.Models.Providers["stub"] = original
+	if _, err = rt.ReloadProjectConfig(ctx, project, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	wait := func(sid, execution string) {
+		t.Helper()
+		sr, err := rt.OpenSessionRuntime(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sr.Close(context.Background())
+		turn, err := sr.WaitTurn(ctx, execution)
+		if err != nil || turn.Status != core.TaskCompleted {
+			t.Fatalf("turn %s: %v", turn.Status, err)
+		}
+	}
+	report, err := svc.Start(ctx, analysis.Request{Kind: "diagnosis", SourceSessionID: id, SubmissionID: "before-rewind"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(report.ID, report.Analysis.ExecutionID)
+	reqs := p.snapshotRequests()
+	if !strings.Contains(modelRequestText(reqs[len(reqs)-1]), "START") {
+		t.Fatal("missing authorized preview")
+	}
+	sub, err := svc.Apply(ctx, report.ID, "return-report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(id, sub.ExecutionID)
+	if replay, err := svc.Apply(ctx, report.ID, "return-report"); err != nil || replay.ExecutionID != sub.ExecutionID {
+		t.Fatal("handoff not idempotent", err)
+	}
+	if _, err = rt.RewindSession(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err = rt.RewindSession(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	target, err := svc.Start(ctx, analysis.Request{Kind: "diagnosis", SourceSessionID: id, SubmissionID: "after-rewind"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(target.ID, target.Analysis.ExecutionID)
+	reqs = p.snapshotRequests()
+	last := modelRequestText(reqs[len(reqs)-1])
+	if target.Analysis.SourceExecutionID != "" || strings.Contains(last, "START") || strings.Contains(last, rows[0].ExecutionID) {
+		t.Fatal("diagnosed a withdrawn execution")
 	}
 }

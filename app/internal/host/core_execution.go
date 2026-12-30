@@ -113,6 +113,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		return reject(err)
 	}
 	saved, taskOptions := setup.saved, setup.taskOptions
+	ctx = c.withInvocationHistory(ctx, saved, taskOptions.ExecutionID, setup.profile.Provider, setup.provider)
 	if check := request.Check; !resume && check != nil {
 		scope := c.startScope(check.Scope)
 		if scope == nil {
@@ -121,7 +122,8 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		if saved.UpdatedAt.UnixNano() != request.SourceVersion {
 			return reject(storage.ErrSourceChanged)
 		}
-		if err := scope.Check(ctx, sessionID, check.Data); err != nil {
+		checkCtx := publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: sessionID, ExecutionID: executionID, AgentID: "lead", PermissionMode: taskOptions.PermissionOverride})
+		if err := scope.Check(checkCtx, sessionID, check.Data); err != nil {
 			return reject(err)
 		}
 	}
@@ -156,7 +158,6 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
 	})
-	ctx = c.withInvocationHistory(ctx, &setup)
 	ctx = publictool.WithPermissionMode(ctx, taskOptions.PermissionOverride)
 	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	defer func() {

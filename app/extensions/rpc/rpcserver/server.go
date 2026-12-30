@@ -56,6 +56,7 @@ type MCPInteractionController interface {
 // CommandController exposes externalized background/foreground command
 // inspection and control to the RPC server.
 type CommandController interface {
+	analysis.Commands
 	ListCommands(ctx context.Context, sessionID string) ([]core.CommandInfo, error)
 	ReadCommand(ctx context.Context, sessionID, id string, opts core.CommandReadOptions) (core.CommandOutput, error)
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)

@@ -2199,9 +2199,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (streamBlocked) return
     if (!client || !activeSessionId || !has('task.diagnose')) return
     const sourceSessionId = activeSessionId
-    const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await submitAction(sourceSessionId, 'diagnosis.start', sourceExecutionId, '', submissionId => client.request<{
+      const result = await submitAction(sourceSessionId, 'diagnosis.start', '', '', submissionId => client.request<{
         session: SessionSummary
         executionId: string
         sourceSessionId: string
@@ -2210,7 +2209,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }>('diagnosis.start', {
         submissionId,
         sourceSessionId,
-        ...(sourceExecutionId ? { sourceExecutionId } : {}),
       }))
       if (!result.evidenceDigest) throw new Error('Core did not return a diagnosis evidence digest.')
       if (clientRef.current !== client || activeSessionIdRef.current !== sourceSessionId) return

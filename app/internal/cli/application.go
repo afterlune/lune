@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 )
@@ -22,6 +23,7 @@ type MCPController interface {
 
 // CommandController exposes externalized background/foreground command inspection to the CLI.
 type CommandController interface {
+	analysis.Commands
 	ListCommands(ctx context.Context, sessionID string) ([]core.CommandInfo, error)
 	ReadCommand(ctx context.Context, sessionID, id string, opts core.CommandReadOptions) (core.CommandOutput, error)
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)

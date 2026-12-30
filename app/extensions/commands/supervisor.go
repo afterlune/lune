@@ -159,6 +159,11 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 	if len(headers) != 1 || i.SessionID != owner.SessionID || i.ExecutionID != owner.ExecutionID || i.InvocationID != owner.InvocationID || i.AgentID != owner.AgentID || i.Command != command {
 		return zero, false, errors.New("conflicting command owner or intent")
 	}
+	// Owner metadata is immutable. Keep host policy outside the job lock.
+	readErr := authorizeRead(ctx, i, owner.SessionID, owner.ExecutionID, owner.AgentID, false)
+	if readErr != nil && !errors.Is(readErr, errUnreadableCommand) {
+		return zero, false, readErr
+	}
 	m.mu.Lock()
 	j := m.jobs[i.ID]
 	m.mu.Unlock()
@@ -168,7 +173,7 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 		if !sameOwner(headers[0], j.record.header()) {
 			return zero, false, errors.New("command ownership changed during recovery")
 		}
-		return recoveredPage(j.record, owner, command)
+		return recoveredPage(j.record, owner, command, readErr == nil)
 	}
 	found, err := m.load(ctx, headers[0])
 	if err != nil {
@@ -182,10 +187,10 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 			return zero, false, err
 		}
 	}
-	return recoveredPage(found, owner, command)
+	return recoveredPage(found, owner, command, readErr == nil)
 }
 
-func recoveredPage(found Record, owner tool.CallIdentity, command string) (tool.CommandOutput, bool, error) {
+func recoveredPage(found Record, owner tool.CallIdentity, command string, readable bool) (tool.CommandOutput, bool, error) {
 	if found.Request.Command != command || found.Request.InvocationID != owner.InvocationID {
 		return tool.CommandOutput{}, false, errors.New("conflicting command request")
 	}
@@ -194,6 +199,15 @@ func recoveredPage(found Record, owner tool.CallIdentity, command string) (tool.
 	}
 	if found.Info.Status.Active() && found.Error != "" {
 		return tool.CommandOutput{}, false, tool.ErrObservationPending
+	}
+	// A confirmed outcome settles the invocation even when the new
+	// attempt cannot read the original output. Never re-run it for a preview.
+	if !readable {
+		info := found.Info.CommandInfo
+		return tool.CommandOutput{
+			Command: tool.CommandInfo{Status: info.Status, ExitCode: info.ExitCode, Background: info.Background},
+			Error:   "Command output unavailable under current permissions.",
+		}, true, nil
 	}
 	page, err := output(found, tool.CommandReadOptions{})
 	return page, err == nil, err

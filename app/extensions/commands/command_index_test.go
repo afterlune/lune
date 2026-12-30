@@ -273,3 +273,50 @@ func TestCommandReferencesUseOnlyAuthorizedHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandEvidenceLatestVisibleLogs(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			_, docs, m := indexedStore(t, backend)
+			ctx := referenceContext(t.Context())
+			for i := 1; i <= 12; i++ {
+				id := fmt.Sprintf("%02d", 13-i)
+				if i == 12 {
+					id = "deny-12"
+				}
+				info := tool.CommandInfo{ID: id, SessionID: "s", ExecutionID: "old", AgentID: "lead",
+					InvocationID: id, Status: tool.CommandRunning, StartedAt: time.Unix(int64(i), 0)}
+				r := Record{Info: storage.CommandMetadata{CommandInfo: info, HistoryBinding: "fixture-binding", HistoryPermission: "workspace"}}
+				if err := docs.SaveCommand(ctx, &r); err != nil {
+					t.Fatal(err)
+				}
+				r.Info.Status = tool.CommandSucceeded
+				if i == 11 {
+					r.Info.Status = tool.CommandFailed
+				}
+				if err := docs.SaveCommand(ctx, &r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			history := tool.InvocationHistoryFromContext(ctx)
+			retained := history.Retained
+			calls := 0
+			history.Retained = func(ctx context.Context, refs []tool.InvocationRef) ([]bool, error) {
+				calls++
+				return retained(ctx, refs)
+			}
+			ctx = tool.WithInvocationHistory(ctx, history)
+			logs, err := m.CommandEvidence(ctx, "s", "old", 10)
+			if calls != 1 {
+				t.Fatalf("origin checks: %d", calls)
+			}
+			list, listErr := m.List(ctx, "s", "old")
+			if listErr != nil || len(list) != 12 || list[0].ID != "deny-12" || list[1].Status != tool.CommandFailed {
+				t.Fatal("wrong host ordering", listErr)
+			}
+			if err != nil || len(logs) != 10 || logs[0].Command.ID != "11" || logs[9].Command.Status != tool.CommandFailed || len(docs.reads) != 10 {
+				t.Fatalf("latest logs: %d reads %d error %v", len(logs), len(docs.reads), err)
+			}
+		})
+	}
+}

@@ -506,12 +506,15 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 	}
 	collect := func(t *testing.T, id string) (analysis.DiagnosisEvidence, []byte) {
 		t.Helper()
-		source, encoded, err := service.CollectDiagnosis(ctx, saved.ID, id)
-		var ev analysis.DiagnosisEvidence
-		if err != nil || source.ID != saved.ID || json.Unmarshal(encoded, &ev) != nil {
+		snapshot, err := service.CollectDiagnosis(ctx, saved.ID, id)
+		if err != nil || snapshot.Source.ID != saved.ID {
 			t.Fatal("invalid diagnosis snapshot", err)
 		}
-		return ev, encoded
+		encoded, err := json.Marshal(snapshot.Evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.Evidence, encoded
 	}
 	first := appendEvent(saved.ID, `{"kind":"task_finished","executionId":"target"}`)
 	for range 200 {
@@ -533,8 +536,8 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 			t.Fatal("missing evidence window disclosure")
 		}
 		ev, _ = collect(t, "")
-		if ev.Omitted != "" || len(ev.RecentEvents) != 1 {
-			t.Fatal("wrong unfiltered evidence")
+		if ev.Omitted != "" || len(ev.RecentEvents) != 0 {
+			t.Fatal("unretained events included in default diagnosis")
 		}
 	})
 	t.Run("snapshot excludes later events", func(t *testing.T) {

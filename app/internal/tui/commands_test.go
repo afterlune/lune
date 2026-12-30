@@ -951,6 +951,10 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 
 type emptyCommandController struct{}
 
+func (emptyCommandController) CommandEvidence(context.Context, string, string, int) ([]core.CommandOutput, error) {
+	return nil, nil
+}
+
 func (emptyCommandController) ListCommands(context.Context, string) ([]core.CommandInfo, error) {
 	return nil, nil
 }

@@ -401,7 +401,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
 	}, plan.Contributor{})
 	goalMgr.Install(&coreCfg, plan.IsActive)
-	coreCfg.TurnScopes = append(coreCfg.TurnScopes, analysis.Scope(coreCfg.Workspace, &Runtime{Commands: cmdMgr}))
+	coreCfg.TurnScopes = append(coreCfg.TurnScopes, analysis.Scope(coreCfg.Workspace, cmdMgr))
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}
@@ -657,6 +657,13 @@ func (r *Runtime) ClearGoal(ctx context.Context, sessionID string) error {
 		return errors.New("goals manager is unavailable")
 	}
 	return r.Goals.Clear(ctx, sessionID)
+}
+
+func (r *Runtime) CommandEvidence(ctx context.Context, session, execution string, limit int) ([]tool.CommandOutput, error) {
+	if r == nil {
+		return nil, nil
+	}
+	return r.Commands.CommandEvidence(ctx, session, execution, limit)
 }
 
 // ListCommands lists background and foreground commands for sessionID.

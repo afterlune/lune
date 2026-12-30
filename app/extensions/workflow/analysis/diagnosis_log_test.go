@@ -11,14 +11,8 @@ import (
 
 type logFixture struct{ out core.CommandOutput }
 
-func (f logFixture) ListCommands(context.Context, string) ([]core.CommandInfo, error) {
-	current := f.out.Command
-	current.Status, current.ExitCode = tool.CommandRunning, nil
-	return []core.CommandInfo{current}, nil
-}
-
-func (f logFixture) ReadCommand(context.Context, string, string, core.CommandReadOptions) (core.CommandOutput, error) {
-	return f.out, nil
+func (f logFixture) CommandEvidence(context.Context, string, string, int) ([]core.CommandOutput, error) {
+	return []core.CommandOutput{f.out}, nil
 }
 
 func TestDiagnosisPreservesCommandEvidence(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 )
 
 type receiptFailureStore struct {
-	*memory.SessionStore
+	storage.SessionStore
 	failed atomic.Bool
 	suffix string
 }

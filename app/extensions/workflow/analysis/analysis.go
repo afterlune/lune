@@ -102,7 +102,7 @@ func (s Service) Start(ctx context.Context, a Request) (core.Session, error) {
 func (s Service) submit(ctx context.Context, a Request, readMode core.PermissionMode) (core.TurnSubmission, error) {
 	source := core.Session{Settings: a.Draft}
 	meta := core.AnalysisMetadata{Kind: a.Kind, SourceSessionID: a.SourceSessionID, SourceExecutionID: a.SourceExecutionID, Path: a.Path}
-	var titlePrefix, prompt string
+	var titlePrefix, prompt, binding string
 	if a.Kind == "review" {
 		if a.SourceSessionID != "" {
 			var err error
@@ -128,23 +128,13 @@ func (s Service) submit(ctx context.Context, a Request, readMode core.Permission
 		}
 	} else {
 		titlePrefix = "Diagnosis · "
-		if a.SourceExecutionID == "" {
-			rt, err := s.Core.OpenSessionRuntimeReadOnly(ctx, a.SourceSessionID)
-			if err != nil {
-				return core.TurnSubmission{}, err
-			}
-			view, err := rt.ControlView(ctx)
-			if err = errors.Join(err, rt.Close(context.WithoutCancel(ctx))); err != nil {
-				return core.TurnSubmission{}, err
-			}
-			meta.SourceExecutionID = view.State.Task.ExecutionID
-			if meta.SourceExecutionID == "" && view.LastResult != nil {
-				meta.SourceExecutionID = view.LastResult.ExecutionID
-			}
+		snapshot, err := s.CollectDiagnosis(ctx, a.SourceSessionID, a.SourceExecutionID)
+		if err != nil {
+			return core.TurnSubmission{}, err
 		}
-		var encoded []byte
-		var err error
-		source, encoded, err = s.CollectDiagnosis(ctx, a.SourceSessionID, meta.SourceExecutionID)
+		source, binding = snapshot.Source, snapshot.binding
+		meta.SourceExecutionID = snapshot.Evidence.SourceExecutionID
+		encoded, err := json.Marshal(snapshot.Evidence)
 		if err != nil {
 			return core.TurnSubmission{}, err
 		}
@@ -165,7 +155,13 @@ func (s Service) submit(ctx context.Context, a Request, readMode core.Permission
 	if err != nil {
 		return core.TurnSubmission{}, err
 	}
-	return s.Core.SubmitDerivedTurn(ctx, source, core.TurnRequest{Input: input, NoInteractiveDecisions: s.NoInteractive, PermissionMode: readMode, PermissionLimit: readMode, SubmissionID: a.SubmissionID, SubmissionDigest: a.Digest()}, core.DerivedTurn{NewSession: true, Title: titlePrefix + titleSource, Analysis: &meta})
+	return s.Core.SubmitDerivedTurn(ctx, source, core.TurnRequest{
+		Input: input, NoInteractiveDecisions: s.NoInteractive,
+		PermissionMode: readMode, PermissionLimit: readMode,
+		SubmissionID: a.SubmissionID, SubmissionDigest: a.Digest(),
+	}, core.DerivedTurn{
+		NewSession: true, ExpectedModelBinding: binding, Title: titlePrefix + titleSource, Analysis: &meta,
+	})
 }
 
 type Inspection struct {
@@ -197,17 +193,16 @@ func (s Service) Inspect(ctx context.Context, id string) (Inspection, error) {
 			out.CurrentDigest = materials.Digest
 		}
 	case "diagnosis":
-		var data []byte
-		out.Source, data, err = s.CollectDiagnosis(ctx, a.SourceSessionID, a.SourceExecutionID)
+		var snapshot DiagnosisSnapshot
+		snapshot, err = s.CollectDiagnosis(ctx, a.SourceSessionID, a.SourceExecutionID)
 		if err == nil {
+			out.Source = snapshot.Source
+			data, e := json.Marshal(snapshot.Evidence)
+			if e != nil {
+				return Inspection{}, e
+			}
 			out.CurrentDigest = fmt.Sprintf("%x", sha256.Sum256(data))
-			var evidence struct {
-				CommandLogs json.RawMessage `json:"commandLogs"`
-			}
-			if err := json.Unmarshal(data, &evidence); err != nil {
-				return Inspection{}, err
-			}
-			out.commandDigest = fmt.Sprintf("%x", sha256.Sum256(evidence.CommandLogs))
+			out.commandDigest, err = commandDigest(snapshot.Evidence.CommandLogs)
 		}
 	default:
 		return Inspection{}, errors.New("unknown analysis kind")
