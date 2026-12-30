@@ -39,7 +39,7 @@ func TestCLICommandsCarryUsageAndDescription(t *testing.T) {
 // TestTargetDifferenceMatchesFrontends pins the only place the two frontends
 // diverge: TUI-only commands.
 func TestTargetDifferenceMatchesFrontends(t *testing.T) {
-	wantTUIOnly := []string{"/cancel-queue", "/fast", "/login", "/logout", "/orchestrator", "/shortcuts", "/theme", "/thought"}
+	wantTUIOnly := []string{"/fast", "/login", "/logout", "/orchestrator", "/shortcuts", "/theme", "/thought"}
 	if got := names(difference(For(TargetTUI), For(TargetCLI))); !equal(got, wantTUIOnly) {
 		t.Fatalf("TUI-only commands = %v, want %v", got, wantTUIOnly)
 	}
@@ -50,8 +50,8 @@ func TestTargetDifferenceMatchesFrontends(t *testing.T) {
 
 func TestNeedsSessionSetIsStable(t *testing.T) {
 	want := []string{
-		"/agents", "/apply", "/back", "/compact", "/detail", "/diagnose", "/effort", "/export", "/fast",
-		"/fork", "/logs", "/model", "/ps", "/rewind", "/stop", "/task-diff", "/title",
+		"/agents", "/apply", "/back", "/cancel-queue", "/compact", "/detail", "/diagnose", "/effort", "/export", "/fast",
+		"/fork", "/logs", "/model", "/ps", "/rewind", "/stop", "/stop-cmd", "/task-diff", "/title",
 	}
 	var got []string
 	for _, command := range All() {
@@ -74,7 +74,7 @@ func TestPausedTaskCommandsAreNotRegistered(t *testing.T) {
 }
 
 func TestDraftCommandsMatchTUIDraftGate(t *testing.T) {
-	want := []string{"/agents", "/apply", "/back", "/compact", "/diagnose", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop", "/task-diff"}
+	want := []string{"/agents", "/apply", "/back", "/cancel-queue", "/compact", "/diagnose", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop", "/stop-cmd", "/task-diff"}
 	var got []string
 	for _, command := range All() {
 		if command.NeedsSession && !command.DraftOK {
@@ -91,7 +91,7 @@ func TestAvailableDuringTaskSetIsStable(t *testing.T) {
 	want := []string{
 		"/agents", "/back", "/cancel-queue", "/context", "/detail", "/diagnose", "/diff", "/effort", "/fast", "/goal", "/help",
 		"/logs", "/mcp", "/model", "/permissions", "/ps", "/sessions",
-		"/shortcuts", "/status", "/stop", "/task-diff", "/theme", "/thought", "/title", "/toolchains",
+		"/shortcuts", "/status", "/stop", "/stop-cmd", "/task-diff", "/theme", "/thought", "/title", "/toolchains",
 	}
 	var got []string
 	for _, command := range All() {

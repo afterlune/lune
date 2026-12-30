@@ -88,6 +88,7 @@ const (
 )
 
 type queuedTurnCancelledMsg struct {
+	removed           []string
 	entryID           string
 	executionID       string
 	bindingGeneration uint64

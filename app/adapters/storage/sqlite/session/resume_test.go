@@ -225,3 +225,56 @@ func TestPausedOwnerAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitingCancellationAtomicity(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			db := completionStore(t, backend)
+			data := json.RawMessage("{}")
+			if err := db.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"a", "keep", "b"} {
+				if _, _, err := db.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: id, ExecutionID: id, Request: data}, data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := db.LatestRuntimeEventCursor(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fail := true
+			cancel := func(q storage.QueuedTurn) (json.RawMessage, error) {
+				if q.ExecutionID == "keep" {
+					return nil, nil
+				}
+				if q.ExecutionID == "b" && fail {
+					return nil, errors.New("interrupted batch")
+				}
+				return data, nil
+			}
+			if _, err = db.CancelQueuedTurns(ctx, "s", "cancelled", cancel); err == nil {
+				t.Fatal("expected aborted transaction")
+			}
+			if _, found, err := db.TurnResult(ctx, "s", "a"); found || err != nil {
+				t.Fatal("partial receipt", err)
+			}
+			if cursor, err := db.LatestRuntimeEventCursor(ctx, "s"); err != nil || cursor != before {
+				t.Fatal("partial events", err)
+			}
+			if rows, err := db.QueuedTurns(ctx, "s"); err != nil || len(rows) != 3 {
+				t.Fatal("partial deletion", err)
+			}
+			fail = false
+			removed, err := db.CancelQueuedTurns(ctx, "s", "cancelled", cancel)
+			if err != nil || len(removed) != 2 || removed[0].ExecutionID != "a" || removed[1].ExecutionID != "b" {
+				t.Fatal("incorrect batch", err)
+			}
+			rows, err := db.QueuedTurns(ctx, "s")
+			if err != nil || len(rows) != 1 || rows[0].ExecutionID != "keep" {
+				t.Fatal("unselected row removed", err)
+			}
+		})
+	}
+}

@@ -77,6 +77,8 @@ type TimelineSlice struct {
 	Origins    []Origin
 }
 type ViewQuery struct {
+	// LastOrigin includes only the committed timeline tail on a metadata read.
+	LastOrigin        bool
 	ResultExecutionID string
 	MetadataOnly      bool
 	Delta             bool

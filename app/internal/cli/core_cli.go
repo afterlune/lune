@@ -35,6 +35,8 @@ type cliRuntime interface {
 	SubscribeEvents(context.Context, int64) (<-chan core.Event, error)
 	State(context.Context) (core.RuntimeState, error)
 	Interrupt(context.Context, string) (bool, error)
+	PauseRunning(context.Context, string) (bool, error)
+	CancelWaitingTurns(context.Context, []string) ([]string, error)
 	DiscardPaused(context.Context) (bool, error)
 	ResolveApprovalDecision(context.Context, string, publictool.ApprovalDecision) error
 	ListCommands(context.Context) ([]core.CommandInfo, error)
@@ -356,7 +358,8 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		// The shared registry is the single source of truth for which frontend
 		// owns a command; anything it lists only for the TUI is refused here
 		// instead of being sent to the model as a prompt.
-		if spec, ok := slashcmd.Lookup(line); ok && !spec.In(slashcmd.TargetCLI) {
+		spec, known := slashcmd.Lookup(line)
+		if known && !spec.In(slashcmd.TargetCLI) {
 			fmt.Fprintf(stderr, "`%s` is only available in the full-screen TUI (run `lune --tui`).\n", spec.Name)
 			continue
 		}
@@ -454,11 +457,17 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 		case line == "/memory" || strings.HasPrefix(line, "/memory "):
 			fmt.Fprintln(stdout, engram.StatusMessage(client.MCPServers()))
-		case line == "/ps" || strings.HasPrefix(line, "/ps "):
+		case spec.Name == "/ps":
+			if len(strings.Fields(line)) != 1 {
+				fmt.Fprintln(stderr, "Usage: /ps")
+				continue
+			}
 			handleCoreCLIPS(runtime, stdout, stderr)
-		case line == "/stop" || strings.HasPrefix(line, "/stop "):
+		case spec.Name == "/stop" || spec.Name == "/cancel-queue":
+			handleTaskControl(ctx, runtime, spec.Name, strings.Fields(line)[1:], stdout, stderr)
+		case spec.Name == "/stop-cmd":
 			handleCoreCLIStop(runtime, line, stdout, stderr)
-		case line == "/logs" || strings.HasPrefix(line, "/logs "):
+		case spec.Name == "/logs":
 			handleCoreCLILogs(runtime, line, stdout, stderr)
 		case line == "/export" || strings.HasPrefix(line, "/export "):
 			handleCoreCLIExport(client, sessionID, line, stdout, stderr)

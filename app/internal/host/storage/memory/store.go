@@ -1269,23 +1269,38 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 	return cursor, nil
 }
 
-func (s *SessionStore) CancelQueuedTurns(_ context.Context, sessionID, status string, event func(storage.QueuedTurn) json.RawMessage) ([]storage.QueuedTurn, error) {
+func (s *SessionStore) CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(storage.QueuedTurn) (json.RawMessage, error)) ([]storage.QueuedTurn, error) {
+	if sessionID == "" || status == "" || event == nil {
+		return nil, errors.New("session id, status and event factory required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
 	var cancelled, kept []storage.QueuedTurn
+	var events []json.RawMessage
 	for _, q := range s.queue[sessionID] {
 		if q.Status == storage.QueuedTurnQueued {
-			cancelled = append(cancelled, q)
-			s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: status, UpdatedAt: now})
-			if event != nil {
-				if p := event(q); len(p) > 0 {
-					s.appendEventLocked(sessionID, p, now)
-				}
+			payload, err := event(q)
+			if err != nil {
+				return nil, err
 			}
-		} else {
-			kept = append(kept, q)
+			if payload != nil {
+				if !json.Valid(payload) {
+					return nil, errors.New("invalid queued cancellation event")
+				}
+				cancelled = append(cancelled, q)
+				events = append(events, payload)
+				continue
+			}
 		}
+		kept = append(kept, q)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	for i, q := range cancelled {
+		s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: status, UpdatedAt: now})
+		s.appendEventLocked(sessionID, events[i], now)
 	}
 	s.queue[sessionID] = kept
 	return cancelled, nil

@@ -245,7 +245,11 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	case "/mcp":
 		return m.handleMCPCommand(parts)
 	case "/cancel-queue":
-		return m.cancelQueuedTurn()
+		if len(parts) > 2 || len(parts) == 2 && parts[1] != "all" {
+			m.addSystemEntry("Usage: /cancel-queue [all]")
+			return m, nil
+		}
+		return m.cancelQueuedTurn(len(parts) == 2)
 
 	case "/plan":
 		return m.handlePlanCommand(parts)
@@ -267,9 +271,31 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.handleMemoryCommand(parts)
 
 	case "/ps":
+		if len(parts) != 1 {
+			m.addSystemEntry("Usage: /ps")
+			return m, nil
+		}
 		return m.handlePsCommand(parts)
 
 	case "/stop":
+		if len(parts) != 1 {
+			m.addSystemEntry("Usage: /stop (task) or /stop-cmd <id|all> (commands)")
+			return m, nil
+		}
+		if m.runtime == nil || !m.run.processing || m.run.runningExecution == "" {
+			m.addSystemEntry("No running task")
+			return m, nil
+		}
+		accepted, err := m.runtime.PauseRunning(m.boundContext, m.run.runningExecution)
+		if err != nil {
+			m.addSystemEntry("Failed to pause task: " + err.Error())
+		} else if !accepted {
+			m.addSystemEntry("Task could not be paused")
+		} else {
+			m.addSystemEntry("Task pause requested")
+		}
+		return m, nil
+	case "/stop-cmd":
 		return m.handleStopCommand(parts)
 
 	case "/logs":
@@ -336,7 +362,7 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *tuiModel) cancelQueuedTurn() (tea.Model, tea.Cmd) {
+func (m *tuiModel) cancelQueuedTurn(all bool) (tea.Model, tea.Cmd) {
 	if len(m.run.queuedTurns) == 0 {
 		m.addSystemEntry("No queued tasks")
 		return m, nil
@@ -350,6 +376,15 @@ func (m *tuiModel) cancelQueuedTurn() (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Queued task not ready yet")
 		return m, nil
 	}
+	ids := []string{target.ExecutionID}
+	if all {
+		ids = nil
+		for _, q := range m.run.queuedTurns {
+			if q.ExecutionID != "" {
+				ids = append(ids, q.ExecutionID)
+			}
+		}
+	}
 	m.run.cancelingQueuedExecution = target.ExecutionID
 	entryID := m.addSystemEntry("Cancelling queued task")
 	m.updateLayout()
@@ -361,6 +396,10 @@ func (m *tuiModel) cancelQueuedTurn() (tea.Model, tea.Cmd) {
 		ctx = context.Background()
 	}
 	return m, func() tea.Msg {
+		if all {
+			removed, err := runtime.CancelWaitingTurns(ctx, ids)
+			return queuedTurnCancelledMsg{entryID: entryID, executionID: executionID, bindingGeneration: bindingGeneration, err: err, removed: removed}
+		}
 		err := runtime.CancelQueuedTurn(ctx, executionID)
 		return queuedTurnCancelledMsg{entryID: entryID, executionID: executionID, bindingGeneration: bindingGeneration, err: err}
 	}
@@ -401,6 +440,14 @@ func (m *tuiModel) settleQueuedTurnCancellation(msg queuedTurnCancelledMsg) {
 		m.run.cancelingQueuedExecution = ""
 	}
 
+	if msg.err == nil && msg.removed != nil {
+		for _, id := range msg.removed {
+			m.settleTerminalTurn(id, core.TaskCancelled)
+		}
+		m.finishSystemEntry(msg.entryID, fmt.Sprintf("Cancelled %d queued tasks", len(msg.removed)))
+		m.updateLayout()
+		return
+	}
 	removeQueuedTurn := func() {
 		for i, item := range m.run.queuedTurns {
 			if item.ExecutionID == msg.executionID {

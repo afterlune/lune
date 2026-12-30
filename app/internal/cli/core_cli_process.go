@@ -32,15 +32,13 @@ func handleCoreCLIPS(runtime cliRuntime, stdout, stderr io.Writer) {
 		return
 	}
 	if len(commands) == 0 {
-		fmt.Fprintln(stdout, "No background processes")
+		fmt.Fprintln(stdout, "No session commands")
 		return
 	}
-	fmt.Fprintf(stdout, "Background Processes (%d):\n", len(commands))
+	fmt.Fprintf(stdout, "Session Commands (%d):\n", len(commands))
+	labels := logcmd.DisplayIDs(commands)
 	for _, cmd := range commands {
-		shortID := cmd.ID
-		if len(shortID) > 8 {
-			shortID = shortID[:8]
-		}
+		shortID := labels[cmd.ID]
 		statusStr := string(cmd.Status)
 		if cmd.Background {
 			statusStr += " [session service]"
@@ -57,90 +55,88 @@ func handleCoreCLIPS(runtime cliRuntime, stdout, stderr io.Writer) {
 		}
 		fmt.Fprintf(stdout, "  [%s] %-12s %s%s%s\n", shortID, statusStr, cleanCLIInlineText(cmd.Command), exitStr, timeInfo)
 	}
-	fmt.Fprintln(stdout, "\nUse '/stop <id|all>' to terminate, '/logs <id>' to inspect output.")
+	fmt.Fprintln(stdout, "\nUse '/stop-cmd <id|all>' to terminate, '/logs <id>' to inspect output.")
+}
+
+func handleTaskControl(ctx context.Context, runtime cliRuntime, name string, args []string, stdout, stderr io.Writer) {
+	if name == "/stop" && len(args) > 0 {
+		fmt.Fprintln(stderr, "Usage: /stop (task) or /stop-cmd <id|all> (commands)")
+		return
+	}
+	if len(args) > 1 || len(args) == 1 && args[0] != "all" {
+		fmt.Fprintln(stderr, "Usage: /cancel-queue [all]")
+		return
+	}
+	if runtime == nil {
+		fmt.Fprintln(stderr, "No active session")
+		return
+	}
+	state, err := runtime.State(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return
+	}
+	if name == "/stop" {
+		if state.Task.Status != core.TaskRunning {
+			fmt.Fprintln(stdout, "No running task")
+			return
+		}
+		accepted, err := runtime.PauseRunning(ctx, state.Task.ExecutionID)
+		if err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+		} else if accepted {
+			fmt.Fprintln(stdout, "Task pause requested")
+		} else {
+			fmt.Fprintln(stdout, "Task could not be paused")
+		}
+		return
+	}
+	var ids []string
+	for _, q := range state.Queue {
+		if q.Status == "queued" && !q.Resuming {
+			ids = append(ids, q.ExecutionID)
+		}
+	}
+	if len(ids) == 0 {
+		fmt.Fprintln(stdout, "No queued tasks")
+		return
+	}
+	if len(args) == 0 {
+		ids = ids[len(ids)-1:]
+	}
+	cancelled, err := runtime.CancelWaitingTurns(ctx, ids)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return
+	}
+	fmt.Fprintf(stdout, "Cancelled %d queued tasks\n", len(cancelled))
 }
 
 func handleCoreCLIStop(runtime cliRuntime, line string, stdout, stderr io.Writer) {
+	parts := strings.Fields(line)
+	if len(parts) != 2 {
+		fmt.Fprintln(stderr, "Usage: /stop-cmd <id|prefix|all>")
+		return
+	}
 	if runtime == nil {
 		fmt.Fprintln(stderr, "error: runtime unavailable")
 		return
 	}
-	parts := strings.Fields(line)
-	if len(parts) < 2 {
-		fmt.Fprintln(stderr, "Usage: /stop <id|prefix|all>")
-		return
-	}
-	target := strings.ToLower(parts[1])
 	ctx := context.Background()
-	commands, err := runtime.ListCommands(ctx)
+	list, err := runtime.ListCommands(ctx)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: list processes: %v\n", err)
+		fmt.Fprintln(stderr, "error:", err)
 		return
 	}
-
-	if target == "all" {
-		var active []core.CommandInfo
-		for _, cmd := range commands {
-			if cmd.Status.Active() {
-				active = append(active, cmd)
-			}
-		}
-		if len(active) == 0 {
-			fmt.Fprintln(stdout, "No active processes")
-			return
-		}
-		var stopped []string
-		var failures []string
-		for _, cmd := range active {
-			shortID := cmd.ID
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
-			if _, err := runtime.StopCommand(ctx, cmd.ID); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %v", shortID, err))
-				continue
-			}
-			stopped = append(stopped, shortID)
-		}
-		fmt.Fprintf(stdout, "Stopped %d of %d active background process(es): %s\n", len(stopped), len(active), strings.Join(stopped, ", "))
-		for _, failure := range failures {
-			fmt.Fprintf(stderr, "error: stop process [%s]\n", failure)
-		}
+	result, err := logcmd.Stop(parts[1], list, func(id string) (core.CommandOutput, error) { return runtime.StopCommand(ctx, id) })
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
 		return
 	}
-
-	var matches []core.CommandInfo
-	for _, cmd := range commands {
-		if strings.HasPrefix(strings.ToLower(cmd.ID), target) {
-			matches = append(matches, cmd)
-		}
+	fmt.Fprintln(stdout, result.Summary())
+	for _, failure := range result.Failures {
+		fmt.Fprintln(stderr, "error:", failure)
 	}
-	if len(matches) == 0 {
-		fmt.Fprintf(stderr, "error: process %q not found\n", target)
-		return
-	}
-	if len(matches) > 1 {
-		var ids []string
-		for _, m := range matches {
-			s := m.ID
-			if len(s) > 8 {
-				s = s[:8]
-			}
-			ids = append(ids, s)
-		}
-		fmt.Fprintf(stderr, "error: process ID prefix %q is ambiguous (%d matches: %s)\n", target, len(matches), strings.Join(ids, ", "))
-		return
-	}
-	match := matches[0]
-	if _, err := runtime.StopCommand(ctx, match.ID); err != nil {
-		fmt.Fprintf(stderr, "error: stop process: %v\n", err)
-		return
-	}
-	shortID := match.ID
-	if len(shortID) > 8 {
-		shortID = shortID[:8]
-	}
-	fmt.Fprintf(stdout, "Stopped background process [%s]: %s\n", shortID, cleanCLIInlineText(match.Command))
 }
 
 func handleCoreCLILogs(runtime cliRuntime, line string, stdout, stderr io.Writer) {

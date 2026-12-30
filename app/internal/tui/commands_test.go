@@ -46,7 +46,7 @@ func TestSlashCommandAvailabilityDuringTask(t *testing.T) {
 	m := newTUIModel(nil, nil, "task-session")
 	m.run.processing = true
 	allowed := []string{
-		"/permissions auto", "/model", "/effort", "/theme", "/agents", "/ps", "/stop all",
+		"/permissions auto", "/model", "/effort", "/theme", "/agents", "/ps", "/stop-cmd all",
 		"/logs process", "/sessions", "/detail", "/title In progress", "/context", "/diff", "/task-diff",
 		"/mcp", "/mcp list", "/cancel-queue", "/status", "/shortcuts", "/thought", "/help",
 		"/toolchains", "/toolchains list", "/toolchains detect", "/toolchains refresh",
@@ -455,8 +455,8 @@ func TestContextCommand(t *testing.T) {
 	if !strings.Contains(lastEntry, "12,000 / 128,000 tokens") {
 		t.Errorf("expected tokens in context diagnostics, got: %s", lastEntry)
 	}
-	if !strings.Contains(lastEntry, "Background Processes:") {
-		t.Errorf("expected Background Processes in context diagnostics, got: %s", lastEntry)
+	if !strings.Contains(lastEntry, "Session Commands:") {
+		t.Errorf("expected Session Commands in context diagnostics, got: %s", lastEntry)
 	}
 }
 
@@ -732,11 +732,11 @@ func TestProcessCommands(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
 	m.handleSlashCommand("/ps")
 	lastSys := m.entries[len(m.entries)-1].Text
-	if !strings.Contains(lastSys, "Background process management unavailable") {
+	if !strings.Contains(lastSys, "Command management unavailable") {
 		t.Errorf("expected unavailable message without runtime, got: %s", lastSys)
 	}
 
-	m.handleSlashCommand("/stop all")
+	m.handleSlashCommand("/stop-cmd all")
 	lastSys = m.entries[len(m.entries)-1].Text
 	if !strings.Contains(lastSys, "Process termination unavailable") {
 		t.Errorf("expected unavailable message without runtime, got: %s", lastSys)
@@ -789,19 +789,19 @@ func TestProcessCommands(t *testing.T) {
 	// Initially empty ps
 	mWithRuntime.handleSlashCommand("/ps")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No background processes") {
+	if !strings.Contains(lastSys, "No session commands") {
 		t.Errorf("expected empty processes message, got: %s", lastSys)
 	}
 
 	// Missing process IDs open a selector; with no active processes it reports an empty state.
-	mWithRuntime.handleSlashCommand("/stop")
+	mWithRuntime.handleSlashCommand("/stop-cmd")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
 	if !strings.Contains(lastSys, "No active processes") {
 		t.Errorf("expected empty stop picker state, got: %s", lastSys)
 	}
 
 	// Stop all when none running
-	mWithRuntime.handleSlashCommand("/stop all")
+	mWithRuntime.handleSlashCommand("/stop-cmd all")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
 	if !strings.Contains(lastSys, "No active processes") {
 		t.Errorf("expected no active processes message, got: %s", lastSys)
@@ -810,7 +810,7 @@ func TestProcessCommands(t *testing.T) {
 	// Missing process IDs open the log selector; with no processes it reports an empty state.
 	mWithRuntime.handleSlashCommand("/logs")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No background processes") {
+	if !strings.Contains(lastSys, "No session commands") {
 		t.Errorf("expected empty logs picker state, got: %s", lastSys)
 	}
 

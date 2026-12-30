@@ -14,18 +14,19 @@ const viewPageTargetBytes = 6 << 20
 // The first page owns the cursor, live draft and task state. Later pages
 // extend only that exact transcript. A changing draft does not starve paging.
 type viewPage struct {
-	Session     *sessionSummary      `json:"session,omitempty"`
-	State       *core.RuntimeState   `json:"state,omitempty"`
-	Goal        *goals.Goal          `json:"goal,omitempty"`
-	LastResult  *core.TurnResult     `json:"lastResult,omitempty"`
-	Pending     []any                `json:"pending,omitempty"`
-	Draft       *core.AnswerDraft    `json:"draft,omitempty"`
-	Cursor      int64                `json:"cursor"`
-	Revision    string               `json:"revision"`
-	Entries     []core.TimelineEntry `json:"entries"`
-	ReplaceFrom int                  `json:"replaceFrom"`
-	NextOffset  int                  `json:"nextOffset"`
-	Done        bool                 `json:"done"`
+	CompletedSourceID string               `json:"completedSourceId,omitempty"`
+	Session           *sessionSummary      `json:"session,omitempty"`
+	State             *core.RuntimeState   `json:"state,omitempty"`
+	Goal              *goals.Goal          `json:"goal,omitempty"`
+	LastResult        *core.TurnResult     `json:"lastResult,omitempty"`
+	Pending           []any                `json:"pending,omitempty"`
+	Draft             *core.AnswerDraft    `json:"draft,omitempty"`
+	Cursor            int64                `json:"cursor"`
+	Revision          string               `json:"revision"`
+	Entries           []core.TimelineEntry `json:"entries"`
+	ReplaceFrom       int                  `json:"replaceFrom"`
+	NextOffset        int                  `json:"nextOffset"`
+	Done              bool                 `json:"done"`
 }
 
 // A live subscription remembers only the last complete timeline's fingerprints.
@@ -100,6 +101,7 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 			summary := summarizeSession(v.Session)
 			page.Session, page.State, page.Cursor, page.Draft = &summary, &v.State, v.Cursor, v.Draft
 			page.LastResult = v.LastResult
+			page.CompletedSourceID = v.CompletedSourceID()
 			page.Pending = c.server.enrichPendingRequests(c.ctx, p.SessionID, v.Pending)
 			page.Goal, err = c.server.goals.GetGoal(c.ctx, p.SessionID)
 			if err != nil {

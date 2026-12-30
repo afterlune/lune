@@ -1,4 +1,4 @@
-import type { AnswerDraft, CommandInfo, Pending, RuntimeEvent, RuntimeState, SessionSummary, ViewEntry } from './harness-types'
+import type { AnswerDraft, Pending, RuntimeEvent, RuntimeState, SessionSummary, ViewEntry } from './harness-types'
 import type { RuntimeClient } from './runtime'
 
 export interface ViewPage {
@@ -9,6 +9,7 @@ export interface ViewPage {
   revision: string
   draft?: AnswerDraft
   goal?: RuntimeState['goal']
+  completedSourceId?: string
   lastResult?: { executionId: string; status: string }
   entries: ViewEntry[]
   replaceFrom: number
@@ -57,9 +58,9 @@ export async function loadSessionView(client: RuntimeClient, sessionId: string, 
 export type StreamStatus = 'syncing' | 'ready' | 'lost'
 
 interface Handlers {
-  commands(): boolean
   status(status: StreamStatus): void
-  view(view: ViewPage, commands: CommandInfo[]): void
+  view(view: ViewPage): void
+  commandsChanged(): void
   event(event: RuntimeEvent): void
 }
 
@@ -189,6 +190,13 @@ export class SessionSubscription {
       }
       return
     }
+    // Commands have a separate snapshot. A newer session.view cursor
+    // covers the timeline but cannot acknowledge a command-list change.
+    if (event.kind === 'command_started' || event.kind === 'command_finished') {
+      this.cursor = Math.max(this.cursor, event.cursor ?? 0)
+      this.handlers.commandsChanged()
+      return
+    }
     if (event.cursor) {
       if (event.cursor <= this.cursor) return
       this.cursor = event.cursor
@@ -217,10 +225,7 @@ export class SessionSubscription {
           this.overflow = false
           this.backlogBytes = 0
         }
-        const [view, commands] = await Promise.all([
-          loadSessionView(this.client, this.sessionId, { id, base: this.base, current: () => id === this.id }),
-          this.handlers.commands() ? this.client.request<CommandInfo[]>('command.list', { sessionId: this.sessionId }).catch(() => []) : [],
-        ])
+        const view = await loadSessionView(this.client, this.sessionId, { id, base: this.base, current: () => id === this.id })
         if (id !== this.id) return
         if (this.overflow) {
           this.pending = true
@@ -236,7 +241,7 @@ export class SessionSubscription {
         }
         stale = 0
         this.base = view
-        this.handlers.view(view, commands)
+        this.handlers.view(view)
         this.cursor = view.cursor
         const backlog = this.backlog
         if (backlog) {

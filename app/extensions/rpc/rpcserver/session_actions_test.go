@@ -224,6 +224,31 @@ func TestDesktopSessionActions(t *testing.T) {
 	if reply := first.call(t, "turn.cancelQueued", map[string]any{"sessionId": id, "executionId": active.ExecutionID}); reply.Error == nil {
 		t.Fatal("queue cancellation interrupted active turn")
 	}
+	var a, b core.TurnSubmission
+	for _, out := range []*core.TurnSubmission{&a, &b} {
+		key := "waiting-a"
+		if out == &b {
+			key = "waiting-b"
+		}
+		decodeResult(t, first.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": key, "input": key, "mode": "queue_input"}), out)
+	}
+	if reply := second.call(t, "turn.cancelWaiting", map[string]any{"sessionId": id}); reply.Error == nil {
+		t.Fatal("unscoped cancel accepted")
+	}
+	var batch struct {
+		IDs []string `json:"cancelledExecutionIds"`
+	}
+	decodeResult(t, second.call(t, "turn.cancelWaiting", map[string]any{"sessionId": id, "executionIds": []string{active.ExecutionID, a.ExecutionID, b.ExecutionID}}), &batch)
+	if len(batch.IDs) != 2 || batch.IDs[0] != a.ExecutionID || batch.IDs[1] != b.ExecutionID {
+		t.Fatal("cancelled wrong turns", batch.IDs)
+	}
+	var paused struct {
+		Requested bool `json:"requested"`
+	}
+	decodeResult(t, second.call(t, "turn.pause", map[string]any{"sessionId": id, "executionId": b.ExecutionID}), &paused)
+	if paused.Requested {
+		t.Fatal("stale pause reached active task")
+	}
 	provider.release <- struct{}{}
 	var finished core.TaskResult
 	decodeResult(t, first.call(t, "turn.wait", map[string]any{"sessionId": id, "executionId": active.ExecutionID}), &finished)
@@ -248,7 +273,7 @@ func TestDesktopSessionActions(t *testing.T) {
 	var completedView viewPage
 	decodeResult(t, second.call(t, "session.view", map[string]any{"sessionId": id}), &completedView)
 	if completedView.State == nil || completedView.State.Task.Status != core.TaskIdle ||
-		completedView.LastResult == nil || completedView.LastResult.ExecutionID != active.ExecutionID ||
+		completedView.CompletedSourceID != active.ExecutionID || completedView.LastResult == nil || completedView.LastResult.ExecutionID != active.ExecutionID ||
 		completedView.LastResult.Status != core.TaskCompleted || len(completedView.LastResult.Response) > 0 {
 		t.Fatalf("wrong terminal summary: %+v, state: %+v", completedView.LastResult, completedView.State)
 	}
@@ -609,6 +634,28 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		"sessionId": session.ID, "commandId": commands[0].ID, "tail": true, "cursor": 1,
 	}); reply.Error == nil {
 		t.Fatal("accepted conflicting log positions")
+	}
+	var target struct {
+		ID        string `json:"id"`
+		TailLines int    `json:"tailLines"`
+	}
+	decodeResult(t, client.call(t, "command.resolve", map[string]any{"sessionId": session.ID, "target": commands[0].ID[:8] + " --tail 1"}), &target)
+	if target.ID != commands[0].ID || target.TailLines != 1 {
+		t.Fatal("wrong resolved target", target)
+	}
+	decodeResult(t, client.call(t, "command.read", map[string]any{"sessionId": session.ID, "commandId": target.ID, "tail": true, "tailLines": 1}), &cmdOut)
+	if len(cmdOut.Output) <= 64<<10 || strings.Contains(cmdOut.Output, "daemon-ready") {
+		t.Fatal("line tail lost retained bytes")
+	}
+	if reply := client.call(t, "command.stopMatching", map[string]any{"sessionId": session.ID, "target": "all extra"}); reply.Error == nil {
+		t.Fatal("invalid stop accepted")
+	}
+	var stopped struct {
+		Stopped []string `json:"stopped"`
+	}
+	decodeResult(t, client.call(t, "command.stopMatching", map[string]any{"sessionId": session.ID, "target": target.ID[:8]}), &stopped)
+	if len(stopped.Stopped) != 1 || stopped.Stopped[0] != target.ID {
+		t.Fatal("stop by prefix failed")
 	}
 	decodeResult(t, client.call(t, "command.stop", map[string]any{
 		"sessionId": session.ID, "commandId": commands[0].ID,

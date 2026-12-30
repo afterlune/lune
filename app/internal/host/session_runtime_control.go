@@ -15,6 +15,39 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 	return view.State, err
 }
 
+// PauseRunning stops only the current attempt, leaving its checkpoint
+// available for recovery. A completed or superseded attempt wins the race.
+func (r *SessionRuntime) PauseRunning(ctx context.Context, executionID string) (bool, error) {
+	if r == nil || r.core == nil || ctx == nil || executionID == "" {
+		return false, errors.New("session and active execution ID required")
+	}
+	c := r.core
+	leave, err := c.queue.inboxes.enter(ctx, r.sessionID)
+	if err != nil {
+		return false, err
+	}
+	defer leave()
+	cp, ok, err := c.checkpoints.pendingSummary(ctx, r.sessionID)
+	if err != nil || !ok || cp.State.ExecutionID != executionID {
+		return false, err
+	}
+	c.mu.RLock()
+	state, live := c.tasks.state(r.sessionID)
+	var cancel context.CancelFunc
+	if live && state.ExecutionID == executionID && state.QueueID != "" {
+		x := c.tasks.byID[r.sessionID].executions[executionID]
+		if x != nil && !x.finishing && !x.interrupted {
+			cancel = x.cancel
+		}
+	}
+	c.mu.RUnlock()
+	if cancel == nil {
+		return false, nil
+	}
+	cancel()
+	return true, nil
+}
+
 // Interrupt accepts a cancellation request; it does not wait for task cleanup.
 func (r *SessionRuntime) Interrupt(ctx context.Context, executionID string) (bool, error) {
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {

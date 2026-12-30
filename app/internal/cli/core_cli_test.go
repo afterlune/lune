@@ -533,6 +533,13 @@ func (r *fakeCLIRuntime) State(context.Context) (core.RuntimeState, error) {
 	return core.RuntimeState{Task: core.TaskState{SessionID: r.sessionID, Status: status, ExecutionID: active}}, nil
 }
 
+func (r *fakeCLIRuntime) PauseRunning(ctx context.Context, id string) (bool, error) {
+	return r.Interrupt(ctx, id)
+}
+func (r *fakeCLIRuntime) CancelWaitingTurns(context.Context, []string) ([]string, error) {
+	return nil, nil
+}
+
 func (r *fakeCLIRuntime) Interrupt(_ context.Context, id string) (bool, error) {
 	r.mu.Lock()
 	cancel := r.cancels[id]
@@ -1528,7 +1535,7 @@ func TestCLIPsAndStopCommands(t *testing.T) {
 
 	// 1. Initially empty
 	stdout, _ := runCLI(t, client, "/ps\n/exit\n", nil)
-	if !strings.Contains(stdout, "No background processes") {
+	if !strings.Contains(stdout, "No session commands") {
 		t.Fatalf("stdout = %q, want empty processes message", stdout)
 	}
 
@@ -1560,7 +1567,7 @@ func TestCLIPsAndStopCommands(t *testing.T) {
 
 	// 3. /ps lists both commands
 	stdout, _ = runCLI(t, client, "/ps\n/exit\n", nil)
-	if !strings.Contains(stdout, "Background Processes (2):") || !strings.Contains(stdout, "npm run dev") || !strings.Contains(stdout, "go test ./...") {
+	if !strings.Contains(stdout, "Session Commands (2):") || !strings.Contains(stdout, "npm run dev") || !strings.Contains(stdout, "go test ./...") {
 		t.Fatalf("stdout = %q, want list of 2 processes", stdout)
 	}
 
@@ -1570,14 +1577,20 @@ func TestCLIPsAndStopCommands(t *testing.T) {
 		t.Fatalf("stdout = %q, want logs for process", stdout)
 	}
 
-	// 5. /stop for specific ID prefix
-	stdout, _ = runCLI(t, client, "/stop cmd-1001\n/exit\n", nil)
-	if !strings.Contains(stdout, "Stopped background process [cmd-1001]: npm run dev") {
+	for _, invalid := range []string{"/stop cmd-1001", "/stop all", "/stop-cmd all extra", "/cancel-queue wrong"} {
+		_, errOut := runCLI(t, client, invalid+"\n/exit\n", nil)
+		if !strings.Contains(errOut, "Usage:") || client.runtime.commands[0].Status != core.CommandRunning {
+			t.Fatalf("invalid control %s: %s", invalid, errOut)
+		}
+	}
+	// 5. /stop-cmd for specific ID prefix
+	stdout, _ = runCLI(t, client, "/stop-cmd cmd-1001\n/exit\n", nil)
+	if !strings.Contains(stdout, "Stopped 1 of 1 active commands") {
 		t.Fatalf("stdout = %q, want stop confirmation", stdout)
 	}
 
-	// 6. /stop all when 0 active processes
-	stdout, _ = runCLI(t, client, "/stop all\n/exit\n", nil)
+	// 6. /stop-cmd all when 0 active processes
+	stdout, _ = runCLI(t, client, "/stop-cmd all\n/exit\n", nil)
 	if !strings.Contains(stdout, "No active processes") {
 		t.Fatalf("stdout = %q, want no active processes message", stdout)
 	}
@@ -1817,8 +1830,8 @@ func TestCLIRewindPreview(t *testing.T) {
 // so a new TUI-only command cannot fall through and become a prompt.
 func TestCLITUISpecificCommandsFriendlyGuide(t *testing.T) {
 	client := &fakeCLICore{}
-	_, stderr := runCLI(t, client, "/theme dark\n/shortcuts\n/thought\n/cancel-queue\n/exit\n", nil)
-	for _, name := range []string{"/theme", "/shortcuts", "/thought", "/cancel-queue"} {
+	_, stderr := runCLI(t, client, "/theme dark\n/shortcuts\n/thought\n/exit\n", nil)
+	for _, name := range []string{"/theme", "/shortcuts", "/thought"} {
 		want := "`" + name + "` is only available in the full-screen TUI"
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("stderr = %q, want the registry notice for %s", stderr, name)

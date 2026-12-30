@@ -84,6 +84,7 @@ type TurnSubmission struct {
 }
 
 type QueuedTurnState struct {
+	Resuming    bool      `json:"resuming,omitempty"`
 	QueueID     string    `json:"queueId"`
 	Position    int64     `json:"position"`
 	ExecutionID string    `json:"executionId"`
@@ -441,11 +442,11 @@ func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTur
 		return nil, "", errors.New("running task has no execution id")
 	}
 
-	cancelled, err := c.queue.store.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
+	cancelled, err := c.queue.store.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) (json.RawMessage, error) {
 		return mustMarshalEvent(Event{
 			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because the conversation was edited",
-		})
+		}), nil
 	})
 	if err != nil {
 		return nil, "", err
@@ -478,6 +479,55 @@ func editableTurn(item storage.QueuedTurn) (storedTurnRequest, error) {
 	return request, nil
 }
 
+// CancelWaitingTurns cancels only unstarted inputs from an observed queue.
+// A concurrent claim, a pending recovery or a later submission stays intact.
+func (r *SessionRuntime) CancelWaitingTurns(ctx context.Context, ids []string) ([]string, error) {
+	if r == nil || r.core == nil || ctx == nil || len(ids) == 0 {
+		return nil, errors.New("session and queued execution IDs required")
+	}
+	targets := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || targets[id] {
+			return nil, errors.New("queued execution IDs must be nonempty and unique")
+		}
+		targets[id] = true
+	}
+	c := r.core
+	leave, err := c.queue.inboxes.enter(ctx, r.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	cancelled, err := c.queue.store.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(q storage.QueuedTurn) (json.RawMessage, error) {
+		if !targets[q.ExecutionID] {
+			return nil, nil
+		}
+		if _, err := editableTurn(q); errors.Is(err, ErrQueuedTurnStarted) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return cancelledByUser(q), nil
+	})
+	leave()
+	if err != nil {
+		return nil, err
+	}
+	affected := make([]string, 0, len(cancelled))
+	for _, item := range cancelled {
+		affected = append(affected, item.ExecutionID)
+		c.resolveTurnWaiter(r.sessionID, item.ExecutionID, context.Canceled)
+	}
+	if len(affected) > 0 {
+		c.eventHub(r.sessionID).notifyDurable()
+		c.scheduleQueueDrain(r.sessionID)
+	}
+	return affected, nil
+}
+
+func cancelledByUser(item storage.QueuedTurn) json.RawMessage {
+	return mustMarshalEvent(Event{Kind: EventTaskFinished, SessionID: item.SessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled by user"})
+}
+
 // CancelQueuedTurn removes one turn that has not started without interrupting
 // the active turn or changing the order of the remaining queue.
 func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID string) error {
@@ -507,12 +557,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 		return err
 	}
 
-	_, cancelled, err := c.queue.store.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
-		return mustMarshalEvent(Event{
-			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
-			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled by user",
-		})
-	})
+	_, cancelled, err := c.queue.store.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), cancelledByUser)
 	if err != nil {
 		return err
 	}

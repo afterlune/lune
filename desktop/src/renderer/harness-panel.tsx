@@ -1,3 +1,4 @@
+import { activeCommand, type LogTarget, type useCommandList } from './use-command-list'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity, Bot, Check, ChevronFirst, ChevronLeft, ChevronRight, Copy, Cpu, FileSearch, FolderOpen, Maximize2, Minimize2, Pause, Play,
@@ -16,7 +17,7 @@ import {
 } from './ui'
 import {
   contentText, objectValue,
-  type CommandInfo, type CommandOutput, type Goal, type HarnessTab, type MCPPrompt,
+  type CommandOutput, type Goal, type HarnessTab, type MCPPrompt,
   type MCPPromptResult, type MCPResource, type MCPResourceTemplate, type MCPServerStatus,
   type ModelOption, type ReviewContext, type RuntimeState, type SessionSummary, type TaskDiagnosisContext,
 } from './harness-types'
@@ -85,7 +86,7 @@ export function HarnessPanel({
   runtime,
   models,
   initialFile,
-  initialCommandId,
+  commandList, logTarget,
   taskChanges,
   onInsertPath,
   onInsertText,
@@ -123,7 +124,8 @@ export function HarnessPanel({
   runtime: RuntimeState
   models: ModelOption[]
   initialFile?: string
-  initialCommandId?: string
+  commandList: ReturnType<typeof useCommandList>
+  logTarget?: LogTarget
   taskChanges?: ReactNode
   onInsertPath: (path: string) => void
   onInsertText?: (text: string) => void
@@ -391,10 +393,10 @@ export function HarnessPanel({
         )}
         {visible && effectiveTab === 'processes' && activeSession && (
           <ProcessInspector
-            key={JSON.stringify([activeSession.id, initialCommandId])}
+            key={JSON.stringify([activeSession.id, logTarget])}
             client={client}
             sessionId={activeSession.id}
-            initialCommandId={initialCommandId}
+            commandList={commandList} logTarget={logTarget}
             visible={visible && effectiveTab === 'processes'}
           />
         )}
@@ -833,48 +835,27 @@ function GoalInspector({
   )
 }
 
-function activeCommand(cmd: CommandInfo) {
-  return cmd.status === 'running' || cmd.status === 'stopping'
-}
-
-// The list and the selected log are independent snapshots. Once the server
-// reports a stop or an exit, a late running snapshot cannot undo it.
-function mergeCommand(previous: CommandInfo | undefined, next: CommandInfo) {
-  if (previous && (!activeCommand(previous) || (previous.status === 'stopping' && next.status === 'running'))) {
-    return previous
-  }
-  return next
-}
-
-function updateCommand(commands: CommandInfo[], cmd: CommandInfo) {
-  const index = commands.findIndex(item => item.id === cmd.id)
-  if (index < 0) return [cmd, ...commands]
-  const next = commands.slice()
-  next[index] = mergeCommand(commands[index], cmd)
-  return next
-}
-
 function ProcessInspector({
   client,
   sessionId,
-  initialCommandId,
+  commandList, logTarget,
   visible,
 }: {
   client: RuntimeClient
   sessionId: string
-  initialCommandId?: string
+  commandList: ReturnType<typeof useCommandList>
+  logTarget?: LogTarget
   visible: boolean
 }) {
   const { t } = useTranslation()
-  const [commands, setCommands] = useState<CommandInfo[]>([])
-  const [selectedId, setSelectedId] = useState(initialCommandId ?? '')
+  const { commands, error: listError, refresh: refreshList, observe } = commandList
+  const [selectedId, setSelectedId] = useState(logTarget?.id ?? '')
   const [output, setOutput] = useState<Omit<CommandOutput, 'command'> | null>(null)
   // Empty follows the tail. Retain requested byte offsets for exact back
   // navigation, including pages that cross a retention gap.
-  const [pages, setPages] = useState<number[]>([])
+  const [pages, setPages] = useState<number[]>(logTarget?.cursor === undefined ? [] : [logTarget.cursor])
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [listError, setListError] = useState('')
   const [readError, setReadError] = useState('')
   const [stopError, setStopError] = useState('')
   const error = stopError || readError || listError
@@ -891,39 +872,7 @@ function ProcessInspector({
     setReadError('')
   }
 
-  useEffect(() => {
-    let cancelled = false
-    let timer: number | undefined
-    const load = async () => {
-      try {
-        const list = await client.request<CommandInfo[]>('command.list', { sessionId })
-        if (cancelled) return
-        setListError('')
-        setCommands(previous => {
-          const byId = new Map(previous.map(cmd => [cmd.id, cmd]))
-          const merged = (list ?? []).map(cmd => {
-            const current = byId.get(cmd.id)
-            byId.delete(cmd.id)
-            return mergeCommand(current, cmd)
-          })
-          // A log can arrive before an older list that predates its command.
-          return [...byId.values(), ...merged]
-        })
-        if (visible && list?.some(activeCommand)) {
-          timer = window.setTimeout(() => void load(), 1500)
-        }
-      } catch (err) {
-        if (cancelled) return
-        setListError(err instanceof Error ? err.message : String(err))
-        if (visible) timer = window.setTimeout(() => void load(), 3000)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [client, sessionId, refresh, visible])
+  const tailLines = selectedId === logTarget?.id ? logTarget.tailLines : undefined
 
   // Each selection owns its read and poll timer. Changing the page cancels
   // publication of late responses without disturbing the process list.
@@ -934,13 +883,13 @@ function ProcessInspector({
     const load = async () => {
       try {
         const page = await client.request<CommandOutput>('command.read', {
-          sessionId, commandId: selectedId, ...(followLog ? { tail: true } : { cursor }), waitMs: 0,
+          sessionId, commandId: selectedId, ...(followLog ? { tail: true, tailLines } : { cursor }), waitMs: 0,
         })
         if (cancelled) return
         if (page.command.id !== selectedId || page.command.session_id !== sessionId) return
         setReadError('')
         const { command, ...body } = page
-        setCommands(previous => updateCommand(previous, command))
+        observe(command)
         setOutput(body)
         if (followLog && activeCommand(command)) {
           timer = window.setTimeout(() => void load(), 1500)
@@ -956,12 +905,13 @@ function ProcessInspector({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [client, sessionId, selectedId, cursor, followLog, refresh, visible])
+  }, [client, sessionId, selectedId, cursor, followLog, refresh, visible, observe, tailLines])
 
   const selected = commands.find(cmd => cmd.id === selectedId)
   const selectedActive = selected && activeCommand(selected)
   const reload = () => {
     setStopError('')
+    refreshList()
     setRefresh(n => n + 1)
   }
 
@@ -984,9 +934,9 @@ function ProcessInspector({
     try {
       const { command } = await client.request<CommandOutput>('command.stop', { sessionId, commandId })
       if (command.id === commandId && command.session_id === sessionId) {
-        setCommands(previous => updateCommand(previous, command))
+        observe(command)
       }
-      setRefresh(n => n + 1)
+      reload()
     } catch (err) {
       setStopError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -1003,9 +953,9 @@ function ProcessInspector({
         </button>
       </div>
       {error && <div className={cn('form-error', bannerError)} role="alert">{error}</div>}
-      {commands.length === 0 ? (
+      {commands.length === 0 ? (listError ? null : (
         <p className="inspector-hint m-0 text-[13px] leading-[1.55] text-ink-muted">{t('No commands recorded in this session.')}</p>
-      ) : (
+      )) : (
         <div className="process-list flex flex-col gap-1.5">
           {commands.map((cmd) => {
             const active = activeCommand(cmd)

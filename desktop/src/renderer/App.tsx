@@ -1,3 +1,4 @@
+import { activeCommand, useCommandList, type LogTarget } from './use-command-list'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
 import { SubmissionRecovery, recoveryScope } from './submission-recovery'
@@ -39,7 +40,7 @@ import { CommandPalette, type PaletteActionItem, type PaletteWorkspaceItem } fro
 import { matchSlashCommands, parseSlashCommand, slashCommands } from './slash-commands'
 import {
   buildTimeline, objectValue as object, projectTimeline, timelineMessages, toolFailed, type TimelineProjection,
-  type Activity, type CommandInfo, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
+  type Activity, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
   type LiveToolStep, type ModelFailure, type ModelOption, type OptimisticMessage, type Pending,
   type ReviewContext, type RuntimeEvent, type RuntimeState, type SessionSummary, type TaskDiagnosisContext, type TimelineEntry,
   type UserQuestionDraft,
@@ -311,7 +312,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [harnessTab, setHarnessTab] = useState<HarnessTab>('files')
   const [taskDiff, setTaskDiff] = useState<{ session: string; id: string; revision: number }>()
   const [requestedFile, setRequestedFile] = useState('')
-  const [requestedCommandId, setRequestedCommandId] = useState('')
+  const [logTarget, setLogTarget] = useState<(LogTarget & { revision: number })>()
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [models, setModels] = useState<ModelOption[]>([])
@@ -326,7 +327,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   optimisticRef.current = optimistic
   const [runtime, setRuntime] = useState<RuntimeState>(emptyRuntime)
   const [uiPreferences, setUiPreferences] = useState<UiPreferences>(defaultUiPreferences)
-  const [commands, setCommands] = useState<CommandInfo[]>([])
   const [pending, setPending] = useState<Pending[]>([])
   const [modelFailure, setModelFailure] = useState<ModelFailure | null>(null)
   const [recoveryClock, setRecoveryClock] = useState(Date.now())
@@ -334,7 +334,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [liveAgents, setLiveAgents] = useState<LiveAgentRun[]>([])
   const [selectedAgentId, setSelectedAgentId] = useState('')
   const [liveTools, setLiveTools] = useState<LiveToolStep[]>([])
-  const [latestExecutionId, setLatestExecutionId] = useState('')
+  const planExecutionId = runtime.completedSourceId ?? ''
   const [activity, setActivity] = useState<Activity[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [localDrafts] = useState(() => new SessionDrafts())
@@ -616,6 +616,16 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [])
 
   const has = (feature: string) => capabilities.includes(feature)
+  const showProcesses = harnessOpen && harnessTab === 'processes'
+  const commandList = useCommandList(has('command.control') ? client : null, activeSessionId, showProcesses)
+  const refreshCommands = commandList.refresh
+  useEffect(() => {
+    if (streamStatus === 'ready' && capabilities.includes('command.control')) refreshCommands()
+  }, [streamStatus, capabilities, client, activeSessionId, refreshCommands])
+  useEffect(() => {
+    if (showProcesses) refreshCommands()
+  }, [showProcesses, refreshCommands])
+  useEffect(() => setLogTarget(undefined), [client, activeSessionId])
   const serverSearch = has('session.search')
   const filteredSessions = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -1035,7 +1045,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setPending([])
     setModelFailure(null)
     setRuntime(emptyRuntime)
-    setCommands([])
     finishingExecution.current = undefined
     streamStore.clear()
     subagentStreamBufRef.current.clear()
@@ -1046,7 +1055,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setLiveAgents([])
     setSelectedAgentId('')
     setLiveTools([])
-    setLatestExecutionId('')
     setSlashNotice('')
     setShowConnection(true)
     if (active) await active.close(true).catch(() => undefined)
@@ -1085,14 +1093,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (sub?.client === targetClient && sub.sessionId === sessionId) await sub.refresh()
   }, [])
 
-  const applySessionView = useCallback((sessionId: string, view: ViewPage, nextCommands: CommandInfo[]) => {
+  const applySessionView = useCallback((sessionId: string, view: ViewPage) => {
     displayedSession.current = sessionId
     const { session: summary, pending: nextPending } = view
     const next = projectTimeline(view.entries, view.replaceFrom, projection.current)
     const changed = next !== projection.current
     projection.current = next
     const { entries, messages } = next
-    const normalized = normalizeRuntimeState({ ...view.state, goal: view.goal })
+    const normalized = normalizeRuntimeState({ ...view.state, goal: view.goal, completedSourceId: view.completedSourceId })
     const running = normalized.task.status === 'running'
     const finished = finishingExecution.current ?? (!running ? streamingExecution.current : undefined)
     if (running && streamingExecution.current && streamingExecution.current !== normalized.task.executionId) {
@@ -1145,9 +1153,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId ||
       (!next.inputs.has(item.executionId) && item.executionId !== view.lastResult?.executionId)))
     setRuntime(normalized)
-    setCommands(nextCommands ?? [])
-    const lastId = view.lastResult?.status === 'completed' ? view.lastResult.executionId : undefined
-    setLatestExecutionId(normalized.task.executionId ?? (lastId && next.executions.has(lastId) ? lastId : ''))
     setPending(nextPending ?? [])
     const recoveredFailure = (nextPending ?? []).find((item) => item.kind === 'model_recovery')?.modelRecovery?.failure
     if (recoveredFailure) setModelFailure(recoveredFailure)
@@ -1293,7 +1298,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setPending([])
       setModelFailure(null)
       setRuntime(emptyRuntime)
-      setCommands([])
       streamStore.clear()
       subagentStreamBufRef.current.clear()
       if (subagentStreamRafRef.current !== null) {
@@ -1303,7 +1307,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveAgents([])
       setSelectedAgentId('')
       setLiveTools([])
-      setLatestExecutionId('')
       setActivity([])
       setSlashNotice('')
     }
@@ -1322,7 +1325,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         streamingExecution.current = event.executionId
         finishingExecution.current = undefined
         reasoningStartTsRef.current = 0
-        if (event.executionId) setLatestExecutionId(event.executionId)
         streamStore.clear()
         subagentStreamBufRef.current.clear()
         setLiveAgents([])
@@ -1343,7 +1345,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             setDraft((prev) => (prev.trim() ? prev : stoppedMsg.text))
           }
         }
-        if (event.executionId) setLatestExecutionId(event.executionId)
         if (event.executionId === streamingExecution.current) {
           streamingExecution.current = undefined
           streamStore.flushImmediate()
@@ -1473,7 +1474,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
         }
         void refreshAll()
-      } else if (event.kind === 'task_queued' || (event.kind === 'extension' && event.extension?.extension === 'lune.goals') || event.kind === 'command_started' || event.kind === 'command_finished') {
+      } else if (event.kind === 'task_queued' || (event.kind === 'extension' && event.extension?.extension === 'lune.goals')) {
         void refreshAll()
       } else if (event.kind === 'task_input_injected') {
         reading.nextSegment()
@@ -1564,11 +1565,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }
 
     const subscription = new SessionSubscription(targetClient, sessionId, {
-      commands: () => capabilitiesRef.current.includes('command.control'),
       status: setStreamStatus,
-      view: (view, nextCommands) => {
+      commandsChanged: refreshCommands,
+      view: (view) => {
         if (clientRef.current === targetClient && activeSessionIdRef.current === sessionId) {
-          applySessionView(sessionId, view, nextCommands)
+          applySessionView(sessionId, view)
         }
       },
       event: onEvent,
@@ -1579,7 +1580,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       subscription.close()
       if (subscriptionRef.current === subscription) subscriptionRef.current = null
     }
-  }, [client, activeSessionId, initializedClientRevision, connection, applySessionView, reading, refreshModelList, streamStore])
+  }, [client, activeSessionId, initializedClientRevision, connection, applySessionView, reading, refreshModelList, refreshCommands, streamStore])
 
   const stopScrollRaf = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -1775,10 +1776,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveTools([])
       finishingExecution.current = undefined
       streamStore.clear()
-      setLatestExecutionId('')
+      setRuntime(emptyRuntime)
       setSlashNotice('')
       setRowMenuId('')
-      setCommands([])
       closeDrawer()
     } catch (error) { setActionError(errorMessage(error)) }
     finally { setWorking(false) }
@@ -1990,7 +1990,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         setLiveTools([])
         setOptimistic((items) => items.filter((item) => item.sessionId !== targetSessionId))
         setActivity([])
-        setLatestExecutionId('')
+        setRuntime(previous => ({ ...previous, completedSourceId: undefined }))
       }
 
       const preview = await client.request<{ removed: number; digest: string }>('session.rewindPreview', { sessionId: targetSessionId, turns })
@@ -2053,10 +2053,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const stopRun = async () => {
-    if (!client || !activeSessionId || !runtime.task.executionId) return
+    if (!client || !activeSessionId || !taskIsRunning || !runtime.task.executionId) {
+      setInfo(t('No running task'))
+      return
+    }
     setWorking(true)
     try {
-      await client.request('turn.interrupt', { sessionId: activeSessionId, executionId: runtime.task.executionId })
+      const result = await client.request<{ requested: boolean }>('turn.pause', { sessionId: activeSessionId, executionId: runtime.task.executionId })
+      if (!result.requested) setInfo(t('Task could not be paused'))
       await refreshSessionData(client, activeSessionId)
     } catch (error) { setActionError(errorMessage(error)) }
     finally { setWorking(false) }
@@ -2158,9 +2162,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (streamBlocked) return
     if (!client || !activeSessionId || !has('review.workspace')) return
     const sourceSessionId = activeSessionId
-    const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
     await sessionAction(async () => {
-      const result = await submitAction(sourceSessionId, 'review.start', sourceExecutionId, path.trim(), submissionId => client.request<{
+      const result = await submitAction(sourceSessionId, 'review.start', '', path.trim(), submissionId => client.request<{
         changed: boolean
         session?: SessionSummary
         executionId?: string
@@ -2171,7 +2174,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }>('review.start', {
         submissionId,
         sourceSessionId,
-        ...(sourceExecutionId ? { sourceExecutionId } : {}),
         ...(path.trim() ? { path: path.trim() } : {}),
       }))
       if (!result.changed || !result.session) {
@@ -2287,7 +2289,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       })
     }).catch((error) => { if (active) setActionError(errorMessage(error)) })
     return () => { active = false }
-  }, [client, activeSessionId, runtime.task.status, latestExecutionId, reviewContext?.reviewSessionId, reviewContext?.sourceSessionId, reviewContext?.path, reviewContext?.materialsDigest])
+  }, [client, activeSessionId, runtime.task.status, planExecutionId, reviewContext?.reviewSessionId, reviewContext?.sourceSessionId, reviewContext?.path, reviewContext?.materialsDigest])
 
   useEffect(() => {
     const target = diagnosisContext
@@ -2302,7 +2304,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       })
     }).catch((error) => { if (active) setActionError(errorMessage(error)) })
     return () => { active = false }
-  }, [client, activeSessionId, runtime.task.status, latestExecutionId, diagnosisContext?.diagnosisSessionId, diagnosisContext?.sourceSessionId, diagnosisContext?.sourceExecutionId, diagnosisContext?.evidenceDigest])
+  }, [client, activeSessionId, runtime.task.status, planExecutionId, diagnosisContext?.diagnosisSessionId, diagnosisContext?.sourceSessionId, diagnosisContext?.sourceExecutionId, diagnosisContext?.evidenceDigest])
 
   const chooseSession = (id: string) => {
     if (!client || working) return
@@ -2385,11 +2387,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     finally { await refreshSessionData(client, activeSessionId) }
   })
 
-  const cancelAllPending = () => void sessionAction(async () => {
+  const cancelWaiting = (all: boolean) => sessionAction(async () => {
     if (streamBlocked) return
     if (!client || !activeSessionId) return
     try {
-      const result = await client.request<{ cancelledExecutionIds: string[] }>('turn.cancelPending', { sessionId: activeSessionId })
+      const ids = runtime.queue.filter(item => item.status === 'queued' && !item.resuming).map(item => item.executionId)
+      if (!ids.length) { setInfo(t('No queued tasks')); return }
+      const result = await client.request<{ cancelledExecutionIds: string[] }>('turn.cancelWaiting', {
+        sessionId: activeSessionId, executionIds: all ? ids : ids.slice(-1),
+      })
       const cancelled = new Set(result.cancelledExecutionIds ?? [])
       setOptimistic((items) => items.filter((item) => !item.executionId || !cancelled.has(item.executionId)))
     } finally {
@@ -2583,6 +2589,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActionError(`Current Core does not support ${command.name} (${command.capability}).`)
       return
     }
+    if ((['/stop', '/ps'].includes(command.name) && args) ||
+      (command.name === '/cancel-queue' && args && args !== 'all') ||
+      (command.name === '/stop-cmd' && /\s/.test(args))) {
+      setActionError(command.name === '/stop' ? '/stop · /stop-cmd <id|all>' : command.usage)
+      return
+    }
     setDraft('')
     setSlashNotice('')
     setActionError('')
@@ -2654,14 +2666,27 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         openHarnessTab('terminal')
         return
       case '/logs':
-        if (args) setRequestedCommandId(args)
-        openHarnessTab('processes')
-        return
       case '/stop-cmd':
-        if (!args) { openHarnessTab('processes'); return }
+        if (!args) {
+          setLogTarget(undefined)
+          openHarnessTab('processes')
+          return
+        }
         await sessionAction(async () => {
-          await client.request('command.stop', { sessionId: activeSessionId, commandId: args })
-          setRequestedCommandId(args)
+          const params = { sessionId: activeSessionId, target: args }
+          if (command.name === '/logs') {
+            const target = await client.request<LogTarget>('command.resolve', params)
+            if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+            setLogTarget(prev => ({ ...target, revision: (prev?.revision ?? 0) + 1 }))
+          } else {
+            const result = await client.request<{ stopped: string[]; failures: string[] }>('command.stopMatching', params)
+            if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+            refreshCommands()
+            if (result.failures.length) setActionError(result.failures.join('\n'))
+            if (!result.failures.length && !result.stopped.length) setInfo(t('No active commands'))
+            const id = result.stopped[0]
+            setLogTarget(prev => id ? { id, revision: (prev?.revision ?? 0) + 1 } : undefined)
+          }
           openHarnessTab('processes')
         })
         return
@@ -2745,7 +2770,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         await stopRun()
         return
       case '/cancel-queue':
-        cancelAllPending()
+        await cancelWaiting(args === 'all')
         return
       case '/status': {
         const m = usageMetrics
@@ -3004,7 +3029,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
   const isEmptyConversation = displayedMessages.length === 0 && timeline.length === 0 && !hasActiveStream && liveTools.length === 0 && pending.length === 0 && !taskIsPaused && runtime.queue.length === 0
   const queuedItems = useMemo(
-    () => runtime.queue.filter((item) => item.status === 'queued'),
+    () => runtime.queue.filter((item) => item.status === 'queued' && !item.resuming),
     [runtime.queue],
   )
   const queuedExecutionIds = useMemo(
@@ -3886,7 +3911,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     })
   }
 
-  const runningCommandsCount = commands.filter((cmd) => cmd.status === 'running').length
+  const runningCommandsCount = commandList.commands.filter(activeCommand).length
 
   const composerPillCls =
     'composer-pill-btn inline-flex h-[28px] cursor-pointer items-center gap-[5px] whitespace-nowrap rounded-[8px] border-0 bg-transparent px-2 text-[13px] font-medium text-ink-secondary transition-[background,color] duration-120 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:cursor-not-allowed disabled:opacity-45'
@@ -4060,8 +4085,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           <div className="composer-queue-head mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-ink-secondary">
             <Command size={12} aria-hidden="true" />
             <span>{t('Message queue')} ({queuedItems.length})</span>
-            {has('turn.cancelPending') && (
-              <button type="button" className={cn(btnPlain, 'ml-auto min-h-[24px] px-2 text-[11.5px]')} disabled={working || streamBlocked} onClick={cancelAllPending}>{t('Cancel all')}</button>
+            {has('turn.cancelWaiting') && (
+              <button type="button" className={cn(btnPlain, 'ml-auto min-h-[24px] px-2 text-[11.5px]')} disabled={working || streamBlocked} onClick={() => void cancelWaiting(true)}>{t('Cancel all')}</button>
             )}
           </div>
           <ol className="composer-queue-list m-0 flex max-h-[208px] list-none flex-col gap-1 overflow-y-auto p-0">
@@ -4458,14 +4483,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                 <CornerDownRight size={14} aria-hidden="true" /><span>{t('Add to running task')}</span>
               </button>
             )}
-            {((taskIsRunning && runtime.task.executionId) || (taskIsQueued && !has('turn.cancelQueued'))) && (
+            {(taskIsRunning && runtime.task.executionId && has('turn.pause')) && (
               <button
                 type="button"
                 className="stop-button inline-grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-muted text-ink shadow-[0_0_0_0.5px_var(--border-default)] transition-[background,opacity,transform] duration-120 hover:not-disabled:bg-active active:not-disabled:scale-[0.94] disabled:cursor-not-allowed disabled:opacity-40"
                 disabled={working}
                 onClick={() => void stopRun()}
-                aria-label={t(taskIsQueued ? 'Cancel queued' : 'Stop')}
-                title={t(taskIsQueued ? 'Cancel queued' : 'Stop')}
+                aria-label={t('Pause')}
+                title={t('Pause')}
               >
                 <Square size={11} fill="currentColor" aria-hidden="true" />
               </button>
@@ -4516,14 +4541,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <span>{t('Goal')}: {t(runtime.goal.status)}</span>
             </button>
           )}
-          {runningCommandsCount > 0 && (
+          {(runningCommandsCount > 0 || commandList.error) && (
             <button
               type="button"
               className="telemetry-chip inline-flex min-h-[22px] cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 py-0.5 font-mono text-[11.5px] tabular-nums text-ink-muted transition-[background,color] duration-120 hover:bg-hover hover:text-ink"
               onClick={() => openHarnessTab('processes')}
             >
               <Terminal size={11} aria-hidden="true" />
-              <span>{runningCommandsCount} {t('running')}</span>
+              <span title={commandList.error || undefined}>{commandList.error ? '⚠ ' : ''}{runningCommandsCount} {t('running')}</span>
             </button>
           )}
         </div>
@@ -4764,7 +4789,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     canRewind={has('session.rewind') && has('turn.replaceHistory')}
                     sessionBusy={sessionBusy}
                     working={working || streamBlocked}
-                    latestExecutionId={latestExecutionId}
+                    planExecutionId={planExecutionId}
                     detailsExpanded={uiPreferences.timelineDetailsExpanded}
                     onImplementPlan={stableImplementPlan}
                     onEditAndResend={stableEditAndResend}
@@ -4943,7 +4968,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               initialId={taskDiff?.session === activeSessionId ? taskDiff.id : undefined} />
           )}
           initialFile={requestedFile}
-          initialCommandId={requestedCommandId}
+          commandList={commandList} logTarget={logTarget}
           onInsertPath={insertPathReference}
           onInsertText={(snippet) => {
             setDraft((prev) => (prev.trimEnd() ? `${prev.trimEnd()}\n\n${snippet}` : snippet))

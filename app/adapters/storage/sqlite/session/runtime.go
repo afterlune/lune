@@ -635,7 +635,7 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 
 // CancelQueuedTurns atomically cancels every turn that is still waiting in the
 // session queue. Active turns are left for the runtime to interrupt and finish.
-func (s *Store) CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error) {
+func (s *Store) CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) (json.RawMessage, error)) ([]QueuedTurn, error) {
 	if s == nil || s.db == nil || sessionID == "" || status == "" || event == nil {
 		return nil, errors.New("session store, session id, status, and event factory are required")
 	}
@@ -675,6 +675,13 @@ func (s *Store) CancelQueuedTurns(ctx context.Context, sessionID, status string,
 	now := time.Now()
 	cancelled := make([]QueuedTurn, 0, len(queued))
 	for _, item := range queued {
+		payload, err := event(item)
+		if err != nil {
+			return nil, err
+		}
+		if payload == nil {
+			continue
+		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs
 			WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND status = ?`, sessionID, item.QueueID, item.ExecutionID, QueuedTurnQueued)
 		if err != nil {
@@ -691,7 +698,6 @@ func (s *Store) CancelQueuedTurns(ctx context.Context, sessionID, status string,
 		if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: item.ExecutionID, Status: status, UpdatedAt: now}); err != nil {
 			return nil, err
 		}
-		payload := event(item)
 		if !json.Valid(payload) {
 			return nil, fmt.Errorf("queued turn cancellation event for %q is invalid JSON", item.ExecutionID)
 		}

@@ -186,13 +186,13 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.historyPage(raw)
 	case "session.search":
 		return c.searchSessions(raw)
-	case "session.fork", "session.rebind", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.implementPlan":
+	case "session.fork", "session.rebind", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelWaiting", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.implementPlan":
 		return c.manageSession(method, raw)
 	case "goal.get", "goal.create", "goal.pause", "goal.resume", "goal.edit", "goal.setBudget", "goal.clear":
 		return c.manageGoal(method, raw)
 	case "question.saveDraft":
 		return c.saveQuestionDraft(raw)
-	case "command.list", "command.read", "command.stop":
+	case "command.list", "command.read", "command.stop", "command.resolve", "command.stopMatching":
 		return c.manageCommand(method, raw)
 	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource", "mcp.pendingInteractions":
 		return c.manageMCP(method, raw)
@@ -257,9 +257,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		caps := []string{
 			"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
-			"turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
+			"turn.cancelQueued", "turn.cancelWaiting", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
 			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
-			"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
+			"goal.manage", "question.draft", "command.control", "turn.pause", "command.resolve", "command.stopMatching", "mcp.inspect", "workspace.files",
 			"permission.manage", "session.permission",
 			"review.workspace",
 			"task.diagnose", "turn.changes", "session.draft",
@@ -485,7 +485,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				ProposedPlan *plan.ProposedPlan `json:"proposedPlan,omitempty"`
 			}{TurnResult: res, ProposedPlan: proposed}, nil
 		})
-	case "turn.interrupt":
+	case "turn.interrupt", "turn.pause":
 		var params struct {
 			SessionID   string `json:"sessionId"`
 			ExecutionID string `json:"executionId"`
@@ -494,6 +494,10 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			if method == "turn.pause" {
+				requested, err := runtime.PauseRunning(c.ctx, params.ExecutionID)
+				return map[string]bool{"requested": requested}, err
+			}
 			interrupted, err := runtime.Interrupt(c.ctx, params.ExecutionID)
 			return map[string]bool{"interrupted": interrupted}, err
 		})

@@ -91,7 +91,7 @@ const TimelineHistory = memo(function TimelineHistory({
   sessionBusy,
   working,
   hasActiveStream,
-  latestExecutionId,
+  planExecutionId,
   detailsExpanded,
   onImplementPlan,
   onEditAndResend,
@@ -105,7 +105,7 @@ const TimelineHistory = memo(function TimelineHistory({
   sessionBusy: boolean
   working: boolean
   hasActiveStream: boolean
-  latestExecutionId: string
+  planExecutionId: string
   detailsExpanded: boolean
   onImplementPlan: (sourceExecutionId: string, mode: 'same_context' | 'new_context') => void
   onEditAndResend: (turnsFromEnd: number, nextText: string, attachments?: HistoryAttachment[]) => Promise<void> | void
@@ -243,7 +243,7 @@ const TimelineHistory = memo(function TimelineHistory({
         }
 
         const isLatestAssistant = entry.role === 'assistant' && entry.id === lastAssistantId
-        const showPlanActions = isLatestAssistant && canImplementPlan && !sessionBusy && !hasActiveStream && Boolean(latestExecutionId)
+        const showPlanActions = isLatestAssistant && canImplementPlan && !sessionBusy && !hasActiveStream && Boolean(planExecutionId) && entry.executionId === planExecutionId
         const isEditingUser = entry.role === 'user' && editingId === entry.id
         const userIndex = entry.role === 'user' ? userOrderById.get(entry.id) : undefined
         const turnsFromEnd = userIndex !== undefined ? userCount - userIndex : 1
@@ -330,7 +330,7 @@ const TimelineHistory = memo(function TimelineHistory({
                       text={entry.text}
                       canImplement={showPlanActions}
                       working={working}
-                      onImplementPlan={(mode) => onImplementPlan(latestExecutionId, mode)}
+                      onImplementPlan={(mode) => onImplementPlan(planExecutionId, mode)}
                     />
                   ) : (
                     <MarkdownContent text={entry.text} />
@@ -573,7 +573,7 @@ export function TimelineView({
   canRewind,
   sessionBusy,
   working,
-  latestExecutionId,
+  planExecutionId,
   detailsExpanded,
   onImplementPlan,
   onEditAndResend,
@@ -590,7 +590,7 @@ export function TimelineView({
   canRewind: boolean
   sessionBusy: boolean
   working: boolean
-  latestExecutionId: string
+  planExecutionId: string
   detailsExpanded: boolean
   onImplementPlan: (sourceExecutionId: string, mode: 'same_context' | 'new_context') => void
   onEditAndResend: (turnsFromEnd: number, nextText: string, attachments?: HistoryAttachment[]) => Promise<void> | void
@@ -609,7 +609,7 @@ export function TimelineView({
         sessionBusy={sessionBusy}
         working={working}
         hasActiveStream={hasActiveStream}
-        latestExecutionId={latestExecutionId}
+        planExecutionId={planExecutionId}
         detailsExpanded={detailsExpanded}
         onImplementPlan={onImplementPlan}
         onEditAndResend={onEditAndResend}

@@ -153,9 +153,10 @@ export interface TaskState {
 }
 
 export interface RuntimeState {
+  completedSourceId?: string
   goal?: Goal | null
   task: TaskState
-  queue: Array<{ queueId: string; executionId: string; position: number; status: string }>
+  queue: Array<{ resuming?: boolean; queueId: string; executionId: string; position: number; status: string }>
 }
 
 export interface ModelFailure {
@@ -646,7 +647,6 @@ export interface TimelineProjection {
   streams: Set<string>
   completedTools: Set<string>
   inputs: Set<string>
-  executions: Set<string>
 }
 
 // A result can update a previously rendered call. Rebuild from a visible
@@ -673,12 +673,10 @@ export function projectTimeline(raw: ViewEntry[], replaceFrom: number, previous?
   const streams = new Set<string>()
   const completedTools = new Set<string>()
   const inputs = new Set<string>()
-  const executions = new Set<string>()
   for (const e of raw) {
     if (e.streamId) streams.add(e.streamId)
     if (e.callEntryId && e.invocationId) completedTools.add(e.invocationId)
     if (e.inputId) inputs.add(e.inputId)
-    if (e.executionId) executions.add(e.executionId)
   }
-  return { raw, entries: entries.concat(tail), messages: messages.concat(timelineMessages(tail)), streams, completedTools, inputs, executions }
+  return { raw, entries: entries.concat(tail), messages: messages.concat(timelineMessages(tail)), streams, completedTools, inputs }
 }

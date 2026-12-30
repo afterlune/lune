@@ -15,6 +15,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/assistanttext"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/logcmd"
 )
 
 func historyDigest(raw json.RawMessage) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
@@ -98,6 +99,22 @@ func (c *connection) searchSessions(raw json.RawMessage) (any, *rpcError) {
 }
 
 func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rpcError) {
+	if method == "turn.cancelWaiting" {
+		var p struct {
+			SessionID    string   `json:"sessionId"`
+			ExecutionIDs []string `json:"executionIds"`
+		}
+		if err := c.readParams(raw, &p); err != nil {
+			return nil, err
+		}
+		if len(p.ExecutionIDs) == 0 {
+			return nil, &rpcError{Code: -32602, Message: "executionIds required"}
+		}
+		return c.withDormantRuntime(c.ctx, p.SessionID, func(rt *core.SessionRuntime) (any, error) {
+			ids, err := rt.CancelWaitingTurns(c.ctx, p.ExecutionIDs)
+			return map[string][]string{"cancelledExecutionIds": ids}, err
+		})
+	}
 	var params struct {
 		SessionID   string `json:"sessionId"`
 		ExecutionID string `json:"executionId"`
@@ -354,11 +371,39 @@ func (c *connection) saveQuestionDraft(raw json.RawMessage) (any, *rpcError) {
 }
 
 func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rpcError) {
+	if method == "command.resolve" || method == "command.stopMatching" {
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Target    string `json:"target"`
+		}
+		if err := c.readParams(raw, &p); err != nil {
+			return nil, err
+		}
+		args := strings.Fields(p.Target)
+		if len(args) == 0 || method == "command.stopMatching" && len(args) != 1 {
+			return nil, &rpcError{Code: -32602, Message: "invalid command target"}
+		}
+		return c.withDormantRuntime(c.ctx, p.SessionID, func(_ *core.SessionRuntime) (any, error) {
+			commands := c.server.commands
+			if commands == nil {
+				return nil, errors.New("command manager is unavailable")
+			}
+			list, err := commands.ListCommands(c.ctx, p.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			if method == "command.resolve" {
+				return logcmd.Resolve(args, list)
+			}
+			return logcmd.Stop(args[0], list, func(id string) (core.CommandOutput, error) { return commands.StopCommand(c.ctx, p.SessionID, id) })
+		})
+	}
 	var params struct {
 		SessionID string `json:"sessionId"`
 		CommandID string `json:"commandId,omitempty"`
 		Cursor    int64  `json:"cursor,omitempty"`
 		Tail      bool   `json:"tail,omitempty"`
+		TailLines int    `json:"tailLines,omitempty"`
 		WaitMs    int64  `json:"waitMs,omitempty"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
@@ -366,6 +411,9 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 	}
 	if method != "command.list" && strings.TrimSpace(params.CommandID) == "" {
 		return nil, &rpcError{Code: -32602, Message: "commandId is required"}
+	}
+	if params.TailLines < 0 || params.TailLines > 0 && !params.Tail {
+		return nil, &rpcError{Code: -32602, Message: "tailLines requires tail"}
 	}
 	if params.Tail && (params.Cursor != 0 || method != "command.read") {
 		return nil, &rpcError{Code: -32602, Message: "tail requires command.read without a cursor"}
@@ -390,8 +438,8 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 		case "command.read":
 			return c.server.commands.ReadCommand(c.ctx, params.SessionID, params.CommandID, core.CommandReadOptions{
 				Cursor: params.Cursor,
-				Tail:   params.Tail,
-				Wait:   time.Duration(params.WaitMs) * time.Millisecond,
+				Tail:   params.Tail, TailLines: params.TailLines,
+				Wait: time.Duration(params.WaitMs) * time.Millisecond,
 			})
 		case "command.stop":
 			return c.server.commands.StopCommand(c.ctx, params.SessionID, params.CommandID)

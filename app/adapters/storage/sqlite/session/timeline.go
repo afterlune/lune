@@ -81,7 +81,7 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 	if err = json.Unmarshal(tail, &v.LastOrigin); err != nil {
 		return nil, err
 	}
-	if q.Since == v.Revision {
+	if q.MetadataOnly || q.Since == v.Revision {
 		v.Start = total
 		return v, nil
 	}

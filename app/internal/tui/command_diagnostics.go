@@ -99,7 +99,7 @@ func (m *tuiModel) renderStatusTable() string {
 					active++
 				}
 			}
-			lines = append(lines, fmt.Sprintf("Background Ps:  %d active (%d total)", active, len(cmds)))
+			lines = append(lines, fmt.Sprintf("Commands:       %d active (%d total)", active, len(cmds)))
 		}
 	}
 
@@ -266,8 +266,8 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	activeSubs := m.activeSubagentsCount()
 	lines = append(lines, fmt.Sprintf("- Subagents: %d active (%d total in session); %s; use `/agents` to inspect", activeSubs, totalSubs, m.delegationLimitsLabel()))
 
-	// 6. Background Processes
-	lines = append(lines, "\n**Background Processes:**")
+	// 6. Session Commands
+	lines = append(lines, "\n**Session Commands:**")
 	if m.commands != nil && m.sessionID != "" {
 		if cmds, err := m.commands.ListCommands(context.Background(), m.sessionID); err == nil {
 			active := 0

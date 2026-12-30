@@ -13,24 +13,21 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-// IdleTurnSource reads the settings version and latest receipt without
+// IdleTurnSource reads the settings version and retained completion without
 // restoring the transcript. Admission rechecks the observed source version.
 func (c *Core) IdleTurnSource(ctx context.Context, id string) (Session, string, error) {
 	source, err := c.SessionMetadata(ctx, id)
 	if err != nil {
 		return Session{}, "", err
 	}
-	view, err := c.readSession(ctx, id, false, storage.ViewQuery{})
+	view, err := c.readSession(ctx, id, false, storage.ViewQuery{LastOrigin: true})
 	if err != nil {
 		return Session{}, "", err
 	}
 	if view.State.Task.Status != TaskIdle || len(view.State.Queue) != 0 {
 		return Session{}, "", ErrSessionBusy
 	}
-	if view.LastResult == nil {
-		return source, "", nil
-	}
-	return source, view.LastResult.ExecutionID, nil
+	return source, view.CompletedSourceID(), nil
 }
 
 // DerivedTurn starts work from a versioned source session. A new session

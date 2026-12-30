@@ -48,7 +48,7 @@ func (m *tuiModel) reconcileQueue(state core.RuntimeState, finishing string) {
 	previous := m.run.queuedTurns
 	m.run.queuedTurns = nil
 	for _, item := range state.Queue {
-		if item.ExecutionID == finishing || terminalTurn(m.run.terminalTurns[item.ExecutionID]) ||
+		if item.Resuming || item.ExecutionID == finishing || terminalTurn(m.run.terminalTurns[item.ExecutionID]) ||
 			item.Status == string(core.TaskPaused) || item.ExecutionID == state.Task.ExecutionID && state.Task.Status == core.TaskRunning {
 			continue
 		}

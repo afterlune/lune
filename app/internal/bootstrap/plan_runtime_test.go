@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/host"
@@ -368,5 +370,60 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 		strings.Count(modelRequestText(requests[1]), "Execution permissions: workspace") != 1 ||
 		strings.Count(modelRequestText(requests[1]), "Shell: ") != 1 {
 		t.Fatalf("paused Plan extension state was not restored: requests=%d", len(requests))
+	}
+}
+
+func TestWithdrawnPlanCannotBeImplemented(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			var store core.SessionStore = storageMemory.NewSessionStore()
+			if backend == "sqlite" {
+				db, err := session.Open(filepath.Join(t.TempDir(), "session.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				store = db
+			}
+			p := &planRuntimeProvider{responses: []*model.ModelResponse{completedText("<proposed_plan>Inspect the repository.</proposed_plan>")}}
+			rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, store)
+			defer rt.Close(context.Background())
+			sid := mustCreatePlanSession(t, rt)
+			in, _ := core.NewTaskInput("prepare")
+			turn, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sid, Input: in, Extensions: workflowplan.TurnExtensions(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime, err := rt.OpenSessionRuntimeReadOnly(ctx, sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runtime.Close(ctx)
+			check := func(want string) {
+				t.Helper()
+				_, id, err := rt.IdleTurnSource(ctx, sid)
+				if err != nil || id != want {
+					t.Fatal("admission source", id, err)
+				}
+				v, err := runtime.TimelineSince(ctx, "", 0)
+				if err != nil || v.CompletedSourceID() != want {
+					t.Fatal("initial timeline source", err)
+				}
+				delta, err := runtime.TimelineSince(ctx, v.Revision, 0)
+				if err != nil || delta.CompletedSourceID() != want {
+					t.Fatal("unchanged timeline source", err)
+				}
+			}
+			check(turn.ExecutionID)
+			if _, err = rt.RewindSession(ctx, sid, 1); err != nil {
+				t.Fatal(err)
+			}
+			check("")
+			_, err = rt.ImplementPlan(ctx, sid, turn.ExecutionID, workflowplan.ImplementationOptions{SubmissionID: "removed-plan", Mode: workflowplan.ImplementSameContext})
+			if !errors.Is(err, workflowplan.ErrPlanOutdated) {
+				t.Fatalf("expected stale plan after rewind, got %v", err)
+			}
+		})
 	}
 }

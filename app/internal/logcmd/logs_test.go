@@ -1,6 +1,7 @@
 package logcmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -38,5 +39,44 @@ func TestLogsReadTailOrExplicitPage(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatal("invalid request reached runtime")
+	}
+}
+
+func TestCommandTargetsAndBatchStop(t *testing.T) {
+	list := []tool.CommandInfo{{ID: "abcd1", Status: tool.CommandRunning}, {ID: "abcd2", Status: tool.CommandSucceeded}, {ID: "other", Status: tool.CommandStopping}}
+	calls := 0
+	stop := func(id string) (tool.CommandOutput, error) {
+		calls++
+		if id == "other" {
+			return tool.CommandOutput{}, errors.New("unavailable")
+		}
+		return tool.CommandOutput{Command: tool.CommandInfo{ID: id, Status: tool.CommandCancelled}}, nil
+	}
+	for _, target := range []string{"", "abcd", "abcd2", "missing", "all extra"} {
+		if _, err := Stop(target, list, stop); err == nil || calls != 0 {
+			t.Fatal("invalid target dispatched", target)
+		}
+	}
+	target, err := Resolve([]string{"ABCD1", "--cursor", "0"}, list)
+	if err != nil || target.Cursor == nil || *target.Cursor != 0 || target.ID != "abcd1" {
+		t.Fatal(target, err)
+	}
+	result, err := Stop("all", list, stop)
+	if err != nil || calls != 2 || len(result.Stopped) != 1 || result.Stopped[0] != "abcd1" || len(result.Failures) != 1 {
+		t.Fatal(result, err)
+	}
+}
+
+func TestCollisionLabelsResolveToUniqueCommands(t *testing.T) {
+	commands := []tool.CommandInfo{{ID: "12345678aaa"}, {ID: "12345678bbb"}, {ID: "othercommand"}}
+	labels := DisplayIDs(commands)
+	for _, cmd := range commands {
+		target, err := Resolve([]string{labels[cmd.ID]}, commands)
+		if err != nil || target.ID != cmd.ID {
+			t.Fatal("ambiguous label", err)
+		}
+	}
+	if labels["othercommand"] != "othercom" {
+		t.Fatal("not shortened")
 	}
 }

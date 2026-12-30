@@ -17,7 +17,7 @@ CASES = {
                           "ProviderReadFailureDoesNotSendAnonymousRequests", "TestWebProviderUsesEffectiveCredentialSourceForOriginChange"],
     "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence", "StdioExitBeforeInitialize", "StdioStartupFailureKeepsStderrPrivate", "StdioWriteFailureCompletesRequest"],
     "internal/commandlog": ["StreamHasOneCollector", "RetentionAcrossChunkAndRuneBoundaries", "SuffixStartPreservesInvalidBytes"],
-    "internal/logcmd": ["LogsReadTailOrExplicitPage"],
+    "internal/logcmd": ["LogsReadTailOrExplicitPage", "CommandTargetsAndBatchStop"],
     "extensions/commands": ["CommandEvidenceLatestVisibleLogs", "LogTailSpansPages", "FindRetainedCommand", "FindNeverJoinsMissingBytes", "FindPreservesHitWithinModelBudget",
                             "FindSnapshotRespectsLiveAndTerminalBoundaries", "CommandReferencesUseOnlyAuthorizedHeaders", "HistoricalReadIsNotOwnership", "ExecutorReportedLossIsNotACursorGap", "CommandPreviewUsesRawCursors", "CommandTailAndPreviewModes", "PreviewHonorsEnvelopeAndLineLimits", "SingleLinePreviewStartsRecoveryAtZero",
                             "CommandMissingExitNeedsRecovery", "CommandMetadataQueries", "LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
@@ -26,7 +26,7 @@ CASES = {
     "adapters/model": ["PortableRejectsIncompleteBatches"],
     "adapters/model/responses": ["ResponsesReplayScopesReusedIDsToCompletedPairs", "ResponsesDoesNotRepairOverlappingCalls"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
-    "internal/bootstrap": ["RecoveredCommandEvidence", "DiagnosisUsesRetainedCommandEvidence", "CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
+    "internal/bootstrap": ["WithdrawnPlanCannotBeImplemented", "RecoveredCommandEvidence", "DiagnosisUsesRetainedCommandEvidence", "CommandHistoryReadAuthority", "CommandLogResumeCeiling", "LongCommandRequestBudget", "DefaultToolDeclarations", "DerivedTurnCrashBeforeDispatch", "DerivedTurnLostAcknowledgement", "ImplementPlanUserInput", "StoppedGoalCannotRunPendingCalls", "StoppedGoalRejectsLateApproval", "PauseGoalReconcilesUncommittedWait", "GoalControlAtFollowUpCommit", "GoalBudgetAcrossPause",
         "SubagentReceipts", "RebindSessionReopensCodingToolsetAndClearsAuthorizations", "CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
@@ -49,7 +49,7 @@ CASES = {
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/workflow/analysis": ["DiagnosisPreservesCommandEvidence", "DiagnosisUsesNeutralEvidenceBoundary", "HandoffPromptContract"],
     "extensions/workspacereview": ["CollectMaterialsSnapshotDigestsCompleteTruncatedUntrackedText", "PromptEscapesCollidingBoundary"],
-    "extensions/rpc/rpcserver": ["AnalysisApply", "ReceiptLookupIsReadOnly", "WorkspaceReviewAndDiagnosisRPCs", "TurnReplaceHistoryIsAtomicAndIdempotent",
+    "extensions/rpc/rpcserver": ["ExtendedRuntimeProtocolCapabilities", "AnalysisApply", "ReceiptLookupIsReadOnly", "WorkspaceReviewAndDiagnosisRPCs", "TurnReplaceHistoryIsAtomicAndIdempotent",
                                  "InteractiveWorkspacePreference", "AnalysisLinkSurvivesClientsRestartAndFollowup", "AnalysisLookupDoesNotInventReportForUnfinishedTurn", "QueuedReplacementCeiling", "DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "DiagnosisEventWindowAndFromNow", "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "internal/taskdiff": ["Fold", "Limits", "VerifiedRestore"],
@@ -62,6 +62,7 @@ CASES = {
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host/tool": ["TerminalCommandStatus"],
     "internal/host": [
+        "SessionRuntimeWaitingCancellationIsScoped", "SessionRuntimePauseAndCancelQueue", "SessionRuntimeCancelsOneQueuedTurnWithoutInterruptingActiveOrReordering",
         "DeviceClassRegistration", "DevicePermissions", "DeviceApprovalRecovery", "DeviceRecoveryBindsOriginalTarget",
         "AtomicSessionSettingEdits", "ReleasingOldTaskPreservesNewAttemptAndParent", "FinishingTaskDoesNotClearNextSessionTaskCancellation",
         "FailedOutcomeCommitStopsDrainUntilSessionReopens", "PausedTaskResumeUsesCheckpointModelAndEffort", "RecoveryWaiterSurvivesAttemptRelease",
@@ -85,7 +86,7 @@ CASES = {
         "TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "ToolReplyAtomicSettlement", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
-                                        "UsageNotificationFailureRollsBack", "QueuedEditCompareAndSwap", "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
+                                        "UsageNotificationFailureRollsBack", "WaitingCancellationAtomicity", "QueuedEditCompareAndSwap", "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 

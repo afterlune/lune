@@ -36,7 +36,8 @@ export async function exerciseWorkbench(browser, serveAssets) {
   let draft
   let delayedLog
   let failedList = false, retriedList = false, retryReads = 0
-  const logReads = []
+  const logReads = [], controls = []
+  let extraQueued = false
   page.on('pageerror', error => errors.push(error.message))
   await serveAssets(page, origin)
   await page.route(origin + '/_lune/**', route => {
@@ -54,7 +55,28 @@ export async function exerciseWorkbench(browser, serveAssets) {
       let result = {}
       switch (method) {
         case 'runtime.hello':
-          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'command.control'], permissionMode: 'workspace' }
+          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'turn.cancelWaiting', 'turn.pause', 'turn.cancelPending', 'command.control', 'command.resolve', 'command.stopMatching'], permissionMode: 'workspace' }
+          break
+        case 'turn.interrupt':
+        case 'turn.cancelPending':
+          throw new Error('queue or pause action used destructive cancellation')
+        case 'turn.cancelWaiting':
+          controls.push({ method, ...p })
+          if (p.executionIds.includes(queued?.executionId)) queued = undefined
+          if (p.executionIds.includes('earlier')) extraQueued = false
+          result = { cancelledExecutionIds: p.executionIds }
+          break
+        case 'turn.pause':
+          controls.push({ method, ...p })
+          result = { requested: true }
+          break
+        case 'command.resolve':
+          controls.push({ method, ...p })
+          result = { id: 'build', ...(p.target.includes('--cursor') ? { cursor: 0 } : {}) }
+          break
+        case 'command.stopMatching':
+          controls.push({ method, ...p })
+          result = { stopped: [], failures: [] }
           break
         case 'command.list':
           if (retryReads && !failedList) {
@@ -117,7 +139,10 @@ export async function exerciseWorkbench(browser, serveAssets) {
           break
         case 'session.view': {
           const state = p.sessionId === 'A-1'
-            ? { task: { status: 'running', executionId: 'main' }, queue: queued ? [queued] : [] }
+            ? { task: { status: 'running', executionId: 'main' }, queue: [
+              ...(extraQueued ? [{ queueId: 'earlier', executionId: 'earlier', status: 'queued', position: 1 }] : []),
+              ...(queued ? [queued] : []),
+            ] }
             : { task: { status: 'idle' }, queue: [] }
           const entries = p.sessionId === 'A-2' ? [
             { id: 'prompt', item: { type: 'message', role: 'user', content: 'Run the check' } },
@@ -159,6 +184,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
           break
         case 'turn.replaceQueued':
           edits.push(p)
+          if (edits.length === 2) extraQueued = true
           draft = { ...draft, input: p.input, version: 'b'.repeat(64) }
           result = { submission: { executionId: p.executionId, permissionMode: 'workspace' }, cancelledExecutionIds: [] }
           break
@@ -263,6 +289,27 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await until(() => edits.length === 2, 'remove attachments')
   assert.deepEqual(edits[1].attachments, [])
   assert.equal(edits[1].version, 'b'.repeat(64))
+  const slash = async text => {
+    await until(() => composer.isEnabled(), 'composer enabled')
+    await composer.fill(text)
+    await composer.press('Enter')
+  }
+  await until(async () => (await row.count()) === 2, 'two waiting turns')
+  const lastQueuedId = queued.executionId
+  for (const invalid of ['/stop all', '/stop-cmd all extra', '/cancel-queue invalid']) {
+    await slash(invalid)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    assert.equal(controls.length, 0)
+  }
+  await slash('/cancel-queue')
+  await until(async () => (await row.count()) === 1, 'cancel last')
+  assert.deepEqual(controls[0], { method: 'turn.cancelWaiting', sessionId: 'A-1', executionIds: [lastQueuedId] })
+  await slash('/cancel-queue all')
+  await until(async () => (await row.count()) === 0, 'cancel all waiting')
+  assert.deepEqual(controls[1], { method: 'turn.cancelWaiting', sessionId: 'A-1', executionIds: ['earlier'] })
+  await slash('/stop')
+  await until(() => controls.length === 3, 'pause active')
+  assert.deepEqual(controls[2], { method: 'turn.pause', sessionId: 'A-1', executionId: 'main' })
   await page.getByRole('button', { name: 'New conversation in ws B', exact: true }).click()
   await until(() => subscriptions.includes('B-3'), 'one new session')
   await reconnect('B', 'B-3')
@@ -287,8 +334,13 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await until(() => composer.isEnabled(), 'restored task')
   assert.deepEqual(await pending(), [])
   assert.equal(submissions.length, count)
-  await composer.fill('/logs build')
-  await composer.press('Enter')
+  await slash('/stop-cmd all')
+  await until(() => controls.length === 4, 'stop commands only')
+  assert.equal(controls.at(-1).method, 'command.stopMatching')
+  await slash('/logs bu --cursor 0')
+  await until(() => logReads.at(-1)?.cursor === 0, 'resolved log offset')
+  assert.equal(logReads.at(-1).commandId, 'build')
+  await slash('/logs bu')
   const log = page.locator('pre.process-log')
   const expectLog = text => until(async () => (await log.textContent()) === text, 'log ' + text)
   await expectLog('last')

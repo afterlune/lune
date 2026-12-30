@@ -51,6 +51,12 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return v, err
 	}
+	if query.MetadataOnly && query.LastOrigin {
+		v.Timeline, err = readTimeline(ctx, tx, id, sessionHistory(id), query)
+		if err != nil {
+			return v, err
+		}
+	}
 	cp := storage.Checkpoint{RunID: runID}
 	err = tx.QueryRowContext(ctx, `SELECT c.execution_id,c.revision,c.payload FROM execution_checkpoints c WHERE c.run_id=?
  AND NOT EXISTS (SELECT 1 FROM turn_results t WHERE t.session_id=? AND t.execution_id=c.execution_id AND t.status <> 'paused')`, runID, id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)

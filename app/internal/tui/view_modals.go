@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/afterlune/lune/app/internal/logcmd"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 
@@ -92,12 +93,10 @@ func renderProcessPicker(m *tuiModel, width int) string {
 		start = m.modals.process.selected - visible + 1
 	}
 	end := min(len(m.modals.process.items), start+visible)
+	labels := logcmd.DisplayIDs(m.modals.process.items)
 	for i := start; i < end; i++ {
 		command := m.modals.process.items[i]
-		id := command.ID
-		if len(id) > 8 {
-			id = id[:8]
-		}
+		id := labels[command.ID]
 		row := fmt.Sprintf("[%s] %s · %s", id, command.Status, sanitizeAndTruncateLine(command.Command, max(10, width-30)))
 		if i == m.modals.process.selected {
 			lines = append(lines, styleSelectedRow().Render("› "+row))

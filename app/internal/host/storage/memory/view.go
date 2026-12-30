@@ -20,6 +20,16 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 	}
 	if !query.MetadataOnly {
 		v.Session = cloneSnap(saved)
+	} else if query.LastOrigin {
+		var data struct {
+			Origins []storage.Origin `json:"history_origins"`
+		}
+		if err := json.Unmarshal(saved.Data, &data); err != nil {
+			return v, err
+		}
+		if n := len(data.Origins); n > 0 {
+			v.Timeline = &storage.TimelineSlice{LastOrigin: data.Origins[n-1]}
+		}
 	}
 	if query.ResultExecutionID != "" {
 		if result, ok := s.turnResults[commandKey{id, query.ResultExecutionID}]; ok {

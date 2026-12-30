@@ -418,7 +418,9 @@ type TurnStore interface {
 	// removes the unchanged child and commits its receipt and event.
 	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
 	CompleteQueuedTurn(ctx context.Context, turn TurnCompletion) (int64, error)
-	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
+	// CancelQueuedTurns stages the selected receipts and events atomically.
+	// A nil event keeps that row. An error aborts the whole batch.
+	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) (json.RawMessage, error)) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
 	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, expected QueuedTurn, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
 }

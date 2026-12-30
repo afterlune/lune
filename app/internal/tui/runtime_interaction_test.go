@@ -674,7 +674,7 @@ func TestQueuedTurnGeneratedToolAndCancellation(t *testing.T) {
 	// 4. Cancellation is not reflected until Core confirms it.
 	m.run.queuedTurns = append(m.run.queuedTurns, QueuedItem{ExecutionID: "exec-q2"})
 	m.entries = append(m.entries, TranscriptEntry{Kind: KindQueued, ToolCallID: "exec-q2", Text: "Cancel me"})
-	m.cancelQueuedTurn()
+	m.cancelQueuedTurn(false)
 	if len(m.run.queuedTurns) != 1 {
 		t.Fatalf("queued turn was removed before Core confirmation: %+v", m.run.queuedTurns)
 	}

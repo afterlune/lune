@@ -25,12 +25,12 @@ const allowedRuntimeMethods = new Set([
   'session.rewindPreview', 'session.rewind', 'session.compact',
   'turn.replaceHistory', 'turn.changes',
   'goal.get', 'goal.create', 'goal.pause', 'goal.resume', 'goal.edit', 'goal.setBudget', 'goal.clear',
-  'command.list', 'command.read', 'command.stop',
+  'command.list', 'command.read', 'command.stop', 'command.resolve', 'command.stopMatching',
   'mcp.servers', 'mcp.enable', 'mcp.disable', 'mcp.listPrompts', 'mcp.getPrompt',
   'mcp.listResources', 'mcp.listResourceTemplates', 'mcp.readResource',
   'model.list', 'turn.lookupSubmission', 'turn.submit', 'turn.interrupt', 'turn.recover', 'turn.discardPaused',
   'permission.get',
-  'turn.cancelQueued', 'turn.cancelPending', 'turn.queuedInput', 'turn.replaceQueued', 'turn.implementPlan',
+  'turn.cancelQueued', 'turn.cancelWaiting', 'turn.pause', 'turn.cancelPending', 'turn.queuedInput', 'turn.replaceQueued', 'turn.implementPlan',
   'approval.resolve', 'question.resolve', 'question.saveDraft', 'interaction.resolve', 'toolRecovery.resolve',
 ])
 let mainWindow: BrowserWindow | null = null

@@ -23,6 +23,7 @@ type SessionView struct {
 	// LastResult identifies the latest terminal receipt. Use GetTurnResult
 	// for the response body. It does not change the current task status.
 	LastResult *TurnResult
+	lastOrigin storage.Origin
 	// AnalysisResult is populated only by AnalysisView for the original linked turn.
 	AnalysisResult *TurnResult
 	Pending        []PendingRequest
@@ -46,6 +47,15 @@ type TimelineEntry struct {
 	CallEntryID  string            `json:"callEntryId,omitempty"`
 	Narration    bool              `json:"narration,omitempty"`
 	Item         json.RawMessage   `json:"item"`
+}
+
+// CompletedSourceID identifies the latest completed turn only while it
+// still owns the retained timeline tail. Receipts alone survive rewinds.
+func (v SessionView) CompletedSourceID() string {
+	if v.State.Task.Status != TaskIdle || len(v.State.Queue) > 0 || v.LastResult == nil || v.LastResult.Status != TaskCompleted || v.lastOrigin.Count <= 0 || v.LastResult.ExecutionID != v.lastOrigin.ExecutionID {
+		return ""
+	}
+	return v.LastResult.ExecutionID
 }
 
 // View takes no ownership of work and never schedules recovery.
@@ -106,7 +116,10 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 		}
 		v.AnalysisResult = &result
 	}
-	v.State = projectQueue(task, data.Queue)
+	v.State = projectQueue(task, data.Queue, summary.State.ExecutionID)
+	if data.Timeline != nil {
+		v.lastOrigin = data.Timeline.LastOrigin
+	}
 	v.Cursor = data.Cursor
 	if data.LastExecutionID != "" {
 		v.LastResult = &TurnResult{ExecutionID: data.LastExecutionID, Status: TaskStatus(data.LastStatus)}
@@ -138,6 +151,9 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 		return v, nil
 	}
 	raw, origins := saved.History, saved.Origins
+	if n := len(origins); n > 0 {
+		v.lastOrigin = origins[n-1]
+	}
 	if data.Checkpoint != nil && !cp.Completed && cp.State.ExecutionID == task.ExecutionID && (cp.State.Transcript.Items != nil || cp.State.Transcript.Text != nil) {
 		raw, err = json.Marshal(cp.State.Transcript)
 		if err != nil {

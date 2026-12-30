@@ -37,10 +37,10 @@ func (c *Core) taskProjection() taskProjection {
 	return taskProjection{store: c.queue.store, current: c.runningTask}
 }
 
-func projectQueue(state TaskState, queued []storage.QueuedTurn) RuntimeState {
+func projectQueue(state TaskState, queued []storage.QueuedTurn, checkpointID string) RuntimeState {
 	result := RuntimeState{Task: state}
 	for _, item := range queued {
-		result.Queue = append(result.Queue, QueuedTurnState{QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
+		result.Queue = append(result.Queue, QueuedTurnState{Resuming: item.Status == storage.QueuedTurnQueued && item.ExecutionID == checkpointID, QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
 	}
 	return result
 }

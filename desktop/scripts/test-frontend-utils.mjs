@@ -485,7 +485,7 @@ test('live and replayed command failures agree even when transport succeeded', (
   assert.equal(toolFailed({ kind: 'tool_finished', tool: { canceled: true } }), true)
 })
 
-function fakeSession(load, onEvent) {
+function fakeSession(load, onEvent, commandsChanged = () => {}) {
   const ids = [], statuses = [], events = [], views = [], removed = []
   const client = { request: async (method, params) => {
     if (method === 'runtime.subscribe') ids.push(params.subscriptionId)
@@ -494,7 +494,7 @@ function fakeSession(load, onEvent) {
     else assert.fail(method)
   } }
   const sub = new SessionSubscription(client, 'one', {
-    commands: () => false,
+    commandsChanged,
     status: status => statuses.push(status),
     view: view => views.push(view),
     event: event => {
@@ -506,6 +506,20 @@ function fakeSession(load, onEvent) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const fixtureView = { session: { id: 'one' }, state: { task: { status: 'idle' } }, revision: 'v', entries: [], cursor: 5, done: true, nextOffset: 0, replaceFrom: 0 }
+
+test('a newer timeline cursor cannot hide a separate command change', async t => {
+  let changes = 0
+  const { sub, ids, events } = fakeSession(() => fixtureView, undefined, () => changes++)
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  sub.receive(ids[0], { kind: 'runtime_replay_complete' })
+  sub.receive(ids[0], { kind: 'command_finished', cursor: 4 })
+  sub.receive('obsolete', { kind: 'command_started', cursor: 6 })
+  sub.receive(ids[0], { kind: 'usage', cursor: 5 })
+  assert.equal(changes, 1)
+  assert.deepEqual(events, [])
+})
 
 test('subscription drops stale frames, coalesces refreshes and recovers once per failure', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -825,7 +839,7 @@ test('reattach resumes a fully installed view and its durable event cursor', asy
     return { ...fixtureView, cursor: 7, revision: 'v2', entries: [msg('second')], replaceFrom: 1, nextOffset: 2 }
   } }
   const sub = new SessionSubscription(client, 'one', {
-    commands: () => false, status() {}, event() {}, view: view => views.push(view),
+    commandsChanged() {}, status() {}, event() {}, view: view => views.push(view),
   })
   t.after(() => sub.close())
   sub.start()

@@ -915,3 +915,147 @@ func mustQueuedVersion(t *testing.T, rt *SessionRuntime, executionID string) str
 	}
 	return q.Version
 }
+
+func TestSessionRuntimeWaitingCancellationIsScoped(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := &barrierHostProvider{entered: make(chan string, 8), release: make(chan struct{}, 8)}
+	client := newProgrammaticCore(t, p)
+	s, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(text string) string {
+		sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, text)}, QueueInput)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub.ExecutionID
+	}
+	active := submit("active")
+	_ = receiveProviderInput(t, p.entered)
+	first, second := submit("first"), submit("second")
+	later := submit("later")
+	ids := []string{active, first, second}
+	removed, err := rt.CancelWaitingTurns(ctx, ids)
+	if err != nil || len(removed) != 2 || removed[0] != first || removed[1] != second {
+		t.Fatal("wrong cancellations", removed, err)
+	}
+	if replay, err := rt.CancelWaitingTurns(ctx, ids); err != nil || len(replay) != 0 {
+		t.Fatal("repeated cancellation changed queue", err)
+	}
+	if ok, err := rt.PauseRunning(ctx, later); err != nil || ok {
+		t.Fatal("paused queued task", err)
+	}
+	for _, id := range []string{first, second} {
+		result, err := rt.WaitTurn(ctx, id)
+		if err != nil || result.Status != TaskCancelled {
+			t.Fatal(result.Status, err)
+		}
+	}
+	p.release <- struct{}{}
+	if got := receiveProviderInput(t, p.entered); got != "later" {
+		t.Fatal(got)
+	}
+	if removed, err := rt.CancelWaitingTurns(ctx, []string{later}); err != nil || len(removed) != 0 {
+		t.Fatal("cancelled promoted task", err)
+	}
+	if ok, err := rt.PauseRunning(ctx, active); err != nil || ok {
+		t.Fatal("stale pause accepted", err)
+	}
+	p.release <- struct{}{}
+	if done, err := rt.WaitTurn(ctx, later); err != nil || done.Status != TaskCompleted {
+		t.Fatal("later task should finish", err)
+	}
+}
+
+func TestSessionRuntimePauseAndCancelQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := &barrierHostProvider{entered: make(chan string, 4), release: make(chan struct{}, 4)}
+	ws, dir := t.TempDir(), t.TempDir()
+	open := func() *Core {
+		client, err := newRuntimeTestCore(runtimeTestConfig(ws, dir, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	client := open()
+	s, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "pause me")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = receiveProviderInput(t, p.entered)
+	q, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "queued")}, QueueInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := rt.PauseRunning(ctx, turn.ExecutionID); err != nil || !ok {
+		t.Fatal("pause", err)
+	}
+	if paused, err := rt.WaitTurn(ctx, turn.ExecutionID); paused.Status != TaskPaused || err != nil {
+		t.Fatal("expected pause", paused.Status, err)
+	}
+	ids, err := rt.CancelWaitingTurns(ctx, []string{q.ExecutionID, turn.ExecutionID})
+	if err != nil || len(ids) != 1 || ids[0] != q.ExecutionID {
+		t.Fatal("cancel queued", ids, err)
+	}
+	if err = client.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client = open()
+	defer client.Close(ctx)
+	rt, err = client.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := rt.Recover(ctx)
+	if err != nil || sub.ExecutionID != turn.ExecutionID {
+		t.Fatal("lost checkpoint", err)
+	}
+	p.release <- struct{}{}
+	if done, err := rt.WaitTurn(ctx, turn.ExecutionID); err != nil || done.Status != TaskCompleted {
+		t.Fatal("resume", done.Status, err)
+	}
+}
+
+func TestWaitingCancellationKeepsQueuedResume(t *testing.T) {
+	ctx := t.Context()
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	s, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntimeReadOnly(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	req, err := json.Marshal(storedTurnRequest{Resume: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := storage.QueuedTurn{SessionID: s.ID, QueueID: "resume-q", ExecutionID: "resume", Request: req}
+	if _, _, err := client.queue.store.EnqueueTurn(ctx, q, json.RawMessage("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := rt.CancelWaitingTurns(ctx, []string{q.ExecutionID}); err != nil || len(removed) != 0 {
+		t.Fatalf("cancelled resume %v %v", removed, err)
+	}
+	if current, found, err := client.queue.store.QueuedTurnByExecutionID(ctx, s.ID, q.ExecutionID); err != nil || !found || current.Status != storage.QueuedTurnQueued {
+		t.Fatal("missing resume", err)
+	}
+}

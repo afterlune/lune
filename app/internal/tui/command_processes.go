@@ -21,12 +21,12 @@ const (
 
 func (m *tuiModel) openProcessPicker(mode processPickerMode) (tea.Model, tea.Cmd) {
 	if m.commands == nil || m.sessionID == "" {
-		m.addSystemEntry("Background process management unavailable (no active session runtime).")
+		m.addSystemEntry("Command management unavailable (no active session runtime).")
 		return m, nil
 	}
 	commands, err := m.commands.ListCommands(context.Background(), m.sessionID)
 	if err != nil {
-		m.addSystemEntry("Failed to list background processes: " + err.Error())
+		m.addSystemEntry("Failed to list session commands: " + err.Error())
 		return m, nil
 	}
 	items := make([]core.CommandInfo, 0, len(commands))
@@ -40,7 +40,7 @@ func (m *tuiModel) openProcessPicker(mode processPickerMode) (tea.Model, tea.Cmd
 		if mode == processPickerStop {
 			m.addSystemEntry("No active processes")
 		} else {
-			m.addSystemEntry("No background processes")
+			m.addSystemEntry("No session commands")
 		}
 		return m, nil
 	}
@@ -86,7 +86,7 @@ func (m *tuiModel) handleProcessPickerKeyPress(keyStr string) (tea.Model, tea.Cm
 		m.modals.process.items = nil
 		m.updateLayout()
 		if mode == processPickerStop {
-			return m.handleStopCommand([]string{"/stop", item.ID})
+			return m.handleStopCommand([]string{"/stop-cmd", item.ID})
 		}
 		return m.handleLogsCommand([]string{"/logs", item.ID})
 	default:
@@ -96,29 +96,27 @@ func (m *tuiModel) handleProcessPickerKeyPress(keyStr string) (tea.Model, tea.Cm
 
 func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
 	if m.runtime == nil || m.commands == nil {
-		m.addSystemEntry("Background process management unavailable (no active session runtime).")
+		m.addSystemEntry("Command management unavailable (no active session runtime).")
 		return m, nil
 	}
 
 	ctx := context.Background()
 	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
-		m.addSystemEntry("Failed to list background processes: " + err.Error())
+		m.addSystemEntry("Failed to list session commands: " + err.Error())
 		return m, nil
 	}
 
 	if len(commands) == 0 {
-		m.addSystemEntry("No background processes")
+		m.addSystemEntry("No session commands")
 		return m, nil
 	}
 
 	var lines []string
-	lines = append(lines, fmt.Sprintf("**Background Processes (%d):**", len(commands)))
+	lines = append(lines, fmt.Sprintf("**Session Commands (%d):**", len(commands)))
+	labels := logcmd.DisplayIDs(commands)
 	for _, cmd := range commands {
-		shortID := cmd.ID
-		if len(shortID) > 8 {
-			shortID = shortID[:8]
-		}
+		shortID := labels[cmd.ID]
 		statusStr := string(cmd.Status)
 		if cmd.Background {
 			statusStr += " · session service"
@@ -135,7 +133,7 @@ func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
 		}
 		lines = append(lines, fmt.Sprintf("- `[%s]` **%s**%s · `%s`%s", shortID, statusStr, exitStr, cmd.Command, timeInfo))
 	}
-	lines = append(lines, "\n*Use `/stop <id|all>` to terminate, `/logs <id>` to inspect output.*")
+	lines = append(lines, "\n*Use `/stop-cmd <id|all>` to terminate, `/logs <id>` to inspect output.*")
 	m.addSystemEntry(strings.Join(lines, "\n"))
 	return m, nil
 }
@@ -150,82 +148,22 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m.openProcessPicker(processPickerStop)
 	}
 
-	target := strings.ToLower(parts[1])
+	if len(parts) != 2 {
+		m.addSystemEntry("Usage: /stop-cmd [id|prefix|all]")
+		return m, nil
+	}
 	ctx := context.Background()
 	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
 		m.addSystemEntry("Failed to list processes: " + err.Error())
 		return m, nil
 	}
-
-	if target == "all" {
-		var active []core.CommandInfo
-		for _, cmd := range commands {
-			if cmd.Status.Active() {
-				active = append(active, cmd)
-			}
-		}
-		if len(active) == 0 {
-			m.addSystemEntry("No active processes")
-			return m, nil
-		}
-		var stopped []string
-		var failed []string
-		for _, cmd := range active {
-			shortID := cmd.ID
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
-			if _, err := m.commands.StopCommand(ctx, m.sessionID, cmd.ID); err != nil {
-				failed = append(failed, shortID+": "+err.Error())
-				continue
-			}
-			stopped = append(stopped, shortID)
-		}
-		lines := []string{fmt.Sprintf("Stopped %d of %d active background process(es): %s", len(stopped), len(active), strings.Join(stopped, ", "))}
-		for _, failure := range failed {
-			lines = append(lines, "Failed to stop process ["+failure+"]")
-		}
-		m.addSystemEntry(strings.Join(lines, "\n"))
-		return m, nil
+	result, err := logcmd.Stop(parts[1], commands, func(id string) (core.CommandOutput, error) { return m.commands.StopCommand(ctx, m.sessionID, id) })
+	if err != nil {
+		m.addSystemEntry(err.Error())
+	} else {
+		m.addSystemEntry(strings.Join(append([]string{result.Summary()}, result.Failures...), "\n"))
 	}
-
-	var matches []core.CommandInfo
-	for _, cmd := range commands {
-		if strings.HasPrefix(strings.ToLower(cmd.ID), target) {
-			matches = append(matches, cmd)
-		}
-	}
-
-	if len(matches) == 0 {
-		m.addSystemEntry(fmt.Sprintf("Process %q not found.", target))
-		return m, nil
-	}
-
-	if len(matches) > 1 {
-		var ids []string
-		for _, match := range matches {
-			s := match.ID
-			if len(s) > 8 {
-				s = s[:8]
-			}
-			ids = append(ids, s)
-		}
-		m.addSystemEntry(fmt.Sprintf("Process ID prefix %q is ambiguous (%d matches: %s).", target, len(matches), strings.Join(ids, ", ")))
-		return m, nil
-	}
-
-	match := matches[0]
-	if _, err := m.commands.StopCommand(ctx, m.sessionID, match.ID); err != nil {
-		m.addSystemEntry("Failed to stop process: " + err.Error())
-		return m, nil
-	}
-
-	shortID := match.ID
-	if len(shortID) > 8 {
-		shortID = shortID[:8]
-	}
-	m.addSystemEntry(fmt.Sprintf("Stopped background process `[%s]`: `%s`", shortID, match.Command))
 	return m, nil
 }
 
