@@ -195,3 +195,29 @@ func TestCachePhasePreservesTailAndUnknown(t *testing.T) {
 		t.Fatal(all)
 	}
 }
+
+func TestCacheTimeline(t *testing.T) {
+	var timeline cacheTimeline
+	for i, tc := range []struct{ exec, task, change, want string }{
+		{"a", "1", "", "first"}, {"a", "1", "", "same-turn"}, {"b", "2", "", "cross-turn"},
+		{"c", "3", "summary", "summary"}, {"b", "4", "", "resumed"},
+		{"b", "4", "after_compaction", "after-compaction"}, {"b", "4", "aux", "auxiliary"},
+		{"b", "4", "", "same-turn"}, {"b", "4", "retry", "retry"}, {"b", "4", "model_changed", "model-change"},
+		{"", "", "", "unknown"},
+	} {
+		r := core.UsageRecord{Request: i + 1, ExecutionID: tc.exec, TaskID: tc.task, AgentID: "lead", Purpose: core.UsagePurposeMain}
+		switch tc.change {
+		case "summary":
+			r.Purpose = core.UsagePurposeCompaction
+		case "aux":
+			r.AgentID = "other"
+		case "retry":
+			r.RequestAttempt = 2
+		default:
+			r.RequestChanges = []string{tc.change}
+		}
+		if got := timeline.phase(&r); got != tc.want {
+			t.Fatalf("request %d got %q want %q", i+1, got, tc.want)
+		}
+	}
+}

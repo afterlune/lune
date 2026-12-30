@@ -57,11 +57,11 @@ type fakeCLICore struct {
 
 func TestWriteCLICompactionStatus(t *testing.T) {
 	var stderr bytes.Buffer
-	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "started", Mode: "local"})
-	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "completed", Mode: "local", BeforeTokens: 2400, AfterTokens: 320})
-	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "completed", Mode: "server", BeforeTokens: 2400, AfterTokens: 320})
-	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "fallback", Mode: "server", Err: "provider rejected context_management"})
-	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "fallback", Mode: "local", Err: "local summary remained above target"})
+	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "started", Backend: "local"})
+	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "completed", Backend: "local", BeforeTokens: 2400, AfterTokens: 320})
+	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "completed", Backend: "server", BeforeTokens: 2400, AfterTokens: 320})
+	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "fallback", Backend: "server", Err: "provider rejected context_management"})
+	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "fallback", Backend: "local", Err: "local summary remained above target"})
 	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "failed", Err: "summary provider unavailable"})
 	got := stderr.String()
 	for _, want := range []string{
@@ -73,7 +73,7 @@ func TestWriteCLICompactionStatus(t *testing.T) {
 			t.Fatalf("CLI status %q is missing %q", got, want)
 		}
 	}
-	if strings.Contains(got, "2.4k → 320 · Provider") || !strings.Contains(got, "Compacted · Provider · 2.4k before") {
+	if !strings.Contains(got, "Compacted · 2.4k → ~320 · Server") {
 		t.Fatalf("server compaction status reported an unsupported after-token count: %q", got)
 	}
 }
@@ -127,18 +127,18 @@ func TestFormatCLIManualCompactionResult(t *testing.T) {
 	}{
 		{
 			name:   "local",
-			result: core.CompactionResult{Mode: "summary", Turns: 2, Before: 2400, After: 320, Compacted: true},
+			result: core.CompactionResult{Strategy: "summary", Turns: 2, Before: 2400, After: 320, Compacted: true},
 			want:   "Compacted · 2.4k → 320 · Local",
 		},
 		{
 			name:   "fallback",
-			result: core.CompactionResult{Mode: "summary", Turns: 1, Before: 2400, After: 900, Fallback: true, Compacted: true},
+			result: core.CompactionResult{Strategy: "summary", Turns: 1, Before: 2400, After: 900, Fallback: "above_target", Compacted: true},
 			want:   "· Fallback",
 		},
 		{
 			name: "fallback reasons",
 			result: core.CompactionResult{
-				Mode: "summary", Turns: 1, Before: 104000, After: 73249, Fallback: true, Compacted: true,
+				Strategy: "summary", Turns: 1, Before: 104000, After: 73249, Fallback: "above_target", Compacted: true,
 				FallbackReason: "provider compaction is unsupported; context remains above target",
 			},
 			want: "Fallback: provider compaction is unsupported; context remains above target",

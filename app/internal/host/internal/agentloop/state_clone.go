@@ -43,6 +43,10 @@ func cloneState(state State) (State, error) {
 		return State{}, fmt.Errorf("clone transcript: %w", err)
 	}
 	clone.LastRequest.Changes = append([]string(nil), state.LastRequest.Changes...)
+	if state.LastRequest.Compaction != nil {
+		snapshot := *state.LastRequest.Compaction
+		clone.LastRequest.Compaction = &snapshot
+	}
 	clone.SelectedCategories = append([]string(nil), state.SelectedCategories...)
 	clone.SelectedTools = cloneSelectedTools(state.SelectedTools)
 	clone.SeenCallIDs = maps.Clone(state.SeenCallIDs)

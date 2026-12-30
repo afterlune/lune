@@ -134,6 +134,11 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 		stats.applyTotals(saved.SessionUsage)
 	}
 
+	if saved.ContextEstimate > 0 {
+		m.usage.estimatedInputTokens = saved.ContextEstimate
+		m.restoreCompactedMetrics(saved.ContextEstimate)
+		return
+	}
 	last, hasLast := latestLeadUsageRecord(saved.UsageRequests)
 	if hasLast {
 		resolved := m.resolvedWindow(saved.Settings)

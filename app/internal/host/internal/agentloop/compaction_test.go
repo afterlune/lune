@@ -156,7 +156,7 @@ func TestResponsesServerCompactionKeepsOpaqueStateOutOfTranscript(t *testing.T) 
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
 		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
-		ServerCompaction: true, Model: "gpt-test",
+		Compaction: model.CompactionSupport{InlineMinimum: 1000}, Model: "gpt-test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +174,9 @@ func TestResponsesServerCompactionKeepsOpaqueStateOutOfTranscript(t *testing.T) 
 	}
 	if len(requester.requests) != 1 || len(requester.requests[0].ContextManagement) != 1 || requester.requests[0].ContextManagement[0].CompactThreshold != 1600 {
 		t.Fatalf("server compaction request = %#v", requester.requests)
+	}
+	if snapshot := result.Final.ConversationState().LastRequest.Compaction; snapshot == nil || snapshot.Tokens <= 0 || snapshot.Strategy != "inline" {
+		t.Fatal("inline replacement estimate not committed")
 	}
 	modelContext, err := json.Marshal(result.Final.History)
 	if err != nil {
@@ -238,7 +241,7 @@ func TestResponsesServerCompactionFallsBackWhenThresholdIsBelowEndpointMinimum(t
 	var events []ContextCompactionEvent
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
 		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
-		ServerCompaction: true, Model: "gpt-test",
+		Compaction: model.CompactionSupport{InlineMinimum: 1000}, Model: "gpt-test",
 		CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) },
 	})
 	if err != nil {
@@ -255,7 +258,7 @@ func TestResponsesServerCompactionFallsBackWhenThresholdIsBelowEndpointMinimum(t
 	if len(requester.requests) != 1 || len(requester.requests[0].ContextManagement) != 0 {
 		t.Fatalf("server compaction request = %#v, want local fallback", requester.requests)
 	}
-	if !result.Final.ServerCompactionFallback {
+	if result.Final.Compaction.Available() {
 		t.Fatal("task did not retain local fallback for an unsupported server threshold")
 	}
 	if len(events) == 0 || events[0].Stage != "fallback" || events[0].Threshold != 880 {
@@ -271,7 +274,7 @@ type contextManagementRejectRequester struct {
 func (r *contextManagementRejectRequester) CreateResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
 	r.requests = append(r.requests, request)
 	if len(request.ContextManagement) > 0 {
-		return nil, errors.New("provider rejected context_management as an unsupported parameter")
+		return nil, model.ErrCompactionUnsupported
 	}
 	return r.inner.CreateResponse(ctx, request)
 }
@@ -293,7 +296,7 @@ func TestResponsesServerCompactionFallsBackOnlyWhenEndpointRejectsCapability(t *
 	}}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
 		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
-		ServerCompaction: true, Model: "gpt-test",
+		Compaction: model.CompactionSupport{InlineMinimum: 1000}, Model: "gpt-test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +315,7 @@ func TestResponsesServerCompactionFallsBackOnlyWhenEndpointRejectsCapability(t *
 	if len(requester.requests) != 2 || len(requester.requests[0].ContextManagement) != 1 || len(requester.requests[1].ContextManagement) != 0 {
 		t.Fatalf("requests after capability fallback = %#v", requester.requests)
 	}
-	if !result.Final.ServerCompactionFallback {
+	if result.Final.Compaction.Available() {
 		t.Fatal("task did not retain endpoint fallback for later model requests")
 	}
 }
@@ -329,7 +332,7 @@ func TestResponsesServerCompactionBelowThresholdEmitsNoCompactionEvents(t *testi
 	var events []ContextCompactionEvent
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
 		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
-		ServerCompaction: true, Model: "gpt-test",
+		Compaction: model.CompactionSupport{InlineMinimum: 1000}, Model: "gpt-test",
 		CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) },
 	})
 	if err != nil {
@@ -780,23 +783,6 @@ func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 	}
 }
 
-func TestCompactionFallbackRequiresRejectedOption(t *testing.T) {
-	for _, failure := range []*model.RequestError{
-		{StatusCode: 401, Category: model.ErrorAuthentication},
-		{StatusCode: 429, Category: model.ErrorRateLimit},
-		{StatusCode: 400, Category: model.ErrorQuota},
-		{StatusCode: 503, Category: model.ErrorUnavailable},
-	} {
-		failure.Parameter = "context_management"
-		if compactOptionUnsupported(failure) {
-			t.Fatalf("unexpected fallback for %v", failure)
-		}
-	}
-	if !compactOptionUnsupported(&model.RequestError{StatusCode: 400, Category: model.ErrorInvalidRequest, Parameter: "context_management"}) {
-		t.Fatal("missing unsupported option fallback")
-	}
-}
-
 func TestSummaryBatchesAcrossModelWindows(t *testing.T) {
 	var items []model.InputItem
 	for i := 0; i < 201; i++ {
@@ -858,7 +844,7 @@ func TestSmallerWindowPreflight(t *testing.T) {
 		}
 		history := model.NewResponseInputItems(items...)
 		requester := &scriptedRequester{responses: []*model.Response{subagentTextResponse("first handoff"), subagentTextResponse("second handoff"), subagentTextResponse("third handoff"), subagentTextResponse("fourth handoff"), subagentTextResponse("done")}}
-		agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "new", Provider: "mock", Protocol: "responses", ServerCompaction: true, Model: "small"})
+		agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "new", Provider: "mock", Protocol: "responses", Compaction: model.CompactionSupport{InlineMinimum: 1000}, Model: "small"})
 		if err != nil {
 			t.Fatal(err)
 		}

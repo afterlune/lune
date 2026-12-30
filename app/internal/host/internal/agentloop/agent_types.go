@@ -81,8 +81,7 @@ type AgentOptions struct {
 	Profile                    string
 	Provider                   string
 	Protocol                   string
-	ServerCompaction           bool
-	LocalCompactionOnly        func(provider string) bool
+	Compaction                 model.CompactionSupport
 	Media                      model.MediaSupport
 	AttachmentLimits           modelruntime.AttachmentLimits
 	Model                      string
@@ -138,7 +137,7 @@ type ToolApprovalResponse struct {
 
 type ContextCompactionEvent struct {
 	Stage        string
-	Mode         string
+	Backend      string
 	Reason       string
 	Strategy     string
 	BeforeTokens int64
@@ -156,33 +155,33 @@ type State struct {
 	ModelFailure   *model.Failure `json:"model_failure,omitempty"`
 	RunID          string         `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
-	InvocationScope          string              `json:"invocation_scope"`
-	ExecutionID              string              `json:"execution_id,omitempty"`
-	AgentID                  string              `json:"agent_id,omitempty"`
-	AgentName                string              `json:"agent_name,omitempty"`
-	Provider                 string              `json:"provider,omitempty"`
-	Protocol                 string              `json:"protocol,omitempty"`
-	ServerCompaction         bool                `json:"server_compaction,omitempty"`
-	Media                    model.MediaSupport  `json:"media,omitzero"`
-	ServerCompactionFallback bool                `json:"server_compaction_fallback,omitempty"`
-	ModelBinding             string              `json:"model_binding"`
-	ModelContextKey          string              `json:"model_context_key"`
-	ModelProfile             string              `json:"model_profile,omitempty"`
-	Model                    string              `json:"model,omitempty"`
-	ModelOverride            string              `json:"model_override,omitempty"`
-	ReasoningEffort          string              `json:"reasoning_effort,omitempty"`
-	FastMode                 bool                `json:"fast_mode,omitempty"`
-	TaskSettingsVersion      int                 `json:"task_settings_version,omitempty"`
-	Execution                ExecutionOptions    `json:"execution,omitempty"`
-	PermissionOverride       string              `json:"permission_override,omitempty"`
-	NoInteractiveDecisions   bool                `json:"no_interactive_decisions,omitempty"`
-	AllowedTools             []string            `json:"allowed_tools,omitempty"`
-	ResponseText             *model.ResponseText `json:"response_text,omitempty"`
-	Goal                     string              `json:"goal,omitempty"`
-	PersonalInstructions     string              `json:"personal_instructions,omitempty"`
-	AppendOnlyTools          bool                `json:"append_only_tools,omitempty"`
-	SelectedCategories       []string            `json:"selected_categories,omitempty"`
-	SelectedTools            map[string][]string `json:"selected_tools,omitempty"`
+	InvocationScope string                  `json:"invocation_scope"`
+	ExecutionID     string                  `json:"execution_id,omitempty"`
+	AgentID         string                  `json:"agent_id,omitempty"`
+	AgentName       string                  `json:"agent_name,omitempty"`
+	Provider        string                  `json:"provider,omitempty"`
+	Protocol        string                  `json:"protocol,omitempty"`
+	Compaction      model.CompactionSupport `json:"compaction,omitzero"`
+	Media           model.MediaSupport      `json:"media,omitzero"`
+
+	ModelBinding           string              `json:"model_binding"`
+	ModelContextKey        string              `json:"model_context_key"`
+	ModelProfile           string              `json:"model_profile,omitempty"`
+	Model                  string              `json:"model,omitempty"`
+	ModelOverride          string              `json:"model_override,omitempty"`
+	ReasoningEffort        string              `json:"reasoning_effort,omitempty"`
+	FastMode               bool                `json:"fast_mode,omitempty"`
+	TaskSettingsVersion    int                 `json:"task_settings_version,omitempty"`
+	Execution              ExecutionOptions    `json:"execution,omitempty"`
+	PermissionOverride     string              `json:"permission_override,omitempty"`
+	NoInteractiveDecisions bool                `json:"no_interactive_decisions,omitempty"`
+	AllowedTools           []string            `json:"allowed_tools,omitempty"`
+	ResponseText           *model.ResponseText `json:"response_text,omitempty"`
+	Goal                   string              `json:"goal,omitempty"`
+	PersonalInstructions   string              `json:"personal_instructions,omitempty"`
+	AppendOnlyTools        bool                `json:"append_only_tools,omitempty"`
+	SelectedCategories     []string            `json:"selected_categories,omitempty"`
+	SelectedTools          map[string][]string `json:"selected_tools,omitempty"`
 
 	SeenCallIDs   map[string]bool `json:"seen_call_ids,omitempty"` // Execution-scoped, survives compaction.
 	ReadStreak    readStreak      `json:"read_streak,omitzero"`
@@ -257,12 +256,12 @@ type TaskOptions struct {
 	AutoCompact              bool
 	AutoCompactThreshold     float64
 	Protocol                 string
-	ServerCompaction         bool
-	Execution                ExecutionOptions
-	PermissionOverride       string
-	Extensions               map[string]json.RawMessage
-	NoInteractiveDecisions   bool
-	ResponseText             *model.ResponseText
+
+	Execution              ExecutionOptions
+	PermissionOverride     string
+	Extensions             map[string]json.RawMessage
+	NoInteractiveDecisions bool
+	ResponseText           *model.ResponseText
 }
 
 // ExecutionOptions contains the small set of controls that affect one Agent run.

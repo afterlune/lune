@@ -19,16 +19,17 @@ import (
 // taskRunSetup binds the settings, provider and history once, before
 // claiming in-process ownership. It is local to one execution attempt.
 type taskRunSetup struct {
-	resume         *checkpointSummary
-	config         *runtimeSnapshot
-	saved          Session
-	settings       SessionSettings
-	profile        publicmodel.ModelProfile
-	provider       modelruntime.ProviderConfig
-	effectiveModel string
-	taskOptions    agentloop.TaskOptions
-	transcript     *publicmodel.ResponseInput
-	modelContext   *publicmodel.ResponseInput
+	retryCompaction bool
+	resume          *checkpointSummary
+	config          *runtimeSnapshot
+	saved           Session
+	settings        SessionSettings
+	profile         publicmodel.ModelProfile
+	provider        modelruntime.ProviderConfig
+	effectiveModel  string
+	taskOptions     agentloop.TaskOptions
+	transcript      *publicmodel.ResponseInput
+	modelContext    *publicmodel.ResponseInput
 }
 
 // Account-backed providers include the account ID in their provider name.
@@ -61,7 +62,7 @@ func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
 		effective = state.ModelOverride
 	}
 	if !ok || state.ModelBinding != modelBinding(profile, cfg, state.ModelOverride) || state.ModelContextKey != modelruntime.ContextKey(profile.Provider, effective, cfg) ||
-		state.Media != profile.MediaSupport(cfg.ExtendedAudio) {
+		!cfg.Compaction.Supports(state.Compaction) || state.Media != profile.MediaSupport(cfg.ExtendedAudio) {
 		return errors.New("paused task model service or capabilities changed; restore the original configuration before resuming")
 	}
 	return nil
@@ -229,7 +230,6 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 		effectiveModel = taskOptions.Model
 	}
 	taskOptions.Protocol = providerConfig.Protocol
-	taskOptions.ServerCompaction = providerConfig.ServerCompaction
 	taskOptions.ModelBinding = modelBinding(profile, providerConfig, taskOptions.Model)
 	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
 	setup := taskRunSetup{config: snap, provider: providerConfig, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions}

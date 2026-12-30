@@ -30,12 +30,12 @@ config_path="${config_directory}/config.json"
 if [[ ! -e "${config_path}" && ! -L "${config_path}" ]]; then
 	for legacy_entry in config.json settings.db logs model-credentials; do
 		if [[ -e "${legacy_config}/${legacy_entry}" || -L "${legacy_config}/${legacy_entry}" ]]; then
-			printf 'Legacy user data found at %s/%s; Lune now uses %s and legacy locations are not supported or migrated. Remove or archive %s before installing.\n' "${legacy_config}" "${legacy_entry}" "${config_directory}" "${legacy_config}" >&2
+			printf 'Legacy user data found at %s/%s; Lune now uses %s and legacy locations are not supported or migrated. Stop Lune, move %s to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated.\n' "${legacy_config}" "${legacy_entry}" "${config_directory}" "${legacy_config}" >&2
 			exit 1
 		fi
 	done
 	if [[ -e "${HOME}/.local/share/lune/web-host" || -L "${HOME}/.local/share/lune/web-host" ]]; then
-		printf 'Legacy web host data found at %s/.local/share/lune/web-host; Lune now uses %s and legacy locations are not supported or migrated. Remove or archive it before installing.\n' "${HOME}" "${config_directory}" >&2
+		printf 'Legacy web host data found at %s/.local/share/lune/web-host; Lune now uses %s and legacy locations are not supported or migrated. Stop Lune, move it to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated.\n' "${HOME}" "${config_directory}" >&2
 		exit 1
 	fi
 	install -d -m 0700 "${config_directory}"

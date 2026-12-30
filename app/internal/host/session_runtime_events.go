@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -67,9 +69,13 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 	}
 	hub := r.core.eventHub(r.sessionID)
 	live, unsubscribe := hub.subscribeLive()
-	if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
+	saved, err := r.core.sessionHeader(ctx, r.sessionID)
+	if err != nil {
 		unsubscribe()
 		return nil, err
+	}
+	if includeReplayComplete {
+		go r.core.preconnectSession(ctx, saved)
 	}
 	output := make(chan Event, 128)
 	go func() {
@@ -123,4 +129,21 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 		}
 	}()
 	return output, nil
+}
+
+// Interactive subscribers can prepare the next ordinary turn while replay
+// is in progress. Admission still resolves its own current model and account.
+func (c *Core) preconnectSession(ctx context.Context, saved Session) {
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil || ctx.Err() != nil {
+		return
+	}
+	target, err := c.resolveTurnModel(snap, saved.Settings, TurnSettingsIntent{})
+	if err != nil {
+		return
+	}
+	affinity := agentloop.SessionAffinity(storage.SessionRunID(saved.ID), "lead")
+	dialCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	snap.models.Preconnect(dialCtx, target.profile, affinity)
 }

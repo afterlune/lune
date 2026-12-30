@@ -339,6 +339,11 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	defer c.sessionOps.Done()
 	if opts.draft == nil {
+		if !c.IsSessionRunning(sessionID) {
+			if err := c.requireSettledCompaction(ctx, sessionID); err != nil {
+				return TurnSubmission{}, nil, err
+			}
+		}
 		if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
 			return TurnSubmission{}, nil, err
 		}

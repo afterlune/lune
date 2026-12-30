@@ -283,10 +283,10 @@ func writeCLICompactionStatus(stderr io.Writer, event core.ContextCompactionDeta
 	case "started":
 		_, _ = fmt.Fprintln(stderr, "Compacting")
 	case "completed":
-		_, _ = fmt.Fprintln(stderr, terminaltext.Compacted(event.Mode == "server", event.BeforeTokens, event.AfterTokens))
+		_, _ = fmt.Fprintln(stderr, terminaltext.Compacted(event.Backend == "server", event.BeforeTokens, event.AfterTokens))
 	case "fallback":
 		message := "Provider compaction unavailable · Using local summary"
-		if event.Mode == "local" {
+		if event.Backend == "local" {
 			message = "Above target · Keeping best summary"
 		}
 		if reason := compactFallbackReason(event.Err); reason != "" {
@@ -303,8 +303,11 @@ func writeCLICompactionStatus(stderr io.Writer, event core.ContextCompactionDeta
 }
 
 func formatCLIManualCompactionResult(result core.CompactionResult) string {
-	message := terminaltext.Compacted(result.Mode == "compact", result.Before, result.After)
-	if result.Fallback {
+	message := terminaltext.Compacted(result.Backend == "server", result.Before, result.After)
+	if result.FallbackBackend() == "server" {
+		return message + " · Server unavailable"
+	}
+	if result.Fallback != "" {
 		if reason := compactFallbackReason(result.FallbackReason); reason != "" {
 			message += " · Fallback: " + reason
 		} else {

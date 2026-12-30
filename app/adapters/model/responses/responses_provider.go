@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,7 @@ type Provider struct {
 
 // Protocol is the identifier configured for the Responses API adapter.
 const Protocol = "responses"
+const minInlineTokens int64 = 1000
 
 type responsesWireRequest struct {
 	ResponsesRequest
@@ -41,7 +43,7 @@ type responsesCompactWireRequest struct {
 }
 
 func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest {
-	if len(request.ContextManagement) > 0 && !p.ProtocolCapabilities().ServerCompaction {
+	if len(request.ContextManagement) > 0 && p.ProtocolCapabilities().Compaction.InlineMinimum == 0 {
 		request.ContextManagement = nil
 	}
 	caps := p.cacheCapabilities(request.Model)
@@ -92,7 +94,11 @@ func openAICacheCapabilities(modelID string) model.PromptCacheCapabilities {
 
 // ProtocolCapabilities narrows the protocol defaults for this endpoint.
 func (p *Provider) ProtocolCapabilities() model.ProtocolCapabilities {
-	return model.ProtocolCapabilities{ServerCompaction: p.chatGPT || p.official, InputAudio: true}
+	caps := model.ProtocolCapabilities{InputAudio: true}
+	if p.official || p.chatGPT {
+		caps.Compaction = model.CompactionSupport{Explicit: !p.chatGPT, InlineMinimum: minInlineTokens}
+	}
+	return caps
 }
 
 func (p *Provider) SupportsFastMode(profile model.ModelProfile) bool {
@@ -350,7 +356,7 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 		return nil, err
 	}
 	if err := modeltransport.HTTPStatusError(response, body, p.providerID+" Responses API"); err != nil {
-		return nil, err
+		return nil, inlineError(wire, err)
 	}
 	var decoded model.ModelResponse
 	if err := json.Unmarshal(body, &decoded); err != nil {
@@ -367,10 +373,11 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 
 func (p *Provider) CompactResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
 	request.Model = modeltransport.ModelID(request.Model, profile)
-	if !p.ProtocolCapabilities().ServerCompaction || p.compactUnavailable.Load() {
+	if !p.ProtocolCapabilities().Compaction.Explicit || p.compactUnavailable.Load() {
 		return nil, model.ErrCompactionUnsupported
 	}
 	endpoint := strings.TrimRight(p.endpoint, "/") + "/compact"
+	request.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use. " + model.HandoffRules
 	wire := responsesCompactWireRequest{
 		Model:        request.Model,
 		Input:        normalizeHistoryInput(request.Input, false),
@@ -384,14 +391,10 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 	if err != nil {
 		return nil, err
 	}
-	// Endpoints that do not implement the compact route answer with 404/405/501,
-	// and gateways in front of them often answer 5xx. Either way the runtime can
-	// fall back to local compaction, so neither is fatal.
+	// A gateway failure cannot establish that the operation is unsupported.
 	unsupported := response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented
-	if unsupported || response.StatusCode >= http.StatusInternalServerError {
-		if unsupported {
-			p.compactUnavailable.Store(true)
-		}
+	if unsupported {
+		p.compactUnavailable.Store(true)
 		return nil, fmt.Errorf("%w: %s Responses compact endpoint returned HTTP %d", model.ErrCompactionUnsupported, p.providerID, response.StatusCode)
 	}
 	if err := modeltransport.HTTPStatusError(response, body, p.providerID+" Responses compact endpoint"); err != nil {
@@ -418,7 +421,7 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 		if readErr != nil {
 			return nil, readErr
 		}
-		return nil, modeltransport.HTTPStatusError(response, body, p.providerID+" Responses API")
+		return nil, inlineError(wire, modeltransport.HTTPStatusError(response, body, p.providerID+" Responses API"))
 	}
 	defer response.Body.Close()
 	var final *model.Response
@@ -533,7 +536,7 @@ func Adapter(client *http.Client) model.ProtocolAdapter {
 	}
 	return model.ProtocolAdapter{
 		Protocol:     Protocol,
-		Capabilities: model.ProtocolCapabilities{ServerCompaction: true, InputAudio: true},
+		Capabilities: model.ProtocolCapabilities{Compaction: model.CompactionSupport{Explicit: true, InlineMinimum: minInlineTokens}, InputAudio: true},
 		NewProvider: func(name string, config model.ProviderConfig) (model.Provider, error) {
 			endpoint, err := modeltransport.Endpoint(config.BaseURL, "/responses")
 			if err != nil {
@@ -542,4 +545,31 @@ func Adapter(client *http.Client) model.ProtocolAdapter {
 			return New(name, strings.TrimSpace(config.APIKey), endpoint, client), nil
 		},
 	}
+}
+
+// ChatGPTHandshake builds the same authenticated affinity headers as a
+// generation request without constructing or sending any model input.
+func ChatGPTHandshake(ctx context.Context, endpoint, token string, hint model.PromptCacheHint) (*http.Request, error) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range responsesHeaders(token, "", &hint, true) {
+		r.Header.Set(k, v)
+	}
+	return r, nil
+}
+
+// Only a definitive rejection before streaming allows another generation.
+// A diagnostic mentioning a parameter is not evidence of rejection.
+func inlineError(wire responsesWireRequest, err error) error {
+	var failure *model.RequestError
+	if len(wire.ContextManagement) == 0 || !errors.As(err, &failure) || (failure.StatusCode != 400 && failure.StatusCode != 422) || failure.Category != model.ErrorInvalidRequest {
+		return err
+	}
+	param := failure.Parameter
+	if param == "context_management" || param == "compact_threshold" || strings.HasPrefix(param, "context_management[") || strings.HasPrefix(param, "context_management.") {
+		return errors.Join(err, model.ErrCompactionUnsupported)
+	}
+	return err
 }

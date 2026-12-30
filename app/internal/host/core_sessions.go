@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -289,11 +290,39 @@ func (c *Core) GetSession(ctx context.Context, id string) (Session, error) {
 // snapshots; that state stays in the stored model context.
 func publicSession(saved Session) Session {
 	saved.Delegation = nil
+	saved.ContextEstimate = compactedEstimate(saved)
 	if bytes.Contains(saved.ModelContext, []byte(`"provider_context"`)) && hasProviderContinuation(saved.ModelContext) {
 		saved.ModelContext = nil
 		saved.ModelContextKey = ""
 	}
 	return saved
+}
+
+func compactedEstimate(saved Session) int64 {
+	if len(saved.AgentContext) == 0 {
+		return 0
+	}
+	var state agentloop.ConversationState
+	if json.Unmarshal(saved.AgentContext, &state) != nil || !state.LastRequest.Compacted {
+		return 0
+	}
+	snapshot := state.LastRequest.Compaction
+	if snapshot == nil {
+		return 0
+	}
+	for i := len(saved.UsageRequests) - 1; i >= 0; i-- {
+		r := saved.UsageRequests[i]
+		if (r.Purpose != "" && r.Purpose != UsagePurposeMain) || (r.AgentID != "" && r.AgentID != "lead") ||
+			(r.Usage.InputTokens <= 0 && r.EstimatedInputTokens <= 0) {
+			continue
+		}
+		// Inline compaction replaces the very input measured by this request.
+		if r.Request > snapshot.Through && (state.LastRequest.ID == "" || r.RequestID != state.LastRequest.ID) {
+			return 0
+		}
+		break
+	}
+	return snapshot.Tokens
 }
 
 func hasProviderContinuation(history json.RawMessage) bool {
@@ -506,9 +535,10 @@ func (c *Core) SessionMetadata(ctx context.Context, id string) (Session, error) 
 	if err != nil {
 		return Session{}, err
 	}
+	saved = publicSession(saved)
 	saved.History, saved.Origins, saved.ModelContext, saved.AgentContext = nil, nil, nil, nil
 	saved.ModelContextKey = ""
-	return publicSession(saved), nil
+	return saved, nil
 }
 
 func (c *Core) requireIdleResources(ctx context.Context, id string) error {

@@ -7,18 +7,25 @@ import (
 	"strings"
 )
 
-// Compacted shows only counts reported by the provider or local summarizer.
+// Provider checkpoints are opaque. Their serialized size is not a measured token count.
 func Compacted(provider bool, before, after int64) string {
+	return "Compacted · " + CompactionStats(provider, before, after)
+}
+
+func CompactionStats(provider bool, before, after int64) string {
 	if provider {
-		if before > 0 {
-			return "Compacted · Provider · " + CompactTokens(before) + " before"
+		if before > 0 && after > 0 {
+			return CompactTokens(before) + " → ~" + CompactTokens(after) + " · Server"
 		}
-		return "Compacted · Provider"
+		if before > 0 {
+			return "Server · " + CompactTokens(before) + " before"
+		}
+		return "Server"
 	}
 	if before > 0 && after > 0 {
-		return "Compacted · " + CompactTokens(before) + " → " + CompactTokens(after) + " · Local"
+		return CompactTokens(before) + " → " + CompactTokens(after) + " · Local"
 	}
-	return "Compacted · Local"
+	return "Local"
 }
 
 // CompactTokens formats token counts into human-readable compact strings (e.g. 500, 12.4k, 200k, 1M).

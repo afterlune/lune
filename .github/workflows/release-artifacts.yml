@@ -31,6 +31,10 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: ./scripts/build-release.sh "$RELEASE_VERSION"
+      - name: Check external Go consumers
+        run: bash scripts/test-consumer.sh
+      - name: Include upgrade instructions in release summary
+        run: cat scripts/UPGRADE.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Verify checksums
         working-directory: bin/release
         run: sha256sum --check SHA256SUMS

@@ -446,7 +446,7 @@ func TestHandoffRetainsScopeAndSummaryFormat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(raw), "interrupted or superseded work") || !strings.Contains(string(raw), "Never turn assistant suggestions") || !strings.Contains(string(raw), HandoffRules) || strings.Contains(string(raw), "tool_results") != (ids != nil) {
+			if !strings.Contains(string(raw), "interrupted or superseded work") || !strings.Contains(string(raw), "Never turn assistant suggestions") || !strings.Contains(string(raw), model.HandoffRules) || strings.Contains(string(raw), "tool_results") != (ids != nil) {
 				t.Fatalf("summary=%s", raw)
 			}
 		}

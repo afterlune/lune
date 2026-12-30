@@ -169,6 +169,10 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			leave()
 			return nil
 		}
+		if err := c.requireSettledCompaction(ctx, sessionID); err != nil {
+			leave()
+			return err
+		}
 		// The inbox excludes competing claims and interrupts. The worker
 		// holds the session lease and shutdown joins it even during store I/O.
 		queued, claimed, err := c.queue.store.ClaimNextQueuedTurn(ctx, sessionID)

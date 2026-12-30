@@ -64,7 +64,7 @@ func (c *testContextCompactor) Compact(ctx context.Context, req ContextCompactio
 	return CompactionResult{
 		Items:     kept,
 		Turns:     1,
-		Mode:      "custom-window",
+		Strategy:  "custom-window",
 		Backend:   "custom-compactor",
 		Compacted: true,
 	}, nil
@@ -221,7 +221,7 @@ func TestPluggableContextCompactor(t *testing.T) {
 				if !ok {
 					break drainEvents
 				}
-				if ev.Kind == EventContextCompaction && ev.Compaction != nil && ev.Compaction.Stage == "completed" && ev.Compaction.Mode == "custom-compactor" {
+				if ev.Kind == EventContextCompaction && ev.Compaction != nil && ev.Compaction.Stage == "completed" && ev.Compaction.Backend == "custom-compactor" {
 					sawCustomEvent = true
 				}
 			case <-deadline:

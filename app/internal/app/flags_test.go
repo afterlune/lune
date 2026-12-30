@@ -2,10 +2,13 @@ package app
 
 import (
 	"bytes"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/release"
 )
 
 func TestParseFlagsHelpAndVersion(t *testing.T) {
@@ -181,7 +184,7 @@ func TestPrintHelpAndVersion(t *testing.T) {
 	var bufVer bytes.Buffer
 	PrintVersion(&bufVer)
 	verStr := bufVer.String()
-	if !strings.Contains(verStr, "lune v0.1.0") {
+	if !strings.Contains(helpStr, release.Tag()) || verStr != fmt.Sprintf("lune %s (%s/%s)\n", release.Tag(), runtime.GOOS, runtime.GOARCH) {
 		t.Errorf("expected version output, got: %s", verStr)
 	}
 }

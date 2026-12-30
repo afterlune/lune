@@ -81,6 +81,12 @@ func (m *tuiModel) applyAgentModelContext(stats *agentRuntimeMetrics, profileID 
 	}
 }
 
+func (m *tuiModel) restoreCompactedMetrics(tokens int64) {
+	lead := m.ensureAgentMetrics("lead")
+	lead.ContextInputTokens = tokens
+	lead.EstimatedInputTokens = tokens
+}
+
 func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 	m.agentMetrics = make(map[string]*agentRuntimeMetrics, len(saved.AgentUsage)+1)
 	for agentID, totals := range saved.AgentUsage {
@@ -108,6 +114,9 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 				stats.ContextInputTokens = record.EstimatedInputTokens
 			}
 		}
+	}
+	if saved.ContextEstimate > 0 {
+		m.restoreCompactedMetrics(saved.ContextEstimate)
 	}
 	for i := range m.entries {
 		entry := &m.entries[i]

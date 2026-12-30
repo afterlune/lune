@@ -1,3 +1,4 @@
+import { version as clientVersion } from '../../package.json'
 import { activeCommand, useCommandList, type LogTarget } from './use-command-list'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
@@ -15,7 +16,7 @@ import {
   saveLastSessionSettings,
 } from './session-defaults'
 import {
-  applyUsageEvent, deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, isLeadMainUsage,
+  applyUsageEvent, compactionSize, deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, isLeadMainUsage,
   type LiveContextOverride,
 } from './usage-metrics'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +28,7 @@ import type { ThemePreference } from '../shared/theme'
 import { defaultUiPreferences, type UiPreferences } from '../shared/ui-preferences'
 import { MarkdownContent } from './markdown'
 import { TaskChanges } from './task-changes'
-import { HarnessPanel } from './harness-panel'
+import { CompactionClock, HarnessPanel } from './harness-panel'
 import { HomeAmbientStage } from './home-ambient'
 import { deriveAgentSnapshots } from './agent-state'
 import type { TerminalTarget } from './terminal-transport'
@@ -428,7 +429,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const translateRef = useRef(t)
   translateRef.current = t
   const activeSessionIdRef = useRef(activeSessionId)
-  const [liveContextOverride, setLiveContextOverride] = useState<LiveContextOverride>({ compacting: false })
+  const [liveContextOverride, setLiveContextOverride] = useState<LiveContextOverride>({})
   const sessionsRef = useRef<SessionSummary[]>(sessions)
   sessionsRef.current = sessions
   const modelsRef = useRef<ModelOption[]>(models)
@@ -806,7 +807,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       candidate = await connectRuntime(options, retry)
       const hello = await candidate.request<{ workspaceKey?: string; protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
         clientName: desktop ? 'Lune Desktop' : 'Lune Web',
-        clientVersion: '0.1.0',
+        clientVersion,
       })
       if (hello?.protocolVersion !== '1') throw new Error(`Unsupported Core protocol version: ${hello?.protocolVersion ?? 'unknown'}`)
       if (superseded() || (!autoReconnect.current && retry)) {
@@ -1037,7 +1038,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     activeSessionRef.current = null
     setActiveSession(null)
     setActiveSessionId('')
-    setLiveContextOverride({ compacting: false })
+    setLiveContextOverride({})
     projection.current = undefined
     setTimeline([])
     setHistory([])
@@ -1290,7 +1291,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     activeSessionRef.current = cachedSession
     setActiveSession(cachedSession)
     if (!preserveTranscript) {
-      setLiveContextOverride({ compacting: false })
+      setLiveContextOverride({})
       projection.current = undefined
       setTimeline([])
       setHistory([])
@@ -1369,7 +1370,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           detail: event.error,
           failed: ['failed', 'cancelled'].includes(event.status ?? ''),
         }, ...items].slice(0, 5))
-        setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
+        setLiveContextOverride((prev) => (prev.compactingSince !== undefined ? { afterTokens: prev.afterTokens } : prev))
         void refreshAll()
         if (workspaceIdRef.current) onSyncSessionsRef.current?.(workspaceIdRef.current)
       } else if (event.kind === 'agent_started') {
@@ -1464,15 +1465,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       } else if (event.kind === 'context_compaction') {
         const stage = event.compaction?.stage
         const afterTokens = event.compaction?.afterTokens
+        if (event.compaction?.reason !== 'manual') {
+          if (stage === 'completed') setInfo(compactionLabel(event.compaction?.backend, event.compaction?.beforeTokens, afterTokens))
+          if (stage === 'fallback' && event.compaction?.backend === 'server') setSlashNotice(t('Server compaction unavailable'))
+        }
         if (stage === 'started' || stage === 'running') {
-          setLiveContextOverride((prev) => ({ ...prev, compacting: true }))
+          const started = Date.now()
+          setLiveContextOverride((prev) => prev.compactingSince !== undefined ? prev : { ...prev, compactingSince: started })
         } else if (stage) {
           setLiveContextOverride((prev) => ({
-            compacting: false,
             afterTokens: typeof afterTokens === 'number' && afterTokens > 0 ? afterTokens : prev.afterTokens,
           }))
         } else {
-          setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
+          setLiveContextOverride((prev) => (prev.compactingSince !== undefined ? { afterTokens: prev.afterTokens } : prev))
         }
         void refreshAll()
       } else if (event.kind === 'task_queued' || (event.kind === 'extension' && event.extension?.extension === 'lune.goals')) {
@@ -2360,20 +2365,28 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (desktop) void reloadSavedConnections().catch(() => undefined)
   })
 
+  function compactionLabel(backend?: string, before?: number, after?: number, fallback?: string) {
+    const label = backend === 'server' ? t('Server compaction') : backend === 'local' ? t('Local compaction') : t('Context compacted')
+    return [label, compactionSize(backend, before, after), fallback === 'server_unsupported' ? t('Server compaction unavailable') : fallback === 'above_target' ? t('Above compaction target') : ''].filter(Boolean).join(' · ')
+  }
+
   const compactSession = () => void sessionAction(async () => {
     if (!client) return
-    setInfo('Compacting context…')
+    const started = Date.now()
+    setLiveContextOverride((prev) => prev.compactingSince !== undefined ? prev : { ...prev, compactingSince: started })
     try {
-      const result = await client.request<{ compacted: boolean; backend?: string; after_tokens?: number }>('session.compact', { sessionId: activeSessionId })
+      const result = await client.request<{ compacted: boolean; backend?: string; before_tokens?: number; after_tokens?: number; fallback?: string }>('session.compact', { sessionId: activeSessionId })
+      if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
       if (result.compacted && typeof result.after_tokens === 'number' && result.after_tokens > 0) {
-        setLiveContextOverride({ compacting: false, afterTokens: result.after_tokens })
+        setLiveContextOverride({ afterTokens: result.after_tokens })
       } else {
-        setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
+        setLiveContextOverride((prev) => (prev.compactingSince !== undefined ? { afterTokens: prev.afterTokens } : prev))
       }
-      setInfo(result.compacted ? (result.backend ? `Context compacted (${result.backend}).` : 'Context compacted.') : 'Context is already within its budget.')
+      setInfo(result.compacted ? compactionLabel(result.backend, result.before_tokens, result.after_tokens, result.fallback) : 'Context is already within its budget.')
       await refreshSessionData(client, activeSessionId)
     } catch (error) {
-      setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
+      if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+      setLiveContextOverride((prev) => (prev.compactingSince !== undefined ? { afterTokens: prev.afterTokens } : prev))
       setInfo('')
       throw error
     }
@@ -4523,8 +4536,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                 {t('In')} {formatTokenCount(usageMetrics.input)} · {t('Out')} {formatTokenCount(usageMetrics.output)}
                 {' · '}{t('Cache')} {formatCachedInput(usageMetrics.cached, usageMetrics.cachePct)}
                 {' · '}{t('Total')} {formatTokenCount(usageMetrics.total)}
-                {usageMetrics.compacting
-                  ? ` · ${t('Context usage')} ${t('Compacting')}…`
+                {usageMetrics.compactingSince !== undefined
+                  ? <> · {t('Context usage')} <CompactionClock startedAt={usageMetrics.compactingSince} /></>
                   : usageMetrics.contextWindow > 0
                     ? ` · ${t('Context usage')} ${formatTokenCount(usageMetrics.usedContext)}/${formatTokenCount(usageMetrics.contextWindow)} (${usageMetrics.contextPct}%)`
                     : usageMetrics.usedContext > 0

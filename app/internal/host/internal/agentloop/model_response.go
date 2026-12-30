@@ -26,13 +26,12 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	}
 	if serverCompactionRequested {
 		if state.LastRequest.Compacted {
-			a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
-			a.notifyCompaction(ContextCompactionEvent{Stage: "completed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
+			a.notifyCompaction(ContextCompactionEvent{Stage: "started", Backend: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
 		} else if response.Usage.InputTokens >= compactionThreshold || response.Usage.InputTokens <= 0 && modelruntime.EstimateInputTokens(request) >= compactionThreshold {
-			state.ServerCompactionFallback = true
+			state.Compaction.InlineMinimum = 0
 			a.notifyCompaction(ContextCompactionEvent{
-				Stage: "fallback", Mode: "server", BeforeTokens: response.Usage.InputTokens, Threshold: compactionThreshold,
-				Error: errors.New("provider did not return a compaction state; local compaction will be used on the next request"),
+				Stage: "fallback", Backend: "server", BeforeTokens: response.Usage.InputTokens, Threshold: compactionThreshold,
+				Error: errors.New("provider did not return a compaction state"),
 			})
 		}
 	}
@@ -60,7 +59,12 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if err != nil {
 		return a.failTask(state, err)
 	}
-	state.History = modelruntime.PruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
+	state.History = *model.NewResponseInputItems(history...)
+	// Only a new inline checkpoint supersedes earlier inputs. A standalone
+	// compact response can retain canonical items before its checkpoint.
+	if state.LastRequest.Compacted {
+		state.History = modelruntime.PruneHistoryBeforeLatestCompaction(state.History)
+	}
 	if len(state.History.Items) != len(history) {
 		state.prefix.Context.Count = 0
 	}
@@ -74,6 +78,13 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		publicResponse := *response
 		publicResponse.ProviderContext = nil
 		response = &publicResponse
+	}
+	if state.LastRequest.Compacted {
+		after := modelruntime.EstimateInputTokens(withInput(request, state.History.Items))
+		state.LastRequest.Compaction = &modelruntime.CompactionSnapshot{Execution: state.ExecutionID, Tokens: after, Backend: "server", Strategy: "inline"}
+		if serverCompactionRequested {
+			a.notifyCompaction(ContextCompactionEvent{Stage: "completed", Backend: "server", Strategy: "inline", BeforeTokens: modelruntime.EstimateInputTokens(request), AfterTokens: after, Threshold: compactionThreshold})
+		}
 	}
 	if len(calls) == 0 {
 		state.FinalResponse = response

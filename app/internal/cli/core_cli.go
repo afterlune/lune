@@ -665,7 +665,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			result, err := client.Compact(compactCtx, sessionID)
 			if err != nil {
 				fmt.Fprintf(stderr, "error: compact conversation: %v\n", err)
-			} else if !result.Compacted || result.Turns == 0 {
+			} else if !result.Compacted {
 				fmt.Fprintln(stdout, "Nothing to compact")
 			} else {
 				fmt.Fprintln(stdout, formatCLIManualCompactionResult(result))

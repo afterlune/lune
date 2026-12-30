@@ -120,10 +120,10 @@ func runCLI(args []string) error {
 		flags := flag.NewFlagSet("cache", flag.ContinueOnError)
 		flags.Usage = func() {
 			fmt.Fprintln(flags.Output(), "usage: lune-tokenbench cache --db <workspace.db> [--requests]")
-			fmt.Fprintln(flags.Output(), "Show measured cache hits weighted by input tokens for unarchived root sessions.")
+			fmt.Fprintln(flags.Output(), "Show measured cache hits weighted by input tokens for unarchived root sessions. Separate same-turn, cross-turn, resumed and compaction requests.")
 			fmt.Fprintln(flags.Output(), "Windows count consecutive main requests from the start. Gaps, retries, auxiliary requests and model changes end the sample.")
 			fmt.Fprintln(flags.Output(), "Skipped counts apply to full sessions. Complete shorter windows still count.")
-			fmt.Fprintln(flags.Output(), "Phase totals cover the entire usage journal. Unknown cache counts are excluded from hit and miss. Common bytes compare serialized input items only.")
+			fmt.Fprintln(flags.Output(), "Phase totals cover the entire usage journal. Unknown cache counts are excluded from hit and miss. Common bytes compare serialized input items only. full.* explains transport fallback, not provider cache misses.")
 			flags.PrintDefaults()
 		}
 		requests := flags.Bool("requests", false, "show anonymous per-attempt counters, prefix changes and timing in session order")

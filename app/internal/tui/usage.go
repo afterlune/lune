@@ -35,6 +35,7 @@ type sessionUsage struct {
 	// Compaction markers.
 	compacting          bool
 	compactionStartedAt time.Time
+	compactionTask      string
 }
 
 // reset clears per-session accounting before another session is bound.
@@ -75,10 +76,17 @@ func (u *sessionUsage) applyLeadRequest(usage core.Usage, estimated, window int6
 	u.estimatedInputTokens = estimated
 }
 
-// beginCompaction marks a compaction pass as running so the footer can say so.
-func (u *sessionUsage) beginCompaction() {
+// Preserve the local /compact start when the runtime acknowledges it.
+// For a live event received later, count from the recorded start.
+func (u *sessionUsage) beginCompaction(task string, started time.Time) {
+	if !u.compacting || u.compactionStartedAt.IsZero() || (u.compactionTask != "" && u.compactionTask != task) {
+		if started.IsZero() || started.After(time.Now()) {
+			started = time.Now()
+		}
+		u.compactionStartedAt = started
+	}
+	u.compactionTask = task
 	u.compacting = true
-	u.compactionStartedAt = time.Now()
 }
 
 // finishCompaction ends the pass. A reported after-token estimate replaces the
@@ -100,6 +108,7 @@ func (u *sessionUsage) setContextWindow(window int64) {
 func (u *sessionUsage) resetCompaction() {
 	u.compacting = false
 	u.compactionStartedAt = time.Time{}
+	u.compactionTask = ""
 }
 
 // applyCompactResult installs the compacted estimate and forgets the measured

@@ -2,10 +2,21 @@ package modelruntime
 
 import "context"
 
+// CompactionSnapshot binds the installed window to the usage watermark.
+// The next measured main request supersedes this estimate.
+type CompactionSnapshot struct {
+	Execution string `json:"execution"`
+	Through   int    `json:"through"`
+	Tokens    int64  `json:"tokens"`
+	Backend   string `json:"backend"`
+	Strategy  string `json:"strategy"`
+}
+
 // RequestTrace binds the last successful input measurement to its request.
 // A rewritten prefix or model switch invalidates both size and overhead.
 // Changes describe local mutations, not provider cache eviction reasons.
 type RequestTrace struct {
+	Compaction *CompactionSnapshot `json:"compaction,omitempty"`
 	// ReservationFloor belongs to this outbound attempt, never its receipt.
 	ReservationFloor int64    `json:"-"`
 	Compacted        bool     `json:"compacted,omitempty"`

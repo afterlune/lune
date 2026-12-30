@@ -74,7 +74,7 @@ func TestManualSummaryOnlyReusesVerifiedRequest(t *testing.T) {
 	}
 	opts.Conversation = final.ConversationState()
 	base := model.ModelRequest{Model: "demo", Input: &final.History}
-	got := a.ManualCompactionRequest(ctx, "run", opts, base)
+	got, _ := a.manualCompactionRequest(ctx, "run", opts, base)
 	if len(got.Tools) == 0 || requestFingerprint(got.Tools) != requestFingerprint(requester.requests[0].Tools) {
 		t.Fatal("failed to reuse matching declarations")
 	}
@@ -94,7 +94,7 @@ func TestManualSummaryOnlyReusesVerifiedRequest(t *testing.T) {
 		case "reasoning":
 			changed.ReasoningEffort = "high"
 		}
-		if other := a.ManualCompactionRequest(ctx, "run", changed, base); len(other.Tools) != 0 || other.PromptCache != nil {
+		if other, _ := a.manualCompactionRequest(ctx, "run", changed, base); len(other.Tools) != 0 || other.PromptCache != nil {
 			t.Errorf("reused mismatched %s", change)
 		}
 	}

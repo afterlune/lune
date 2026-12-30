@@ -130,11 +130,9 @@ main() {
 
     tar -xzf "$stage/$archive" -C "$stage" || fail "could not extract $archive."
     files="$stage/${archive%.tar.gz}"
-    binaries='lune lune-sandbox'
-    if [ -e "$files/engram" ] || [ -L "$files/engram" ]; then
-        [ -f "$files/engram" ] && [ ! -L "$files/engram" ] || fail 'engram in the archive is not a regular file.'
-        binaries="$binaries engram"
-    fi
+    layout="$files/user-data-layout"
+    [ -f "$layout" ] && [ ! -L "$layout" ] && [ "$(cat "$layout")" = home-dot-lune ] || fail "unsupported user data layout in $archive."
+    binaries='lune lune-sandbox engram'
     for name in $binaries config.example.json; do
         [ -f "$files/$name" ] && [ ! -L "$files/$name" ] || fail "missing regular file $name in $archive."
     done
@@ -154,11 +152,11 @@ main() {
     else
         for legacy_entry in config.json settings.db logs model-credentials; do
             if [ -e "$legacy_config/$legacy_entry" ] || [ -L "$legacy_config/$legacy_entry" ]; then
-                fail "legacy user data found at $legacy_config/$legacy_entry; Lune now uses $config and legacy locations are not supported or migrated. Remove or archive $legacy_config before installing."
+                fail "legacy user data found at $legacy_config/$legacy_entry; Lune now uses $config and legacy locations are not supported or migrated. Stop Lune, move $legacy_config to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated."
             fi
         done
         if [ -e "$HOME/.local/share/lune/web-host" ] || [ -L "$HOME/.local/share/lune/web-host" ]; then
-            fail "legacy web host data found at $HOME/.local/share/lune/web-host; Lune now uses $config and legacy locations are not supported or migrated. Remove or archive it before installing."
+            fail "legacy web host data found at $HOME/.local/share/lune/web-host; Lune now uses $config and legacy locations are not supported or migrated. Stop Lune, move it to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated."
         fi
         mkdir -p "$config" || fail "cannot create $config."
         config_tmp=$(mktemp "$config/.lune-config.XXXXXXXX") || fail 'could not stage config.json.'

@@ -1,4 +1,9 @@
 {
+  "Above compaction target": "未达到压缩目标",
+  "Server compaction": "服务端压缩",
+  "Local compaction": "本地压缩",
+  "Context compacted": "上下文已压缩",
+  "Server compaction unavailable": "服务端压缩不可用",
   "Edit role effort in the TUI with /orchestrator.": "请在终端界面中使用 /orchestrator 修改角色思考强度。",
   "Last request": "上次请求",
   "Output limit": "输出上限",

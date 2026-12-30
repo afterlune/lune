@@ -94,7 +94,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.AgentName = a.options.Name
 	state.Provider = a.options.Provider
 	state.Protocol = a.options.Protocol
-	state.ServerCompaction = a.options.ServerCompaction
+	state.Compaction = a.options.Compaction
 	state.Media = a.options.Media
 	state.ModelBinding = taskOptions.ModelBinding
 	state.ModelContextKey = taskOptions.ModelContextKey
@@ -150,11 +150,4 @@ func RekeyForkState(state State, runID, executionID string) State {
 	}
 	state.PromptCacheTurnState = ""
 	return state
-}
-
-func (a *Agent) Compactor() ContextCompactor {
-	if a == nil {
-		return nil
-	}
-	return a.options.Compactor
 }

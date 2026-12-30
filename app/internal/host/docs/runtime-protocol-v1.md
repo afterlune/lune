@@ -63,7 +63,7 @@ application bootstrap.
 | `runtime.hello` | optional `clientName`, `clientVersion` | protocol version and limits |
 | `session.create` | optional `history` | created session |
 | `session.list` | optional `offset`, `limit`, `includeArchived` | page of sessions |
-| `session.get` | `sessionId` | session metadata and settings |
+| `session.get` | `sessionId` | session metadata and settings. Optional `contextEstimate` is the estimated size of the committed compacted window until a newer main request measures it. It is not billable usage. |
 | `session.history` | `sessionId` | provider-neutral history JSON |
 | `session.setTitle` | `sessionId`, `title` | `{ "updated": true }` |
 | `session.setSettings` | `sessionId`, `settings` | updated settings, active roles and optional notice |
@@ -131,7 +131,7 @@ clients can ignore it and newer clients can keep using the base methods.
 | `session.search` | `session.search` filters titles and user/assistant message text case insensitively. Accepts `query`, `offset`, `limit`, and `includeArchived`. |
 | `session.fork` | `session.fork` takes `sessionId` and returns the copied session with a new ID and no queued work. |
 | `session.rewind` | `session.rewindPreview` takes `sessionId` and `turns`, returning `removed`, `excerpts`, and `digest`. Pass the same fields and returned digest to `session.rewind`. Changed history invalidates the preview. |
-| `session.compact` | `session.compact` takes `sessionId` and returns the compaction result. An active task, queued turn or paused checkpoint prevents compaction. |
+| `session.compact` | `session.compact` takes `sessionId` and returns the compaction result. An active task, queued turn or paused checkpoint prevents a new compaction. When settlement is pending, repeat `session.compact` to settle the saved replies before continuing queued work. The result identifies the `backend`, `strategy` and optional `fallback` reason code. |
 | `turn.cancelQueued` | `turn.cancelQueued` takes `sessionId` and `executionId`. It can only cancel a waiting turn. |
 | `turn.cancelWaiting` | `sessionId` and a nonempty list of observed `executionIds` cancel only the matching unstarted inputs in one transaction. The result lists `cancelledExecutionIds`. Newer work, active attempts and checkpointed resumptions are preserved. |
 | `turn.cancelPending` | `turn.cancelPending` takes `sessionId`, atomically cancels waiting queued turns, interrupts the active turn, and returns `cancelledExecutionIds`. |

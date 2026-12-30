@@ -7,6 +7,6 @@ import "github.com/afterlune/lune/app/internal/host/model"
 // request for every candidate change.
 func EstimateInputItemTokens(item model.InputItem) int64 {
 	estimate := tokenEstimator{}
-	estimate.addInputItem(item)
+	estimate.addInputItem(normalizedEstimateItem(item))
 	return estimate.value()
 }

@@ -108,7 +108,7 @@ type Event struct {
 type ContextCompactionDetails struct {
 	FailureReason string `json:"failureReason,omitempty"`
 	Stage         string `json:"stage"`
-	Mode          string `json:"mode"`
+	Backend       string `json:"backend"`
 	Reason        string `json:"reason"`
 	Strategy      string `json:"strategy"`
 	BeforeTokens  int64  `json:"beforeTokens"`

@@ -18,9 +18,7 @@ func EstimateInputTokens(request model.ModelRequest) int64 {
 		if request.Input.Text != nil {
 			estimate.add(*request.Input.Text)
 		}
-		for _, item := range request.Input.Items {
-			estimate.addInputItem(item)
-		}
+		estimate.addItems(request.Input.Items)
 	}
 	for _, tool := range request.Tools {
 		estimate.addJSON(tool)
@@ -39,12 +37,9 @@ func EstimateInputTokens(request model.ModelRequest) int64 {
 // part is the appended exchange, including raw provider replay messages.
 func AddedInputBudget(items []model.InputItem) int64 {
 	e := tokenEstimator{reserveText: true}
-	for _, item := range items {
-		e.addInputItem(item)
-		// Allow for provider role and per-item framing.
-		e.tokens += 16
-	}
-	return e.value()
+	e.addItems(items)
+	// Allow for provider role and per-item framing.
+	return e.value() + 16*int64(len(items))
 }
 
 type tokenEstimator struct {
@@ -82,7 +77,33 @@ func (estimate *tokenEstimator) addJSON(value any) {
 	}
 }
 
-func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
+// Native state and its portable fallback describe the same exchange. Until
+// measured, budget the larger representation, never both or neither.
+func (estimate *tokenEstimator) addItems(items []model.InputItem) {
+	for len(items) > 0 {
+		item := normalizedEstimateItem(items[0])
+		items = items[1:]
+		native, ok := item.(model.ProviderContext)
+		if !ok || native.ItemCount <= 0 || native.ItemCount > len(items) {
+			estimate.addInputItem(item)
+			continue
+		}
+		opaque := tokenEstimator{reserveText: estimate.reserveText}
+		opaque.addInputItem(native)
+		portable := tokenEstimator{reserveText: estimate.reserveText}
+		for _, part := range items[:native.ItemCount] {
+			portable.addInputItem(normalizedEstimateItem(part))
+		}
+		estimate.tokens += max(opaque.value(), portable.value())
+		items = items[native.ItemCount:]
+	}
+}
+
+func normalizedEstimateItem(item model.InputItem) model.InputItem {
+	if native, ok := item.(*model.ProviderContext); ok && native != nil {
+		return *native
+	}
+
 	// Response history stores JSON to preserve provider fields. Count
 	// portable items identically before and after checkpoint decoding.
 	if raw, ok := item.(model.UnknownInputItem); ok {
@@ -90,9 +111,19 @@ func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
 			item = parsed
 		}
 	}
+	return item
+}
+
+func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
 	switch item := item.(type) {
+	case model.UnknownInputItem:
+		// A native checkpoint is opaque. Until usage is measured reserve its
+		// serialized size with the same heuristic used for other wire data.
+		if kind, _ := itemHeader(item); kind == "compaction" {
+			estimate.add(string(item.Raw))
+		}
 	case model.ProviderContext:
-		// The portable items already account for the visible text.
+		estimate.add(string(item.Payload))
 	case model.InputMessage:
 		estimate.add(string(item.Role))
 		if item.Content.Text != nil {

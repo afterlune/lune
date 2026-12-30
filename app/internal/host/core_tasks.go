@@ -219,7 +219,7 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 			leave()
 		}
 	}()
-	if queueID == "" {
+	if queueID == "" && !setup.retryCompaction {
 		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return TaskState{}, err
@@ -377,14 +377,28 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		MaxOutputTokens: o.outputLimit, ReasoningEffort: state.ReasoningEffort, ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, o.estimate),
 		Timing: measured,
 	}
-	// Retry only the idempotent usage transaction, never the provider request.
-	if _, err := saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record, o.reservationID); err != nil {
-		if _, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record, o.reservationID); err != nil {
-			c.logger.Warn("persist token usage", "error", err)
-			return
+	if o.manual != nil {
+		if err := o.manual.record(ctx, record, o); err != nil {
+			o.manual.err = err
 		}
 	}
-	c.notifyEventHub(state.SessionID)
+	if err := c.persistUsage(ctx, state.SessionID, record, o.reservationID); err != nil {
+		if o.manual != nil {
+			o.manual.err = err
+		}
+		c.logger.Warn("persist token usage", "error", err)
+	}
+}
+
+// Retry only the idempotent usage transaction, never the provider request.
+func (c *Core) persistUsage(ctx context.Context, id string, record UsageRecord, reservation int64) error {
+	if _, err := saveUsage(ctx, c.sessions, c.workspace, id, record, reservation); err != nil {
+		if _, err = saveUsage(ctx, c.sessions, c.workspace, id, record, reservation); err != nil {
+			return err
+		}
+	}
+	c.notifyEventHub(id)
+	return nil
 }
 
 func (c *Core) requestApprovalDecision(ctx context.Context, request tool.PermissionRequest) publictool.ApprovalDecision {

@@ -416,7 +416,7 @@ func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
 		}}},
 	}
 	request := model.ModelRequest{Input: &state.History}
-	compacted, updated, changed, err := agent.applyCompactionResult(context.Background(), state, request, "local", "threshold", CompactionResult{
+	compacted, updated, changed, err := agent.applyCompactionResult(context.Background(), state, request, "threshold", CompactionResult{Backend: "local",
 		Compacted: true, Items: state.History.Items,
 	})
 	if err != nil || !changed {
@@ -425,7 +425,7 @@ func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
 	if len(updated.Input.Items) != 2 {
 		t.Fatalf("compacted request items = %#v", updated.Input.Items)
 	}
-	additional, ok := compacted.History.Items[1].(model.InputAdditionalTools)
+	additional, ok := compacted.History.Items[0].(model.InputAdditionalTools)
 	if !ok || len(additional.Tools) != 1 {
 		t.Fatalf("restored additions = %#v", compacted.History.Items)
 	}

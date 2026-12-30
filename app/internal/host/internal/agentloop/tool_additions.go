@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -15,6 +16,17 @@ import (
 func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissionMode string) {
 	if state == nil || a.categorized == nil || len(state.SelectedCategories) == 0 {
 		return
+	}
+	// After a history rewrite inspect the actual window and restore
+	// missing ones before the retained user turn, never inside a tool batch.
+	insert := len(state.History.Items)
+	if state.LastRequest.Compacted {
+		for i, item := range state.History.Items {
+			if msg, ok := item.(model.InputMessage); ok && msg.Role == model.RoleUser {
+				insert = i
+				break
+			}
+		}
 	}
 	existing := make(map[string]struct{})
 	declared := make(map[string]struct{})
@@ -42,9 +54,11 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 		if _, ok := existing[id]; ok {
 			continue
 		}
-		state.History.Items = append(state.History.Items, model.InputAdditionalTools{
+		state.prefix.Context.Count = min(state.prefix.Context.Count, insert)
+		state.History.Items = slices.Insert(state.History.Items, insert, model.InputItem(model.InputAdditionalTools{
 			ID: id, Role: model.RoleDeveloper, Tools: definitions,
-		})
+		}))
+		insert++
 		existing[id] = struct{}{}
 		for _, name := range toolNames(definitions) {
 			declared[name] = struct{}{}

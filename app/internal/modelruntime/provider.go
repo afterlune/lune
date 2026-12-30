@@ -1,6 +1,7 @@
 package modelruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -98,4 +99,14 @@ func (c *Client) ModelName() string {
 		return ""
 	}
 	return c.profile.Model
+}
+
+// Preconnect is a best-effort transport handshake, never a model call.
+func (c *ProviderCatalog) Preconnect(ctx context.Context, profile model.ModelProfile, hint model.PromptCacheHint) {
+	if c == nil || profile.Unavailable {
+		return
+	}
+	if provider, ok := c.providers[profile.Provider].(preconnector); ok {
+		provider.Preconnect(ctx, hint)
+	}
 }

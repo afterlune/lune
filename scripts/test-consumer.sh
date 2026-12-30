@@ -8,7 +8,7 @@ export GOWORK=off
 export PATH="$(go env GOROOT)/bin:$PATH"
 export GOTOOLCHAIN=local
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
+trap 'chmod -R u+w "$dir"; rm -rf "$dir"' EXIT
 
 mkdir "$dir/copied" "$dir/consumer"
 cp ./*.go scripts/testdata/device_test.go "$dir/copied/"
@@ -20,18 +20,29 @@ cp ./*.go scripts/testdata/device_test.go "$dir/copied/"
   go test -count=1 ./...
 )
 
+python3 scripts/candidate-proxy.py "$dir/proxy"
+kernel=github.com/afterlune/lune
+app=$kernel/app
+upstream="file://$(go env GOMODCACHE)/cache/download,$(go env GOPROXY)"
+export GOPROXY="file://$dir/proxy" GOMODCACHE="$dir/modules"
+export GONOPROXY=none GONOSUMDB="$kernel"
 cd "$dir/consumer"
 go mod init example.org/consumer
-go mod edit -require=github.com/afterlune/lune@v0.0.0 -replace="github.com/afterlune/lune=$repo"
+go mod edit -require="$kernel@$(cat "$dir/proxy/$kernel/@v/list")"
 cp "$repo"/*_test.go "$repo/scripts/testdata/device_test.go" .
-GOPROXY=off GOMODCACHE="$dir/modules" go test -count=1 ./...
+go test -mod=mod -count=1 ./...
+# Start with the app alone so a direct kernel pin cannot mask a broken dependency.
 mkdir appcheck
+(cd appcheck && go mod init example.org/appcheck)
+cp "$repo/app/go.sum" appcheck/
 sed "s/^package tools_test$/package main_test/" "$repo/app/tools/default_test.go" >appcheck/default_test.go
 cp "$repo/scripts/testdata/consumer.go" appcheck/
 sed 's/^package modeladapters_test$/package main_test/' "$repo/app/adapters/model/portable_test.go" >appcheck/portable_test.go
-go mod edit -require=github.com/afterlune/lune/app@v0.0.0 -replace="github.com/afterlune/lune/app=$repo/app"
-go test -mod=mod -count=1 ./appcheck
-go build -mod=readonly -o check ./appcheck
+cd appcheck
+export GOPROXY="$GOPROXY,$upstream"
+go mod edit -require="$app@$(cat "$dir/proxy/$app/@v/list")"
+go test -mod=mod -count=1 .
+go build -mod=readonly -o check .
 mkdir workspace
 echo "external-consumer" >workspace/sample
 ./check start

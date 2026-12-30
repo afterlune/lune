@@ -29,6 +29,8 @@ jobs:
       - run: go vet ./...
       - run: go test -trimpath ./... -count=1
       - name: Verify approval recovery across restarts
+        env:
+          GOWORK: auto
         working-directory: app
         run: go run -trimpath ./internal/host/examples/approval-restart
       - name: Scan Go vulnerabilities

@@ -32,6 +32,12 @@ func requestPromptCacheHint(state State, request model.ModelRequest, caps model.
 	return hint
 }
 
+// SessionAffinity identifies a transport before a turn has input.
+func SessionAffinity(runID, agentID string) model.PromptCacheHint {
+	state := State{RunID: runID, AgentID: agentID}
+	return model.PromptCacheHint{Key: sessionCacheID(state), ThreadID: threadCacheID(state)}
+}
+
 func sessionCacheID(state State) string {
 	return cacheKey("session", state.RunID)
 }
@@ -45,19 +51,17 @@ func cacheKey(parts ...string) string {
 	return "lune-" + hex.EncodeToString(digest[:16])
 }
 
-// ManualCompactionRequest reconstructs a candidate from the current catalog.
+func (a *Agent) cacheCapabilities(modelID string) model.PromptCacheCapabilities {
+	if provider, ok := a.requester.(PromptCacheRequester); ok {
+		return provider.PromptCacheCapabilities(modelID)
+	}
+	return model.PromptCacheCapabilities{}
+}
+
+// manualCompactionRequest reconstructs a candidate from the current catalog.
 // Only reuse it if it matches the last request and the committed history.
 // No system text, schemas or provider routing tokens need a second durable copy.
-func (a *Agent) ManualCompactionRequest(ctx context.Context, runID string, opts TaskOptions, base model.ModelRequest) model.ModelRequest {
-	last := opts.Conversation.LastRequest
-	if last.ID == "" || last.Binding == "" || last.Binding != opts.ModelContextKey ||
-		last.Provider != a.options.Provider || last.Protocol != a.options.Protocol || last.Model != base.Model ||
-		base.Input == nil || last.Items <= 0 || last.Items > len(base.Input.Items) {
-		return base
-	}
-	if requestFingerprint(model.NewResponseInputItems(base.Input.Items[:last.Items]...)) != last.History {
-		return base
-	}
+func (a *Agent) manualCompactionRequest(ctx context.Context, runID string, opts TaskOptions, base model.ModelRequest) (model.ModelRequest, State) {
 	state := State{
 		RunID: runID, ExecutionID: opts.ExecutionID, AgentID: a.options.ID,
 		Provider: a.options.Provider, Protocol: a.options.Protocol, Model: base.Model, Media: a.options.Media,
@@ -65,34 +69,44 @@ func (a *Agent) ManualCompactionRequest(ctx context.Context, runID string, opts 
 		SelectedTools: cloneSelectedTools(opts.Conversation.SelectedTools), Extensions: cloneExtensionState(opts.Extensions),
 		PersonalInstructions: opts.PersonalInstructions, Goal: opts.Goal,
 	}
+	state.ContextWindow = opts.ContextWindow
+	state.ReserveOutputTokens = opts.ReserveOutputTokens
+	state.HostContext = opts.Conversation.HostContext
+	if base.Input != nil {
+		state.History = *model.NewResponseInputItems(base.Input.Items...)
+	}
+	caps := a.cacheCapabilities(base.Model)
+	state.AppendOnlyTools = caps.AppendOnlyTools
+
+	last := opts.Conversation.LastRequest
+	if last.ID == "" || last.Binding == "" || last.Binding != opts.ModelContextKey ||
+		last.Provider != a.options.Provider || last.Protocol != a.options.Protocol || last.Model != base.Model ||
+		base.Input == nil || last.Items <= 0 || last.Items > len(base.Input.Items) {
+		return base, state
+	}
+	if requestFingerprint(model.NewResponseInputItems(base.Input.Items[:last.Items]...)) != last.History {
+		return base, state
+	}
 	mode := a.permissionMode(state)
 	if mode != last.Mode {
-		return base
+		return base, state
 	}
-	state.History = *model.NewResponseInputItems(base.Input.Items...)
-	state.HostContext = opts.Conversation.HostContext
-	caps := model.PromptCacheCapabilities{}
-	if provider, ok := a.requester.(PromptCacheRequester); ok {
-		caps = provider.PromptCacheCapabilities(base.Model)
-	}
-	state.AppendOnlyTools = caps.AppendOnlyTools
-	view := a.requestView()
-	tools, names, err := view.requestTools(ctx, state, mode, caps.AppendOnlyTools)
+	tools, names, err := a.requestTools(ctx, state, mode, caps.AppendOnlyTools)
 	if err != nil || requestFingerprint(tools) != last.Tools {
-		return base
+		return base, state
 	}
-	_, instructions, err := view.prepareHostContext(ctx, state, mode, names)
+	_, instructions, err := a.prepareHostContext(ctx, state, mode, names)
 	if err != nil || requestFingerprint(instructions) != last.Instructions {
-		return base
+		return base, state
 	}
 	candidate := base
 	if opts.ReasoningEffort != "" {
 		candidate.Reasoning = &model.ReasoningConfig{Effort: opts.ReasoningEffort}
 	}
 	if requestFingerprint(candidate.Reasoning) != last.Reasoning {
-		return base
+		return base, state
 	}
 	candidate.Tools, candidate.Instructions = tools, instructions
 	candidate.PromptCache = requestPromptCacheHint(state, candidate, caps)
-	return candidate
+	return candidate, state
 }

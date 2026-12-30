@@ -111,6 +111,9 @@ func renderEntryMode(entry TranscriptEntry, width int, stableTail bool) string {
 		return strings.Join(rows, "\n")
 
 	case KindSystem:
+		if entry.Text == "" {
+			return ""
+		}
 		bullet := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextMuted)).Render("• ")
 		rendered := renderMarkdown(entry.Text, width-4)
 		lines := strings.Split(rendered, "\n")
@@ -449,19 +452,35 @@ func renderWorking(elapsed time.Duration, thinking bool, subagentsSummary ...str
 	return renderWorkingAction(elapsed, action, subagentsSummary...)
 }
 
-func renderWorkingActivity(elapsed time.Duration, activity string, subagentsSummary ...string) string {
-	return renderWorkingAction(elapsed, activity, subagentsSummary...)
+func renderCompactionLine(width int, elapsed time.Duration, interruptible bool) string {
+	timer := formatDuration(elapsed.Truncate(time.Second))
+	label := "Compacting context"
+	if interruptible {
+		text := label + " (" + timer + " • esc to interrupt)"
+		if ansi.StringWidth(text)+2 <= width {
+			return workingTitle(text)
+		}
+	}
+	for _, title := range []string{label, "Compacting", "Compact"} {
+		text := title + " (" + timer + ")"
+		if ansi.StringWidth(text)+2 <= width {
+			return workingTitle(text)
+		}
+	}
+	return workingTitle(timer)
 }
 
 func renderWorkingAction(elapsed time.Duration, action string, subagentsSummary ...string) string {
-	bullet := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextMuted)).Render("• ")
 	timeStr := formatDuration(elapsed)
-	titleText := fmt.Sprintf("%s (%s • Esc interrupt)", action, timeStr)
 	if len(subagentsSummary) > 0 && subagentsSummary[0] != "" {
-		titleText = fmt.Sprintf("%s (%s · %s • Esc interrupt)", action, timeStr, subagentsSummary[0])
+		timeStr += " · " + subagentsSummary[0]
 	}
-	title := styleTextPrimary().Bold(true).Render(titleText)
-	return bullet + title
+	timeStr += " • Esc interrupt"
+	return workingTitle(fmt.Sprintf("%s (%s)", action, timeStr))
+}
+
+func workingTitle(text string) string {
+	return styleTextMuted().Render("• ") + styleTextPrimary().Bold(true).Render(text)
 }
 
 // renderQueuedBand pins waiting turns directly above the composer so streaming

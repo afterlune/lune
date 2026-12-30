@@ -98,3 +98,45 @@ func TestEstimateInputTokensIncludesFunctionCallOutputText(t *testing.T) {
 		t.Fatalf("tool output did not increase the estimate: base=%d with output=%d", EstimateInputTokens(base), EstimateInputTokens(withOutput))
 	}
 }
+
+func TestCheckpointBudgetAndReplay(t *testing.T) {
+	raw := `{"status":"completed","output":[{"type":"compaction","id":"checkpoint","encrypted_content":"opaque","future_state":{"n":42}}]}`
+	var result model.ModelResponse
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	items, err := AppendResponseHistory(nil, &result)
+	if err != nil || len(items) != 1 || EstimateInputItemTokens(items[0]) == 0 || AddedInputBudget(items) <= 16 {
+		t.Fatal("opaque state missing from estimate")
+	}
+	encoded, _ := json.Marshal(items)
+	if !strings.Contains(string(encoded), `"future_state":{"n":42}`) {
+		t.Fatal("provider fields dropped on replay")
+	}
+}
+
+func TestNativeContextCost(t *testing.T) {
+	measure := func(items ...model.InputItem) int64 {
+		return EstimateInputTokens(model.ModelRequest{Input: model.NewResponseInputItems(items...)})
+	}
+	native := model.ProviderContext{Protocol: "cursor", Payload: json.RawMessage(`{"data":"` + strings.Repeat("z", 100000) + `"}`)}
+	raw, err := json.Marshal(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []model.InputItem{native, &native, model.UnknownInputItem{Raw: raw}} {
+		if measure(item) < 25000 || EstimateInputItemTokens(item) != measure(item) || AddedInputBudget([]model.InputItem{item}) < 100000 {
+			t.Fatal("unpriced native payload")
+		}
+	}
+	native.ItemCount = 1
+	for _, size := range []int{100, 150000} {
+		fallback := model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("x", size))}
+		if got, want := measure(native, fallback), max(measure(native), measure(fallback)); got != want {
+			t.Fatalf("paired cost %d want %d", got, want)
+		}
+		if got, want := AddedInputBudget([]model.InputItem{native, fallback}), max(AddedInputBudget([]model.InputItem{native}), AddedInputBudget([]model.InputItem{fallback}))+16; got != want {
+			t.Fatalf("reservation %d want %d", got, want)
+		}
+	}
+}

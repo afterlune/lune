@@ -224,7 +224,9 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 	m.usage.clearLastRequest()
 	m.usage.setContextWindow(m.resolvedWindow(saved.Settings))
 	contextWindowConfigured := m.usage.contextWindow > 0
-	if last, ok := latestLeadUsageRecord(saved.UsageRequests); ok && (last.ModelProfile == "" || last.ModelProfile == m.activeProfile()) {
+	if saved.ContextEstimate > 0 {
+		m.usage.estimatedInputTokens = saved.ContextEstimate
+	} else if last, ok := latestLeadUsageRecord(saved.UsageRequests); ok && (last.ModelProfile == "" || last.ModelProfile == m.activeProfile()) {
 		window := int64(0)
 		if !contextWindowConfigured {
 			window = last.ContextWindow

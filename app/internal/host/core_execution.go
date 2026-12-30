@@ -201,17 +201,8 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if err != nil {
 		return reject(err)
 	}
-	budgetID := taskOptions.ExecutionID
-	if link := saved.Delegation; link != nil {
-		if root, ok := c.runningTask(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID {
-			return reject(errors.New("subagent root execution is not running"))
-		}
-		budgetID = link.RootExecutionID
-	} else if err := c.budgets.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
+	if err := c.bindBudget(ctx, taskRuntime, &setup); err != nil {
 		return reject(err)
-	}
-	taskRuntime.requester.reserve = func(ctx context.Context, input, output int64) (storage.TokenReservation, bool, error) {
-		return c.budgets.ReserveExecutionTokens(ctx, budgetID, input, output)
 	}
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
@@ -254,4 +245,22 @@ func (c *Core) driveAttempt(ctx context.Context, runtime *turnContext, state Tas
 		return nil, err
 	}
 	return runtime.Respond(ctx, input)
+}
+
+func (c *Core) bindBudget(ctx context.Context, taskRuntime *turnContext, setup *taskRunSetup) error {
+	saved, taskOptions := setup.saved, setup.taskOptions
+	sessionID := saved.ID
+	budgetID := taskOptions.ExecutionID
+	if link := saved.Delegation; link != nil {
+		if root, ok := c.runningTask(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID {
+			return errors.New("subagent root execution is not running")
+		}
+		budgetID = link.RootExecutionID
+	} else if err := c.budgets.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
+		return err
+	}
+	taskRuntime.requester.reserve = func(ctx context.Context, input, output int64) (storage.TokenReservation, bool, error) {
+		return c.budgets.ReserveExecutionTokens(ctx, budgetID, input, output)
+	}
+	return nil
 }

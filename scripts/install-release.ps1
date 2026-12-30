@@ -64,10 +64,11 @@ try {
 
     Expand-Archive -LiteralPath $archivePath -DestinationPath $stage
     $files = Join-Path $stage ([IO.Path]::GetFileNameWithoutExtension($archive))
-    $binaries = @('lune.exe', 'lune-sandbox.exe')
-    if (Test-Path -LiteralPath (Join-Path $files 'engram.exe')) {
-        $binaries += 'engram.exe'
+    $layout = Join-Path $files 'user-data-layout'
+    if (-not (Test-Path -LiteralPath $layout -PathType Leaf) -or (Get-Content -Raw -LiteralPath $layout).Trim() -cne 'home-dot-lune') {
+        throw "Unsupported user data layout in $archive."
     }
+    $binaries = @('lune.exe', 'lune-sandbox.exe', 'engram.exe')
     foreach ($name in ($binaries + 'config.example.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $files $name) -PathType Leaf)) {
             throw "Missing file $name in $archive."
@@ -91,7 +92,7 @@ try {
             foreach ($legacyEntry in @('config.json', 'settings.db', 'logs', 'model-credentials')) {
                 $legacyTarget = Join-Path $legacyConfig $legacyEntry
                 if (Test-Path -LiteralPath $legacyTarget) {
-                    throw "Legacy user data found at $legacyTarget; Lune now uses $configDirectory and legacy locations are not supported or migrated. Remove or archive $legacyConfig before installing."
+                    throw "Legacy user data found at $legacyTarget; Lune now uses $configDirectory and legacy locations are not supported or migrated. Stop Lune, move $legacyConfig to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated."
                 }
             }
         }

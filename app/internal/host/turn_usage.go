@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -12,6 +13,9 @@ import (
 )
 
 type usageObservation struct {
+	manual                  *manualCompaction
+	response                *model.ModelResponse
+	unsupported             bool
 	outputLimit             int64
 	prefix                  cachewire.Prefix
 	failed                  bool
@@ -23,6 +27,7 @@ type usageObservation struct {
 // Configured once before the first request. Main, streaming and compaction
 // requests report the reservation with the measurement that can settle it.
 type usageTrackingRequester struct {
+	manual          *manualCompaction
 	inner           agentloop.Requester
 	reserve         func(context.Context, int64, int64) (storage.TokenReservation, bool, error)
 	observe         func(context.Context, usageObservation)
@@ -47,20 +52,7 @@ func (r *usageTrackingRequester) PromptCacheCapabilities(modelID string) model.P
 }
 
 func (r *usageTrackingRequester) CreateResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
-	request, reservation, err := r.reserveTokens(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	startedAt := r.currentTime()
-	response, err := r.inner.CreateResponse(ctx, request)
-	finishedAt := r.currentTime()
-	providerErr := err
-	if err == nil && reservation.OutputWasLimited && responseIncompleteForOutputLimit(response) {
-		err = modelruntime.ErrTokenBudgetExceeded
-	}
-	timedCtx := modelruntime.WithUsageTiming(ctx, modelruntime.UsageTiming{RequestDuration: max(0, finishedAt.Sub(startedAt))})
-	r.observeUsage(timedCtx, request, reservation, response, providerErr)
-	return response, err
+	return r.invoke(ctx, request, false, nil, r.inner.CreateResponse)
 }
 
 func (r *usageTrackingRequester) CompactResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
@@ -68,16 +60,7 @@ func (r *usageTrackingRequester) CompactResponse(ctx context.Context, request mo
 	if !ok {
 		return nil, model.ErrCompactionUnsupported
 	}
-	request, reservation, err := r.reserveTokens(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	startedAt := r.currentTime()
-	response, err := compactor.CompactResponse(ctx, request)
-	finishedAt := r.currentTime()
-	timedCtx := modelruntime.WithUsageTiming(ctx, modelruntime.UsageTiming{RequestDuration: max(0, finishedAt.Sub(startedAt))})
-	r.observeUsage(timedCtx, request, reservation, response, err)
-	return response, err
+	return r.invoke(ctx, request, true, nil, compactor.CompactResponse)
 }
 
 func (r *usageTrackingRequester) StreamResponse(ctx context.Context, request model.ModelRequest, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
@@ -85,33 +68,48 @@ func (r *usageTrackingRequester) StreamResponse(ctx context.Context, request mod
 	if !ok {
 		return r.CreateResponse(ctx, request)
 	}
+	var meter generationMeter
+	attempt := modelruntime.RequestTraceFromContext(ctx).Attempt
+	return r.invoke(ctx, request, false, &meter, func(ctx context.Context, req model.ModelRequest) (*model.ModelResponse, error) {
+		return streaming.StreamResponse(ctx, req, func(event model.ModelStreamEvent) error {
+			meter.observe(r.currentTime(), event)
+			event.RequestAttempt = attempt
+			if emit == nil {
+				return nil
+			}
+			return emit(event)
+		})
+	})
+}
+
+// Replay precedes reservation. A recovered result has already been metered.
+func (r *usageTrackingRequester) invoke(ctx context.Context, request model.ModelRequest, explicit bool, meter *generationMeter, send func(context.Context, model.ModelRequest) (*model.ModelResponse, error)) (*model.ModelResponse, error) {
+	if response, err, ok := r.manual.replay(request, explicit); ok {
+		return response, err
+	}
 	request, reservation, err := r.reserveTokens(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	var meter generationMeter
-	attempt := modelruntime.RequestTraceFromContext(ctx).Attempt
-	startedAt := r.currentTime()
-	response, err := streaming.StreamResponse(ctx, request, func(event model.ModelStreamEvent) error {
-		meter.observe(r.currentTime(), event)
-		event.RequestAttempt = attempt
-		if emit == nil {
-			return nil
-		}
-		return emit(event)
-	})
-	finishedAt := r.currentTime()
-	providerErr := err
+	started := r.currentTime()
+	response, providerErr := send(ctx, request)
+	finished := r.currentTime()
+	err = providerErr
 	if err == nil && reservation.OutputWasLimited && responseIncompleteForOutputLimit(response) {
 		err = modelruntime.ErrTokenBudgetExceeded
 	}
-	timing := meter.timing(startedAt, finishedAt, response)
-	if err != nil {
-		timing.GenerationDuration = 0
-		timing.GenerationTokens = 0
+	timing := modelruntime.UsageTiming{RequestDuration: max(0, finished.Sub(started))}
+	if meter != nil {
+		timing = meter.timing(started, finished, response)
+		if err != nil {
+			timing.GenerationDuration = 0
+			timing.GenerationTokens = 0
+		}
 	}
-	timedCtx := modelruntime.WithUsageTiming(ctx, timing)
-	r.observeUsage(timedCtx, request, reservation, response, providerErr)
+	r.observeUsage(modelruntime.WithUsageTiming(ctx, timing), request, reservation, response, providerErr)
+	if r.manual != nil && r.manual.err != nil {
+		return nil, errCompactionPending
+	}
 	return response, err
 }
 
@@ -121,7 +119,7 @@ func (r *usageTrackingRequester) observeUsage(ctx context.Context, request model
 	}
 	// An attempted request is still evidence when the connection dies
 	// before usage arrives. It cannot settle a reservation.
-	o := usageObservation{modelName: r.modelName, prefix: cachewire.FromContext(ctx), failed: err != nil || !response.Complete()}
+	o := usageObservation{manual: r.manual, response: response, unsupported: errors.Is(err, model.ErrCompactionUnsupported), modelName: r.modelName, prefix: cachewire.FromContext(ctx), failed: err != nil || !response.Complete()}
 	if request.MaxOutputTokens != nil {
 		o.outputLimit = *request.MaxOutputTokens
 	}
@@ -147,7 +145,7 @@ func (r *usageTrackingRequester) reserveTokens(ctx context.Context, request mode
 		return request, storage.TokenReservation{}, nil
 	}
 	output := r.maxOutputTokens
-	if request.MaxOutputTokens != nil {
+	if request.MaxOutputTokens != nil && (output <= 0 || *request.MaxOutputTokens < output) {
 		output = *request.MaxOutputTokens
 	}
 	input := max(modelruntime.EstimateInputTokens(request), modelruntime.RequestTraceFromContext(ctx).ReservationFloor)

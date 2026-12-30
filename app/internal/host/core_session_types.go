@@ -115,6 +115,9 @@ type Session struct {
 	// ModelContext is a cached provider-specific request context when it differs
 	// from History. It can contain opaque Responses state and is never rendered.
 	ModelContext json.RawMessage `json:"model_context,omitempty"`
+	// ContextEstimate is projected from the committed compacted window only
+	// until a newer main request measures context. It is not billed usage.
+	ContextEstimate int64 `json:"context_estimate,omitempty"`
 	// AgentContext stores opaque host-owned discovery and prompt context state.
 	// It is not user-authored history and must be preserved when copying snapshots.
 	AgentContext       json.RawMessage        `json:"agent_context,omitempty"`

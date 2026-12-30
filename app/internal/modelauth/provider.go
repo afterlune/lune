@@ -14,6 +14,7 @@ import (
 
 	"github.com/afterlune/lune/app/adapters/model/responses"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 )
 
 const protocol = "terminal-account-responses"
@@ -148,6 +149,43 @@ type accountProvider struct {
 
 func (p *accountProvider) Name() string { return p.name }
 
+func (p *accountProvider) ProtocolCapabilities() model.ProtocolCapabilities {
+	if p.kind != ChatGPT {
+		return model.ProtocolCapabilities{}
+	}
+	return model.ProtocolCapabilities{Compaction: model.CompactionSupport{Explicit: true}, CompactionByDefault: true}
+}
+
+// CompactResponse uses the authenticated Responses stream. The standalone
+// endpoint is not part of the ChatGPT account transport.
+func (p *accountProvider) CompactResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
+	if !p.ProtocolCapabilities().Compaction.Explicit {
+		return nil, model.ErrCompactionUnsupported
+	}
+	if request.Input == nil || len(request.Input.Items) == 0 {
+		return nil, errors.New("empty compaction input")
+	}
+	items := append([]model.InputItem(nil), request.Input.Items...)
+	request.Input = model.NewResponseInputItems(append(items, model.UnknownInputItem{Raw: json.RawMessage(`{"type":"compaction_trigger"}`)})...)
+	request.ContextManagement = nil
+	response, err := p.StreamResponse(ctx, request, profile, nil)
+	var failure *model.RequestError
+	if response == nil && errors.As(err, &failure) && failure.Category == model.ErrorInvalidRequest &&
+		(failure.StatusCode == 400 || failure.StatusCode == 422) &&
+		(failure.Code == "unsupported_compaction_trigger" || (failure.Parameter == "compaction_trigger" && failure.Code == "unsupported_parameter")) {
+		return nil, model.ErrCompactionUnsupported
+	}
+	if err == nil {
+		if !response.Complete() || len(response.Output) != 1 {
+			return response, errors.New("invalid checkpoint response")
+		}
+		if _, ok := response.Output[0].(model.OutputCompaction); !ok {
+			return response, errors.New("missing checkpoint")
+		}
+	}
+	return response, err
+}
+
 func (p *accountProvider) SupportsFastMode(profile model.ModelProfile) bool {
 	return p.kind == ChatGPT && (profile.FastServiceTier == "priority" || profile.FastServiceTier == "fast")
 }
@@ -181,6 +219,7 @@ func (p *accountProvider) StreamResponse(ctx context.Context, request model.Mode
 		// Opt out explicitly so Responses does not normalize those schemas.
 		request.Tools = chatGPTTools(request.Tools)
 		request.Input = chatGPTInput(request.Input)
+		cachewire.UseCustomTransport(ctx)
 		transport := chatGPTTransport{next: http.DefaultTransport, sockets: &p.manager.webSockets}
 		if request.FastMode && p.SupportsFastMode(profile) && (request.Model == "" || request.Model == profile.Model) {
 			transport.serviceTier = profile.FastServiceTier
@@ -291,7 +330,13 @@ func (t chatGPTTransport) RoundTrip(request *http.Request) (*http.Response, erro
 	if t.serviceTier != "" {
 		body["service_tier"], _ = json.Marshal(t.serviceTier)
 	}
-	if t.sockets != nil && !isChatGPTSSEOnly(request) {
+	if isChatGPTSSEOnly(request) {
+		reason := "sse_only"
+		if request.Header.Get("thread-id") == "" {
+			reason = "no_thread"
+		}
+		cachewire.ObserveConnection(request.Context(), reason, false)
+	} else if t.sockets != nil {
 		if response, err := t.sockets.roundTrip(request, body); response != nil || err != nil {
 			return response, err
 		}
@@ -308,4 +353,34 @@ func (t chatGPTTransport) RoundTrip(request *http.Request) (*http.Response, erro
 	responses.ObservePromptCachePayload(clone, len(body["input"]), len(body["tools"]), len(body["instructions"]))
 	responses.ObservePromptCacheTransport(clone, "sse", false, -1, len(data))
 	return t.next.RoundTrip(clone)
+}
+
+// Preconnect only upgrades the transport. A viewer opening a session must
+// never trigger token renewal, a generation, or a retry of accepted work.
+func (p *accountProvider) Preconnect(ctx context.Context, hint model.PromptCacheHint) {
+	if p.kind != ChatGPT || hint.ThreadID == "" || hint.Key == "" || ctx.Err() != nil || !p.manager.mu.TryLock() {
+		return
+	}
+	var token string
+	err := p.manager.edit(ctx, p.id, func(c *credential) error {
+		if c.Kind == ChatGPT && c.Connected && time.Until(c.Expiry) > time.Minute {
+			token = c.Token
+		}
+		return nil
+	})
+	p.manager.mu.Unlock()
+	if err != nil || token == "" {
+		return
+	}
+	req, err := responses.ChatGPTHandshake(ctx, p.manager.baseURL(p.kind)+"/responses", token, hint)
+	if err != nil || isChatGPTSSEOnly(req) {
+		return
+	}
+	pool := &p.manager.webSockets
+	key := socketKey(req)
+	socket, _ := pool.acquire(ctx, key, true)
+	if socket == nil {
+		return
+	}
+	pool.release(key, socket, pool.dial(req, socket, true))
 }

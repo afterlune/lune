@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func lastEntryText(m *tuiModel) string {
@@ -23,7 +24,7 @@ func TestCompactDoneMessages(t *testing.T) {
 		m.usage.lastInputTokens = 700_000
 		m.usage.lastCachedTokens = 500_000
 		m.usage.compacting = true
-		m.Update(compactDoneMsg{result: core.CompactionResult{Mode: "summary", Turns: 3, Before: 621_000, After: 92_000, Compacted: true}, sessionID: "session-compact"})
+		m.Update(compactDoneMsg{result: core.CompactionResult{Strategy: "summary", Turns: 3, Before: 621_000, After: 92_000, Compacted: true}, sessionID: "session-compact"})
 
 		if m.usage.compacting {
 			t.Fatalf("compaction result must clear the in-progress state")
@@ -32,14 +33,14 @@ func TestCompactDoneMessages(t *testing.T) {
 			t.Fatalf("stale context metrics survived compaction: last=%d cached=%d estimated=%d",
 				m.usage.lastInputTokens, m.usage.lastCachedTokens, m.usage.estimatedInputTokens)
 		}
-		if got := lastEntryText(m); got != "Compacted · 621k → 92k · Local" {
+		if got := lastEntryText(m); got != "Context compacted · 621k → 92k · Local" {
 			t.Fatalf("compacted message = %q", got)
 		}
 	})
 
 	t.Run("manual result reports local compaction token counts", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-compact")
-		m.Update(compactDoneMsg{result: core.CompactionResult{Mode: "prune", Turns: 2, Before: 621_000, After: 92_000, Compacted: true}, sessionID: "session-compact"})
+		m.Update(compactDoneMsg{result: core.CompactionResult{Strategy: "prune", Turns: 2, Before: 621_000, After: 92_000, Compacted: true}, sessionID: "session-compact"})
 		got := lastEntryText(m)
 		if !strings.Contains(got, "621k") || !strings.Contains(got, "92k") {
 			t.Fatalf("pruned local compaction message = %q", got)
@@ -49,7 +50,7 @@ func TestCompactDoneMessages(t *testing.T) {
 	t.Run("fallback result identifies the fallback", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-compact")
 		m.Update(compactDoneMsg{result: core.CompactionResult{
-			Mode: "summary", Turns: 1, Before: 2400, After: 900, Fallback: true,
+			Strategy: "summary", Turns: 1, Before: 2400, After: 900, Fallback: "above_target",
 			FallbackReason: "standalone endpoint unsupported", Compacted: true,
 		}, sessionID: "session-compact"})
 		got := lastEntryText(m)
@@ -64,7 +65,7 @@ func TestCompactDoneMessages(t *testing.T) {
 	t.Run("fallback result keeps the server and local reasons", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-compact")
 		m.Update(compactDoneMsg{result: core.CompactionResult{
-			Mode: "summary", Turns: 1, Before: 104000, After: 73249, Fallback: true,
+			Strategy: "summary", Turns: 1, Before: 104000, After: 73249, Fallback: "above_target",
 			FallbackReason: "provider compaction is unsupported; context remains above the 51875-token target after 2 summary passes (73249 tokens)",
 			Compacted:      true,
 		}, sessionID: "session-compact"})
@@ -122,11 +123,12 @@ func (e errString) Error() string { return string(e) }
 
 func TestCompactCommandStartsAndGuards(t *testing.T) {
 	m := newTUIModel(nil, nil, "session-command")
+	m.width, m.height = 90, 24
 	_, cmd := m.handleSlashCommand("/compact")
 	if cmd == nil || !m.usage.compacting || m.usage.compactionStartedAt.IsZero() {
 		t.Fatalf("compact command did not start: compacting=%t started=%v cmd=%v", m.usage.compacting, m.usage.compactionStartedAt, cmd)
 	}
-	if got := lastEntryText(m); got != "Compacting" {
+	if got := m.currentWorkingLine(80); !strings.Contains(got, "Compacting context (0s)") {
 		t.Fatalf("start message = %q", got)
 	}
 
@@ -192,10 +194,14 @@ func TestCompactionFooterStates(t *testing.T) {
 	}
 }
 
+func emitCompaction(m *tuiModel, details core.ContextCompactionDetails) {
+	m.handleCompactionEvent(core.Event{Compaction: &details})
+}
+
 func TestCompactionAutoNotices(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
-		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "started", Mode: "local", Threshold: 600_000})
+		emitCompaction(m, core.ContextCompactionDetails{Stage: "started", Backend: "local", Threshold: 600_000})
 		if !m.usage.compacting {
 			t.Fatalf("started compaction must mark the model as compacting")
 		}
@@ -208,22 +214,22 @@ func TestCompactionAutoNotices(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.usage.compacting = true
 		m.usage.lastInputTokens = 700_000
-		m.handleCompactionEvent(core.ContextCompactionDetails{
-			Stage: "completed", Mode: "local", BeforeTokens: 621_000, AfterTokens: 92_000,
+		emitCompaction(m, core.ContextCompactionDetails{
+			Stage: "completed", Backend: "local", BeforeTokens: 621_000, AfterTokens: 92_000,
 		})
 		if m.usage.compacting || m.usage.lastInputTokens != 0 || m.usage.estimatedInputTokens != 92_000 {
 			t.Fatalf("completed compaction metrics: compacting=%t last=%d estimated=%d",
 				m.usage.compacting, m.usage.lastInputTokens, m.usage.estimatedInputTokens)
 		}
-		if got := lastEntryText(m); got != "Compacted · 621k → 92k · Local" {
+		if got := lastEntryText(m); got != "Context compacted · 621k → 92k · Local" {
 			t.Fatalf("completed message = %q", got)
 		}
 	})
 
 	t.Run("completed server", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
-		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "completed", Mode: "server", BeforeTokens: 621_000})
-		if got := lastEntryText(m); got != "Compacted · Provider · 621k before" {
+		emitCompaction(m, core.ContextCompactionDetails{Stage: "completed", Backend: "server", BeforeTokens: 621_000})
+		if got := lastEntryText(m); got != "Context compacted · Server · 621k before" {
 			t.Fatalf("server message = %q", got)
 		}
 	})
@@ -231,8 +237,8 @@ func TestCompactionAutoNotices(t *testing.T) {
 	t.Run("manual event updates state without duplicate notice", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.usage.compacting = true
-		m.handleCompactionEvent(core.ContextCompactionDetails{
-			Stage: "completed", Mode: "server", Reason: "manual", BeforeTokens: 621_000, AfterTokens: 92_000,
+		emitCompaction(m, core.ContextCompactionDetails{
+			Stage: "completed", Backend: "server", Reason: "manual", BeforeTokens: 621_000, AfterTokens: 92_000,
 		})
 		if m.usage.compacting {
 			t.Fatal("manual completion event left compaction active")
@@ -245,7 +251,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 	t.Run("fallback", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.usage.compacting = true
-		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "fallback", Mode: "server", Threshold: 600_000})
+		emitCompaction(m, core.ContextCompactionDetails{Stage: "fallback", Backend: "server", Threshold: 600_000})
 		if m.usage.compacting {
 			t.Fatalf("fallback must clear the compacting state")
 		}
@@ -256,8 +262,8 @@ func TestCompactionAutoNotices(t *testing.T) {
 
 	t.Run("local fallback waits for completion", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
-		m.handleCompactionEvent(core.ContextCompactionDetails{
-			Stage: "fallback", Mode: "local", Err: "local compaction reached 73k tokens, above the 51k-token target",
+		emitCompaction(m, core.ContextCompactionDetails{
+			Stage: "fallback", Backend: "local", Err: "local compaction reached 73k tokens, above the 51k-token target",
 		})
 		if got := lastEntryText(m); got != "" {
 			t.Fatalf("local fallback marker = %q", got)
@@ -266,7 +272,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 
 	t.Run("skipped", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
-		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "skipped", Mode: "local", Err: "contextWindow is unset"})
+		emitCompaction(m, core.ContextCompactionDetails{Stage: "skipped", Backend: "local", Err: "contextWindow is unset"})
 		if got := lastEntryText(m); got != "" {
 			t.Fatalf("skipped compaction must stay silent, got %q", got)
 		}
@@ -275,7 +281,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.usage.compacting = true
-		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "failed", Mode: "local", Err: "summary model failed"})
+		emitCompaction(m, core.ContextCompactionDetails{Stage: "failed", Backend: "local", Err: "summary model failed"})
 		if m.usage.compacting {
 			t.Fatalf("failed compaction must clear the compacting state")
 		}
@@ -465,7 +471,7 @@ func TestPendingCommandUpdatesOnlyItsOwnLine(t *testing.T) {
 	m.Update(taskDiscardedMsg{entryID: discardID, err: errString("database locked")})
 	m.Update(queuedTurnCancelledMsg{entryID: cancelID, executionID: "queued"})
 	m.Update(compactDoneMsg{entryID: progress.ID, sessionID: m.sessionID, result: core.CompactionResult{Compacted: true, Turns: 2, Before: 24000, After: 8000}})
-	want := []string{"Compacted · 24k → 8k · Local", "Queued task cancelled", "Discard failed: database locked", "Unrelated event"}
+	want := []string{"Context compacted · 0s · 24k → 8k · Local", "Queued task cancelled", "Discard failed: database locked", "Unrelated event"}
 	if len(m.entries) != len(want) || m.entries[0].ID != progress.ID {
 		t.Fatalf("unexpected entries: %+v", m.entries)
 	}
@@ -475,7 +481,7 @@ func TestPendingCommandUpdatesOnlyItsOwnLine(t *testing.T) {
 		}
 	}
 	view := m.View().Content
-	if strings.Contains(view, "Compacting") || !strings.Contains(view, "Compacted") {
+	if strings.Contains(view, "Compacting") || !strings.Contains(view, "Context compacted") {
 		t.Fatal("stale progress in rendered transcript")
 	}
 	m.Update(compactDoneMsg{entryID: progress.ID, sessionID: m.sessionID, bindingGeneration: m.bindingGeneration + 1})
@@ -495,5 +501,123 @@ func TestManualCompactionSettlesOnce(t *testing.T) {
 		if len(m.entries) != 1 || m.entries[0].Text != tc.want {
 			t.Fatal(m.entries)
 		}
+	}
+}
+
+func TestNativeCompactionStatus(t *testing.T) {
+	m := newTUIModel(nil, nil, "compact")
+	m.Update(compactDoneMsg{sessionID: "compact", result: core.CompactionResult{Compacted: true, Backend: "server", Strategy: "checkpoint", Before: 12000, After: 320}})
+	if got := lastEntryText(m); got != "Context compacted · 12k → ~320 · Server" {
+		t.Fatal(got)
+	}
+	result := core.CompactionResult{Compacted: true, Backend: "local", Strategy: "summary", Fallback: "server_unsupported", FallbackReason: "private"}
+	if got := formatManualCompactionResult(result, time.Time{}); got != "Context compacted · Local · Server unavailable" {
+		t.Fatal(got)
+	}
+}
+
+func TestManualCompactionPinnedClock(t *testing.T) {
+	m := newTUIModel(nil, nil, "clock")
+	m.width, m.height = 92, 24
+	m.updateLayout()
+	height := m.viewport.Height()
+	m.input.composer.SetValue("/compact")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !m.usage.compacting || m.viewport.Height() != height-2 {
+		t.Fatalf("manual clock not started: compacting=%v height=%d", m.usage.compacting, m.viewport.Height())
+	}
+	start := time.Now().Add(-7 * time.Second)
+	m.usage.compactionStartedAt = start
+	emitCompaction(m, core.ContextCompactionDetails{Stage: "started", Reason: "manual"})
+	if m.usage.compactionStartedAt != start {
+		t.Fatal("runtime acknowledgement restarted clock")
+	}
+	_, tick := m.Update(tickMsg(time.Now()))
+	view := ansi.Strip(m.View().Content)
+	if tick == nil || strings.Count(view, "Compacting") != 1 || !strings.Contains(view, "Compacting context (7s)") || strings.Contains(view, "interrupt") {
+		t.Fatalf("manual progress: %q", view)
+	}
+	m.usage.compactionStartedAt = time.Now().Add(-65 * time.Second)
+	m.Update(tickMsg(time.Now()))
+	if got := ansi.Strip(m.View().Content); !strings.Contains(got, "Compacting context (1m 5s)") {
+		t.Fatalf("clock not refreshed: %q", got)
+	}
+	m.Update(compactDoneMsg{entryID: m.entries[0].ID, sessionID: m.sessionID, result: core.CompactionResult{Compacted: true, Backend: "server", Before: 9000, After: 500}})
+	if got := lastEntryText(m); got != "Context compacted · 1m 5s · 9k → ~500 · Server" {
+		t.Fatal(got)
+	}
+	if _, tick = m.Update(tickMsg(time.Now())); tick != nil || m.viewport.Height() != height || m.workingStatusRow(88) != -1 || strings.Contains(m.View().Content, "Compacting") {
+		t.Fatal("clock survived completion")
+	}
+}
+
+func TestAutomaticCompactionOwnElapsedTime(t *testing.T) {
+	m := newTUIModel(nil, nil, "clock")
+	m.width, m.height = 92, 24
+	m.run.processing = true
+	m.run.runningExecution = "exec"
+	started := time.Now().Add(-90 * time.Second)
+	m.run.taskStartedAt = started
+	m.updateLayout()
+	emitCompaction(m, core.ContextCompactionDetails{Stage: "started", Reason: "threshold"})
+	m.usage.compactionStartedAt = time.Now().Add(-4 * time.Second)
+	m.Update(tickMsg(time.Now()))
+	if got := ansi.Strip(m.currentWorkingLine(88)); !strings.Contains(got, "Compacting context (4s • esc to interrupt)") || !strings.HasPrefix(scrollPillText(m), "Compacting 4s") {
+		t.Fatalf("unexpected automatic progress %q", got)
+	}
+	emitCompaction(m, core.ContextCompactionDetails{Stage: "completed", Backend: "server", Reason: "threshold"})
+	if got := ansi.Strip(m.currentWorkingLine(88)); m.run.taskStartedAt != started || !strings.Contains(got, "1m 30s") || strings.Contains(got, "Compacting") {
+		t.Fatalf("lost task time %q", got)
+	}
+}
+
+func TestCompactionStatusMatchesLiveTask(t *testing.T) {
+	m := newTUIModel(nil, nil, "live")
+	m.width, m.height = 40, 20
+	m.updateLayout()
+	send := func(task, stage string) {
+		m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventContextCompaction, TaskID: task, OccurredAt: time.Now().Add(-9 * time.Second), Compaction: &core.ContextCompactionDetails{Stage: stage, Backend: "server"}})
+	}
+	send("current", "started")
+	send("old", "completed")
+	if !m.usage.compacting || len(m.entries) != 0 {
+		t.Fatal("stale completion changed live status")
+	}
+	rows := strings.Split(ansi.Strip(m.View().Content), "\n")
+	y := m.workingStatusRow(36)
+	if y < 0 || y+1 >= len(rows) || !strings.Contains(rows[y], "Compacting context (9s)") || strings.TrimSpace(rows[y+1]) != "" {
+		t.Fatalf("misplaced status: %d %q", y, rows)
+	}
+	send("current", "completed")
+	if got := lastEntryText(m); got != "Context compacted · 9s · Server" {
+		t.Fatal(got)
+	}
+	for _, width := range []int{20, 32, 36, 80} {
+		line := renderCompactionLine(width, 65*time.Second, true)
+		if ansi.StringWidth(line) > width || !strings.Contains(line, "1m 5s") {
+			t.Fatalf("width %d: %q", width, line)
+		}
+	}
+}
+
+func TestReopenCompactedContext(t *testing.T) {
+	m := newTUIModel(nil, nil, "resume")
+	saved := core.Session{ID: "resume", ContextEstimate: 26401, UsageRequests: []core.UsageRecord{
+		{AgentID: "lead", Purpose: core.UsagePurposeMain, Usage: core.Usage{InputTokens: 115722}},
+		{AgentID: "lead", Purpose: core.UsagePurposeCompaction, Usage: core.Usage{InputTokens: 91796}},
+	}}
+	m.loadTimeline(saved, nil)
+	if m.usage.usedContext() != 26401 || m.ensureAgentMetrics("lead").ContextInputTokens != 26401 {
+		t.Fatal("timeline reused the last uncompressed input")
+	}
+	m.applyUsageSnapshot(saved)
+	if m.usage.usedContext() != 26401 || m.usage.lastInputTokens != 0 {
+		t.Fatal("refresh lost estimate")
+	}
+	saved.ContextEstimate = 0
+	saved.UsageRequests = append(saved.UsageRequests, core.UsageRecord{AgentID: "lead", Purpose: core.UsagePurposeMain, Usage: core.Usage{InputTokens: 29517}})
+	m.applyUsageSnapshot(saved)
+	if m.usage.usedContext() != 29517 {
+		t.Fatal("new measured usage did not supersede estimate")
 	}
 }

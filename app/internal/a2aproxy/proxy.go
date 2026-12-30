@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/release"
 )
 
 const maxJSONBodyBytes = 2 << 20
@@ -100,7 +102,7 @@ func (m *Manager) writeAgentCard(w http.ResponseWriter) {
 	card := map[string]any{
 		"name":               "Lune",
 		"description":        "Autonomous AI coding and workspace execution agent",
-		"version":            "0.1.0",
+		"version":            release.Version(),
 		"protocolVersion":    "1.0",
 		"url":                baseURL,
 		"preferredTransport": "JSONRPC",

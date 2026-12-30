@@ -92,7 +92,7 @@ func TestCompactionPreservesAcceptedCallIDs(t *testing.T) {
 	call := streamReadCall("old")
 	state := State{SeenCallIDs: map[string]bool{"old": true}}
 	state.History = *model.NewResponseInputItems(model.InputFunctionCall{CallID: call.CallID, Name: call.Name, Arguments: call.Arguments})
-	state, _, ok, err := a.applyCompactionResult(t.Context(), state, model.ModelRequest{}, "local", "limit", CompactionResult{Compacted: true, Items: []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("summary")}}})
+	state, _, ok, err := a.applyCompactionResult(t.Context(), state, model.ModelRequest{}, "limit", CompactionResult{Backend: "local", Compacted: true, Items: []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("summary")}}})
 	if err != nil || !ok {
 		t.Fatal(err)
 	}

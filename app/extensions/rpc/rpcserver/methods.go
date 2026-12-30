@@ -36,6 +36,7 @@ type sessionSummary struct {
 	RequiresRebind     bool                           `json:"requiresRebind,omitempty"`
 	Settings           sessionSettings                `json:"settings"`
 	Analysis           *core.AnalysisMetadata         `json:"analysis,omitempty"`
+	ContextEstimate    int64                          `json:"contextEstimate,omitempty"`
 	UsageRequests      []core.UsageRecord             `json:"usageRequests,omitempty"`
 	AgentUsage         map[string]core.UsageTotals    `json:"agentUsage,omitempty"`
 	AgentUsageComplete bool                           `json:"agentUsageComplete"`
@@ -122,7 +123,7 @@ func summarizeSession(session core.Session) sessionSummary {
 			MaxOutputTokens: session.Settings.MaxOutputTokens, ContextWindow: session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
 			AutoCompact: session.Settings.AutoCompact, AutoCompactThreshold: session.Settings.AutoCompactThreshold,
 		},
-		UsageRequests: session.UsageRequests, AgentUsage: session.AgentUsage,
+		ContextEstimate: session.ContextEstimate, UsageRequests: session.UsageRequests, AgentUsage: session.AgentUsage,
 		AgentUsageComplete: session.AgentUsageComplete, TaskUsage: session.TaskUsage,
 		SessionUsage: session.SessionUsage,
 	}

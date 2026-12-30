@@ -150,15 +150,54 @@ func cachePhase(r core.UsageRecord) string {
 	}
 }
 
+// Compare adjacent lead requests only. Recovery is observable when the same
+// execution continues in a different task. A missing wire comparison alone
+// says nothing about service restarts or provider cache eviction.
+type cacheTimeline struct{ last *core.UsageRecord }
+
+func (t *cacheTimeline) phase(r *core.UsageRecord) string {
+	phase := cachePhase(*r)
+	if phase == "auxiliary" || phase == "summary" {
+		return phase
+	}
+	prev := t.last
+	t.last = r
+	switch {
+	case phase != "main":
+		return phase
+	case r.RequestAttempt > 1:
+		return "retry"
+	case prev == nil && r.Request == 1:
+		return "first"
+	case prev == nil || r.ExecutionID == "" || prev.ExecutionID == "":
+		return "unknown"
+	case prev.Model != r.Model || prev.Provider != r.Provider:
+		return "model-change"
+	case prev.ExecutionID != r.ExecutionID:
+		return "cross-turn"
+	case prev.TaskID != "" && r.TaskID != "" && prev.TaskID != r.TaskID:
+		return "resumed"
+	default:
+		return "same-turn"
+	}
+}
+
 type segmentKey struct{ provider, model, phase string }
 type cacheSegment struct {
 	cacheCounts
 	Requests, Unknown, Failures, Retries, Compared, Limited int
+	Continued, Preconnected                                 int
 	UnknownInput, CommonBytes, SentBytes, Millis            int64
 }
 
 func (s *cacheSegment) addRequest(r core.UsageRecord) {
 	s.Requests++
+	if r.Prefix.Continued {
+		s.Continued++
+	}
+	if r.Prefix.Preconnected {
+		s.Preconnected++
+	}
 	if r.Failed {
 		s.Failures++
 	}
@@ -196,11 +235,13 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 			skipped["invalid"]++
 			return nil
 		}
+		var timeline cacheTimeline
 		for _, r := range s.Requests {
+			phase := timeline.phase(&r)
 			if r.Provider == "" || r.Model == "" {
 				continue
 			}
-			k := segmentKey{r.Provider, r.Model, cachePhase(r)}
+			k := segmentKey{r.Provider, r.Model, phase}
 			if segments[k] == nil {
 				segments[k] = &cacheSegment{}
 			}
@@ -244,12 +285,16 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "provider\tmodel\tphase\trequests\tfailed\tretried\tunknown\tunknown-in\tmeasured-in\thit\tmiss\tcreation\twrite\tcompared\tlimited\tcommon-B\tsent-B\tms")
+	fmt.Fprintln(w, "provider\tmodel\tphase\trequests\tfailed\tretried\tunknown\tunknown-in\tmeasured-in\thit\tmiss\tcreation\twrite\tcompared\tlimited\tcommon-B\tsent-B\tms\tcontinued\tpreconnected\thit%")
 	for _, k := range slices.SortedFunc(maps.Keys(segments), func(a, b segmentKey) int {
 		return cmp.Or(strings.Compare(a.provider, b.provider), strings.Compare(a.model, b.model), strings.Compare(a.phase, b.phase))
 	}) {
 		s := segments[k]
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", displayProvider(k.provider), k.model, k.phase, s.Requests, s.Failures, s.Retries, s.Unknown, s.UnknownInput, s.input, s.hit, s.input-s.hit, s.creation, s.write, s.Compared, s.Limited, s.CommonBytes, s.SentBytes, s.Millis)
+		ratio := "-"
+		if s.input > 0 {
+			ratio = fmt.Sprintf("%.2f%%", 100*float64(s.hit)/float64(s.input))
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", displayProvider(k.provider), k.model, k.phase, s.Requests, s.Failures, s.Retries, s.Unknown, s.UnknownInput, s.input, s.hit, s.input-s.hit, s.creation, s.write, s.Compared, s.Limited, s.CommonBytes, s.SentBytes, s.Millis, s.Continued, s.Preconnected, ratio)
 	}
 	return w.Flush()
 }
@@ -266,6 +311,7 @@ func reportRequests(ctx context.Context, path string, out io.Writer) error {
 			return fmt.Errorf("decode session usage: %w", err)
 		}
 		ordinal++
+		var timeline cacheTimeline
 		for _, r := range s.Requests {
 			var input, hit, miss, ttft, common, sent any = "-", "-", "-", "-", "-", "-"
 			if r.Available && r.Usage.InputTokens > 0 {
@@ -290,10 +336,19 @@ func reportRequests(ctx context.Context, path string, out io.Writer) error {
 			if r.Prefix.Limited {
 				changes = append(changes, "limited")
 			}
+			if r.Prefix.Transport != "" {
+				changes = append(changes, r.Prefix.Transport)
+			}
+			if r.Prefix.Preconnected {
+				changes = append(changes, "preconnected")
+			}
+			if r.Prefix.FullReason != "" {
+				changes = append(changes, "full."+r.Prefix.FullReason)
+			}
 			if r.Prefix.Continued {
 				changes = append(changes, "continued")
 			}
-			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%d\t%t\t%v\t%v\t%v\t%v\t%d\t%v\t%v\t%s\n", ordinal, r.Request, displayProvider(r.Provider), r.Model, cachePhase(r), r.RequestAttempt, r.Failed, input, hit, miss, ttft, r.Timing.RequestDurationMs, common, sent, strings.Join(changes, ","))
+			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%d\t%t\t%v\t%v\t%v\t%v\t%d\t%v\t%v\t%s\n", ordinal, r.Request, displayProvider(r.Provider), r.Model, timeline.phase(&r), r.RequestAttempt, r.Failed, input, hit, miss, ttft, r.Timing.RequestDurationMs, common, sent, strings.Join(changes, ","))
 		}
 		return nil
 	})

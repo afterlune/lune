@@ -1,4 +1,9 @@
 {
+  "Above compaction target": "Above compaction target",
+  "Server compaction": "Server compaction",
+  "Local compaction": "Local compaction",
+  "Context compacted": "Context compacted",
+  "Server compaction unavailable": "Server compaction unavailable",
   "Edit role effort in the TUI with /orchestrator.": "Edit role effort in the TUI with /orchestrator.",
   "Last request": "Last request",
   "Output limit": "Output limit",

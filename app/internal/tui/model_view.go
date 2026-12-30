@@ -30,7 +30,7 @@ func (m *tuiModel) updateLayout() {
 	// - Composer band: composer height (1 to 5) + 2 padding rows
 	// - Footer: 2 lines
 	// - Queued band if present
-	// - Working status band (blank spacer + working status line) while running
+	// - Pinned working band (spacer and status line)
 	// - Popup / Question / Approval / Plan review / Recovery if open
 	gapHeight := 1
 	if m.activePlanReview != nil {
@@ -45,7 +45,7 @@ func (m *tuiModel) updateLayout() {
 		queuedHeight = lipgloss.Height(band)
 	}
 	workingHeight := 0
-	if m.run.processing {
+	if m.showWorkingBand() {
 		workingHeight = 2
 	}
 
@@ -679,7 +679,7 @@ func (m *tuiModel) refreshLiveContent(width int) {
 			}
 		}
 	}
-	if m.run.processing {
+	if m.showWorkingBand() {
 		m.view.workingLine = m.renderWorkingLine(width)
 	} else {
 		m.view.workingLine = ""
@@ -867,18 +867,28 @@ func highlightLineColumns(rawLine string, c1, c2 int, styleSel lipgloss.Style) s
 	return prefix + styleSel.Render(selText) + suffix
 }
 
+func (m *tuiModel) showWorkingBand() bool { return m.run.processing || m.usage.compacting }
+
 func (m *tuiModel) renderWorkingLine(width int) string {
+	if m.usage.compacting {
+		var elapsed time.Duration
+		if !m.usage.compactionStartedAt.IsZero() {
+			elapsed = time.Since(m.usage.compactionStartedAt)
+		}
+		interruptible := m.run.processing && m.run.runningExecution != "" && !m.run.compactInFlight
+		return renderCompactionLine(width, elapsed, interruptible)
+	}
 	elapsed := time.Since(m.run.taskStartedAt)
 	summary := m.subagentsStatusSummary()
 	available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • Esc interrupt)")
 	if summary != "" {
 		available -= ansi.StringWidth(" · " + summary)
 	}
-	return renderWorkingActivity(elapsed, m.workingLabel(available), summary)
+	return renderWorkingAction(elapsed, m.workingLabel(available), summary)
 }
 
 func (m *tuiModel) currentWorkingLine(width int) string {
-	if !m.run.processing {
+	if !m.showWorkingBand() {
 		return ""
 	}
 	if m.view.workingLine != "" {
@@ -904,7 +914,7 @@ func (m *tuiModel) renderWorkingBand(width int) string {
 }
 
 func (m *tuiModel) workingStatusRow(contentWidth int) int {
-	if !m.run.processing {
+	if !m.showWorkingBand() {
 		return -1
 	}
 	_, composerY := composerOffsetFromSections(m.composerPrefixSections(contentWidth))

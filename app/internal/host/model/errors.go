@@ -113,6 +113,10 @@ func CompactionFailureReason(err error) string {
 	}
 	text := err.Error()
 	switch {
+	case strings.Contains(text, "compaction settlement pending"):
+		return "settlement pending. Retry /compact to finish without repeating completed requests"
+	case strings.Contains(text, "execution token budget exhausted"):
+		return "execution token budget exhausted"
 	case strings.Contains(text, "task is paused"):
 		return "session has a paused task"
 	case strings.Contains(text, "task is running"), strings.Contains(text, "already running"):

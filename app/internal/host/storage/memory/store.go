@@ -1686,3 +1686,25 @@ func (s *SessionStore) AmendPausedTurn(ctx context.Context, expected storage.Que
 	}
 	return storage.ErrCheckpointConflict
 }
+
+func (s *SessionStore) FinishManualCompaction(ctx context.Context, id, execution string, version int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	k := docKey{id, storage.CompactionNamespace, storage.PendingCompaction}
+	doc := s.docs[k]
+	var owner struct {
+		ExecutionID string `json:"execution_id"`
+	}
+	if doc == nil || doc.Version != version || json.Unmarshal(doc.Data, &owner) != nil || owner.ExecutionID != execution {
+		return storage.ErrDocumentConflict
+	}
+	if b := s.budgets[execution]; b != nil && b.sessionID != id {
+		return storage.ErrCheckpointConflict
+	}
+	delete(s.docs, k)
+	delete(s.budgets, execution)
+	return nil
+}

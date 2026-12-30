@@ -241,6 +241,7 @@ func (v OutputCustomToolCall) MarshalJSON() ([]byte, error) {
 // compaction. It is carried forward unchanged and is not part of the visible
 // conversation transcript.
 type OutputCompaction struct {
+	extra            map[string]json.RawMessage
 	ID               string `json:"id,omitempty"`
 	EncryptedContent string `json:"encrypted_content"`
 	CreatedBy        string `json:"created_by,omitempty"`
@@ -248,9 +249,38 @@ type OutputCompaction struct {
 
 func (OutputCompaction) isResponseOutputItem() {}
 
+func (v *OutputCompaction) UnmarshalJSON(data []byte) error {
+	type plain OutputCompaction
+	var item plain
+	if err := json.Unmarshal(data, &item); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &item.extra); err != nil {
+		return err
+	}
+	for _, k := range []string{"id", "type", "encrypted_content", "created_by"} {
+		delete(item.extra, k)
+	}
+	if len(item.extra) == 0 {
+		item.extra = nil
+	}
+	*v = OutputCompaction(item)
+	return nil
+}
 func (v OutputCompaction) MarshalJSON() ([]byte, error) {
 	type plain OutputCompaction
-	return marshalTagged("compaction", plain(v))
+	raw, err := marshalTagged("compaction", plain(v))
+	if err != nil || len(v.extra) == 0 {
+		return raw, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for k, value := range v.extra {
+		fields[k] = value
+	}
+	return json.Marshal(fields)
 }
 
 type UnknownOutputItem struct{ Raw json.RawMessage }

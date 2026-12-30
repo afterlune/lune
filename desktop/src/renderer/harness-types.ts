@@ -109,6 +109,7 @@ export interface SessionSummary {
   taskUsage?: UsageTotals
   agentUsage?: Record<string, UsageTotals>
   agentUsageComplete?: boolean
+  contextEstimate?: number
   usageRequests?: UsageRecord[]
   analysis?: AnalysisMetadata
   settings: {
@@ -261,7 +262,7 @@ export interface RuntimeEvent {
   speed?: GenerationMetrics
   compaction?: {
     stage?: string
-    mode?: string
+    backend?: string
     reason?: string
     strategy?: string
     beforeTokens?: number

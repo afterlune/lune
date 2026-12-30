@@ -284,12 +284,16 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (S
 
 // RetryResponse applies the same policy to manual compaction, without execution waits.
 func (a *Agent) RetryResponse(ctx context.Context, requester Requester, request model.ModelRequest) (*model.ModelResponse, error) {
-	if a.options.Execution.ModelTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, a.options.Execution.ModelTimeout)
-		defer cancel()
-	}
+	ctx, cancel := a.manualRequestContext(ctx)
+	defer cancel()
 	return a.sendModel(ctx, State{Execution: a.options.Execution}, requester, request, nil)
+}
+
+func (a *Agent) manualRequestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if timeout := a.options.Execution.ModelTimeout; timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
+	}
+	return ctx, func() {}
 }
 
 func streamFailure(err error) bool {

@@ -1,12 +1,15 @@
 """Run the public installers against candidate release archives in a temporary home."""
 
 import base64
+import hashlib
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 
@@ -90,8 +93,10 @@ def check_target(release, target, native):
         home = Path(temp)
         checksums = home / "SHA256SUMS"
         install_env = {**os.environ, "LUNE_TEST_RELEASE": str(release), "LUNE_TEST_SUMS": str(checksums)}
-        archive = next(release.glob(f"lune-*-{target}.*"))
-        version = archive.name.split("-")[1]
+        version = "v" + (SCRIPTS.parent / "app/internal/release/VERSION").read_text().strip()
+        suffix = ".zip" if target.startswith("windows") else ".tar.gz"
+        archive = release / f"lune-{version}-{target}{suffix}"
+        assert archive.is_file(), archive
         install_env.update(LUNE_TEST_VERSION=version, LUNE_TEST_ARCHIVE=archive.name)
 
         if target.startswith("windows"):
@@ -126,15 +131,26 @@ def check_target(release, target, native):
 
         manifest = (release / "SHA256SUMS").read_text()
         def run(failure="", error=""):
-            checksums.write_text({
-                "missing": "",
-                "hash": "0" * 64 + "  " + archive.name + "\n",
-            }.get(failure, manifest))
             env = {**install_env, "LUNE_TEST_FAIL": failure}
+            if failure == "layout":
+                fixture = home / archive.name
+                if suffix == ".zip":
+                    with zipfile.ZipFile(fixture, "w") as z:
+                        z.writestr(archive.stem + "/user-data-layout", "old")
+                else:
+                    with tarfile.open(fixture, "w:gz") as tar:
+                        tar.add(legacy / "config.json", arcname=archive.name[:-7] + "/user-data-layout")
+                env["LUNE_TEST_RELEASE"] = str(home)
+                checksums.write_text(hashlib.sha256(fixture.read_bytes()).hexdigest() + "  " + archive.name + "\n")
+            else:
+                checksums.write_text({
+                    "missing": "",
+                    "hash": "0" * 64 + "  " + archive.name + "\n",
+                }.get(failure, manifest))
             result = subprocess.run(command, input=script, text=True, capture_output=True, env=env, timeout=60)
             output = result.stdout + result.stderr
             if error:
-                assert result.returncode and error in output, output
+                assert result.returncode and error.casefold() in output.casefold(), output
             else:
                 assert not result.returncode and version in output, output
             assert not list(bin_dir.glob(".lune-install*")), output
@@ -142,15 +158,24 @@ def check_target(release, target, native):
 
         legacy.mkdir(parents=True)
         (legacy / "config.json").write_text('{"legacy":true}\n')
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        previous = bin_dir / ("lune" + EXE)
+        previous.write_bytes(b"previous")
+        run("layout", "unsupported user data layout")
         legacy_output = run(error="legacy user data found")
         assert "lune migrate" not in legacy_output.lower(), legacy_output
         assert not config.exists(), legacy_output
-        shutil.rmtree(legacy)
+        assert "backup" in legacy_output and "reconfigure" in legacy_output, legacy_output
+        assert previous.read_bytes() == b"previous"
+        assert (legacy / "config.json").read_text() == '{"legacy":true}\n'
+        backup = home / "backup"
+        legacy.rename(backup)
 
         run()
         names = ["lune" + EXE, "lune-sandbox" + EXE, "engram" + EXE]
         installed = [(bin_dir / name).read_bytes() for name in names]
         assert '"models"' in config.read_text()
+        backup.rename(legacy)
         config.write_text('{"preserved":true}\n')
         old = [b"previous app", b"previous helper", b"previous engram"]
         for name, content in zip(names, old):
@@ -166,6 +191,7 @@ def check_target(release, target, native):
         run()
         assert [(bin_dir / name).read_bytes() for name in names] == installed
         assert config.read_text() == '{"preserved":true}\n'
+        assert (legacy / "config.json").read_text() == '{"legacy":true}\n'
         if not EXE:
             profiles = {
                 "bash": [home / ".bashrc", home / ".profile"],
@@ -175,6 +201,8 @@ def check_target(release, target, native):
             for profile in profiles:
                 assert profile.read_text().count("# Lune installer") == 1
         if native:
+            actual = subprocess.check_output([str(bin_dir / names[0]), "--version"], env=install_env, text=True, timeout=10)
+            assert actual.strip() == f"lune {version} ({target.replace('-', '/')})", actual
             subprocess.run([sys.executable, str(SCRIPTS / "smoke-lune.py"), str(bin_dir / names[0])], check=True, timeout=90)
     print(f"Installer checks passed for {target}.")
 

@@ -49,17 +49,13 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]mod
 			if described, ok := supplied.(model.ProtocolCapabilityProvider); ok {
 				caps = described.ProtocolCapabilities()
 			}
-			if caps.ServerCompaction {
-				if _, ok := supplied.(model.CompactionProvider); !ok {
-					return nil, fmt.Errorf("provider %q declares server compaction but does not implement CompactionProvider", name)
-				}
-			}
 			if err := config.publicConfig().ValidateProtocol(name, caps); err != nil {
 				return nil, err
 			}
 			settings.ExtendedAudio = caps.ExtendedAudio
-			config.Providers[name] = settings
-			catalog.providers[name] = hostProvider{inner: supplied}
+			if err := catalog.bind(name, settings, supplied, caps); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if settings.Protocol == "" {
@@ -91,20 +87,33 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]mod
 		if ext.IsNil(provider) || provider.Name() != name {
 			return nil, fmt.Errorf("protocol factory returned an invalid provider for %q", name)
 		}
-		if adapter.Capabilities.ServerCompaction {
-			if _, ok := provider.(model.CompactionProvider); !ok {
-				return nil, fmt.Errorf("protocol adapter %q declares server compaction but provider %q does not implement CompactionProvider", settings.Protocol, name)
-			}
+		caps := adapter.Capabilities
+		if endpoint, ok := provider.(model.ProtocolCapabilityProvider); ok {
+			caps = endpoint.ProtocolCapabilities()
 		}
-		// A protocol may support remote compaction on only some endpoints.
-		if endpoint, ok := provider.(model.ProtocolCapabilityProvider); ok && settings.ServerCompaction && !endpoint.ProtocolCapabilities().ServerCompaction {
-			settings.LocalCompactionOnly = true
-			config.Providers[name] = settings
+		if err := catalog.bind(name, settings, provider, caps); err != nil {
+			return nil, err
 		}
-		catalog.providers[name] = hostProvider{inner: provider}
 	}
-	catalog.config = config
 	return catalog, nil
+}
+
+func (c *ProviderCatalog) bind(name string, settings ProviderConfig, provider model.Provider, caps model.ProtocolCapabilities) error {
+	if caps.Compaction.InlineMinimum < 0 || caps.CompactionByDefault && !caps.Compaction.Available() {
+		return fmt.Errorf("invalid compaction capabilities for provider %q", name)
+	}
+	if caps.Compaction.Explicit {
+		if _, ok := provider.(model.CompactionProvider); !ok {
+			return fmt.Errorf("provider %q declares explicit compaction but does not implement CompactionProvider", name)
+		}
+	}
+	settings.Compaction = model.CompactionSupport{}
+	if settings.ServerCompaction || caps.CompactionByDefault {
+		settings.Compaction = caps.Compaction
+	}
+	c.config.Providers[name] = settings
+	c.providers[name] = hostProvider{inner: provider}
+	return nil
 }
 
 // hostProvider keeps mutable runtime values isolated from host implementations.
@@ -112,6 +121,16 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]mod
 type hostProvider struct{ inner model.Provider }
 
 func (p hostProvider) Name() string { return p.inner.Name() }
+
+type preconnector interface {
+	Preconnect(context.Context, model.PromptCacheHint)
+}
+
+func (p hostProvider) Preconnect(ctx context.Context, hint model.PromptCacheHint) {
+	if inner, ok := p.inner.(preconnector); ok {
+		inner.Preconnect(ctx, hint)
+	}
+}
 
 func (p hostProvider) SupportsFastMode(profile model.ModelProfile) bool {
 	capability, ok := p.inner.(model.FastModeProvider)
@@ -143,6 +162,10 @@ func (p hostProvider) CreateResponse(ctx context.Context, request model.ModelReq
 		return nil, fmt.Errorf("copy request for host provider: %w", err)
 	}
 	response, err := p.inner.CreateResponse(ctx, hostRequest, profile)
+	return copyProviderResponse(response, err)
+}
+
+func copyProviderResponse(response *model.ModelResponse, err error) (*model.ModelResponse, error) {
 	if response == nil {
 		return nil, err
 	}
@@ -170,14 +193,7 @@ func (p hostProvider) CompactResponse(ctx context.Context, request model.ModelRe
 		return nil, fmt.Errorf("copy request for host provider compaction: %w", err)
 	}
 	response, err := provider.CompactResponse(ctx, hostRequest, profile)
-	if response == nil {
-		return nil, err
-	}
-	responseCopy, copyErr := cloneForHost(response)
-	if copyErr != nil {
-		return nil, fmt.Errorf("copy compacted response from host provider: %w", copyErr)
-	}
-	return responseCopy, err
+	return copyProviderResponse(response, err)
 }
 
 func (p hostProvider) StreamResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
@@ -195,21 +211,7 @@ func (p hostProvider) StreamResponse(ctx context.Context, request model.ModelReq
 		}
 		return emit(copiedEvent)
 	})
-	if response == nil {
-		return nil, err
-	}
-	requestErr := err
-	responseCopy, err := cloneForHost(response)
-	if err != nil {
-		return nil, fmt.Errorf("copy response from host provider: %w", err)
-	}
-	if response.ProviderContext != nil {
-		native := *response.ProviderContext
-		native.Payload = cloneJSON(native.Payload)
-		responseCopy.ProviderContext = &native
-	}
-	responseCopy.PromptCacheTurnState = response.PromptCacheTurnState
-	return responseCopy, requestErr
+	return copyProviderResponse(response, err)
 }
 
 func cloneModelRequestForHost(request model.ModelRequest) (model.ModelRequest, error) {

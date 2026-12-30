@@ -317,12 +317,13 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		client, sessionID, bindingGeneration := m.client, m.sessionID, m.bindingGeneration
 		m.run.compactInFlight = true
 		m.run.compactionQuitRequested = false
-		m.usage.beginCompaction()
+		m.usage.beginCompaction("", time.Time{})
 		ctx := context.Background()
 		if m.planMode {
 			ctx = ext.WithExecutionRole(ctx, "planning")
 		}
-		entryID := m.addSystemEntry("Compacting")
+		// Reserve the result's position while the pinned status shows progress.
+		entryID := m.addSystemEntry("")
 		m.updateLayout()
 		return m, func() tea.Msg {
 			result, err := client.Compact(ctx, sessionID)

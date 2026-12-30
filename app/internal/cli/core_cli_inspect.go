@@ -343,7 +343,9 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 		} else {
 			fmt.Fprintln(stdout, "\nContext Window:\n  Configured:  unavailable")
 		}
-		if last, ok := latestMainUsage(s); ok {
+		if s.ContextEstimate > 0 {
+			fmt.Fprintf(stdout, "  Compacted:   %s tokens (estimated)\n", compactCLITokens(s.ContextEstimate))
+		} else if last, ok := latestMainUsage(s); ok {
 			input := last.Usage.InputTokens
 			if input == 0 && last.EstimatedInputTokens > 0 {
 				input = last.EstimatedInputTokens

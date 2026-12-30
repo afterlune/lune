@@ -9,13 +9,13 @@ import (
 // ProviderConfig selects a registered protocol independently from the provider name.
 // Credentials are never included in logs or model profiles.
 type ProviderConfig struct {
-	Protocol            string `json:"protocol"`
-	BaseURL             string `json:"baseURL"` // API root, or the full endpoint path for this protocol.
-	APIKey              string `json:"apiKey"`
-	ServerCompaction    bool   `json:"serverCompaction,omitempty"`
-	ExtendedAudio       bool   `json:"-"`
-	LocalCompactionOnly bool   `json:"-"` // Endpoint capability, independent of the pinned configuration.
-	ContextScope        string `json:"-"`
+	Protocol         string                  `json:"protocol"`
+	BaseURL          string                  `json:"baseURL"` // API root, or the full endpoint path for this protocol.
+	APIKey           string                  `json:"apiKey"`
+	ServerCompaction bool                    `json:"serverCompaction,omitempty"`
+	ExtendedAudio    bool                    `json:"-"`
+	Compaction       model.CompactionSupport `json:"-"`
+	ContextScope     string                  `json:"-"`
 }
 
 // Config contains the model catalog settings consumed by ProviderCatalog.

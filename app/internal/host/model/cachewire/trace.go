@@ -176,6 +176,9 @@ type cacheWireTraceKey struct{}
 // contains messages, routing keys or provider credentials. Matching bytes
 // do not imply that the provider reused any input tokens.
 type Prefix struct {
+	Transport     string   `json:"transport,omitempty"`
+	FullReason    string   `json:"full_reason,omitempty"`
+	Preconnected  bool     `json:"preconnected,omitempty"`
 	Observed      bool     `json:"observed,omitempty"`
 	Compared      bool     `json:"compared,omitempty"`
 	Items         int      `json:"items,omitempty"`
@@ -207,7 +210,7 @@ type Attempt struct {
 	thread                               string
 	provider, model, protocol, reasoning string
 	items                                int
-	seen                                 bool
+	seen, customTransport                bool
 }
 
 // SetIdentity records which provider and model produced this attempt so the
@@ -230,11 +233,19 @@ func (h *Task) WithAttempt(ctx context.Context, logger *slog.Logger, id string, 
 	return context.WithValue(ctx, cacheWireTraceKey{}, attempt), attempt
 }
 
+// UseCustomTransport defers observation until the adapter has selected its
+// actual transport and applied the final wire transformations.
+func UseCustomTransport(ctx context.Context) {
+	if a, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt); a != nil {
+		a.customTransport = true
+	}
+}
+
 // ObserveJSON inspects the serialized body once for transports that do not
 // supply a specialized trace. Large media requests only report byte counts.
 func ObserveJSON(request *http.Request, encoded []byte) {
 	attempt, _ := request.Context().Value(cacheWireTraceKey{}).(*Attempt)
-	if attempt == nil || attempt.seen {
+	if attempt == nil || attempt.seen || attempt.customTransport {
 		return
 	}
 	transport := "http"
@@ -334,8 +345,13 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		}
 	}
 	attempt.seen = true
-	attempt.prefix = Prefix{Observed: true, Compared: compared, Items: snapshot.count, PreviousItems: previous.count,
-		CommonItems: common, CommonBytes: commonBytes, Changed: changes, Limited: common == cacheTraceItems && min(previous.count, snapshot.count) > cacheTraceItems}
+	// WebSocket transport may have already recorded the actual delta size.
+	prefix := &attempt.prefix
+	prefix.Observed, prefix.Compared = true, compared
+	prefix.Items, prefix.PreviousItems = snapshot.count, previous.count
+	prefix.CommonItems, prefix.CommonBytes = common, commonBytes
+	prefix.Changed = changes
+	prefix.Limited = common == cacheTraceItems && min(previous.count, snapshot.count) > cacheTraceItems
 	attempt.logger.InfoContext(ctx, "model cache wire request",
 		"request_id", attempt.id, "attempt", attempt.number,
 		"purpose", attempt.purpose, "provider", attempt.provider, "model", attempt.model, "protocol", attempt.protocol, "reasoning", attempt.reasoning,
@@ -390,6 +406,13 @@ func ObservePayloadHeaders(ctx context.Context, inputBytes, toolsBytes, instruct
 		"input_bytes", inputBytes, "tools_bytes", toolsBytes, "instructions_bytes", instructionsBytes)
 }
 
+// ObserveConnection records only local classifications, never upstream error text.
+func ObserveConnection(ctx context.Context, reason string, preconnected bool) {
+	if a, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt); a != nil {
+		a.prefix.FullReason, a.prefix.Preconnected = reason, preconnected
+	}
+}
+
 func ObserveTransport(request *http.Request, transport string, continued bool, items, bytes int) {
 	ObserveTransportHeaders(request.Context(), transport, continued, items, bytes,
 		request.Header.Get("x-codex-turn-state"))
@@ -401,13 +424,14 @@ func ObserveTransportHeaders(ctx context.Context, transport string, continued bo
 	if attempt == nil {
 		return
 	}
-	attempt.prefix.Continued, attempt.prefix.SentBytes = continued, bytes
+	attempt.prefix.Transport, attempt.prefix.Continued = transport, continued
+	attempt.prefix.SentBytes += bytes
 	if attempt.purpose != "compaction" {
-		attempt.task.recordTransport(continued, bytes)
+		attempt.task.recordTransport(continued, attempt.prefix.SentBytes)
 	}
 	attrs := []slog.Attr{
 		slog.String("request_id", attempt.id), slog.Int("attempt", attempt.number),
-		slog.String("protocol", attempt.protocol), slog.String("purpose", attempt.purpose), slog.String("model", attempt.model), slog.String("provider", attempt.provider), slog.String("reasoning", attempt.reasoning), slog.String("transport", transport), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),
+		slog.String("protocol", attempt.protocol), slog.String("purpose", attempt.purpose), slog.String("model", attempt.model), slog.String("provider", attempt.provider), slog.String("reasoning", attempt.reasoning), slog.String("transport", transport), slog.String("full_reason", attempt.prefix.FullReason), slog.Bool("preconnected", attempt.prefix.Preconnected), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),
 		slog.String("turn_state", shortDigest(sha256.Sum256([]byte(turnState)))),
 	}
 	if items >= 0 {

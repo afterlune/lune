@@ -94,3 +94,19 @@ func (s *Store) ExecutionRequestCount(ctx context.Context, executionID string) (
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM execution_token_reservations WHERE execution_id=?`, executionID).Scan(&count)
 	return count, err
 }
+
+func (s *Store) FinishManualCompaction(ctx context.Context, id, execution string, version int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM session_documents WHERE session_id=? AND namespace=? AND doc_key=? AND version=? AND json_extract(data,'$.execution_id')=?`, id, storage.CompactionNamespace, storage.PendingCompaction, version, execution)
+	if err = checkChanged(res, err); err != nil {
+		return err
+	}
+	if err = releaseBudgetTx(ctx, tx, id, execution); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

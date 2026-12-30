@@ -115,11 +115,7 @@ func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64
 }
 
 func RangeTokens(items []model.InputItem) int64 {
-	var total int64
-	for _, item := range items {
-		total += modelruntime.EstimateInputItemTokens(item)
-	}
-	return total
+	return modelruntime.EstimateInputTokens(model.ModelRequest{Input: &model.ResponseInput{Items: items}})
 }
 
 // SummaryTarget identifies one paired output by its position in the

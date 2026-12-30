@@ -65,7 +65,7 @@ func TestConfigValidationLeavesCapabilitiesToRegisteredAdapters(t *testing.T) {
 	if err := config.Validate(); err != nil {
 		t.Fatalf("protocol-independent validation rejected a structurally valid catalog: %v", err)
 	}
-	caps := ProtocolCapabilities{ServerCompaction: true, InputAudio: true}
+	caps := ProtocolCapabilities{Compaction: CompactionSupport{Explicit: true, InlineMinimum: 1000}, InputAudio: true}
 	if err := config.ValidateProtocol("provider", caps); err == nil {
 		t.Fatal("accepted video on an audio-only protocol")
 	}
@@ -190,5 +190,13 @@ func TestAllInputAndOutputItemsRoundTrip(t *testing.T) {
 	var decodedResp ModelResponse
 	if err := json.Unmarshal(respBytes, &decodedResp); err != nil || len(decodedResp.Output) != 6 {
 		t.Fatalf("decodedResp = %#v, err=%v", decodedResp, err)
+	}
+}
+
+func TestPinnedCompactionSupport(t *testing.T) {
+	original := CompactionSupport{Explicit: true, InlineMinimum: 1000}
+	if !original.Supports(CompactionSupport{}) || !original.Supports(CompactionSupport{InlineMinimum: 2000}) ||
+		original.Supports(CompactionSupport{InlineMinimum: 500}) || (CompactionSupport{InlineMinimum: 1000}).Supports(original) {
+		t.Fatal("recovery must retain a prior downgrade and refuse lost capabilities")
 	}
 }

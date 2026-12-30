@@ -7,7 +7,6 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // buildRequest uses one catalog snapshot for declarations, visibility and
@@ -20,10 +19,7 @@ func (view *Agent) buildRequest(ctx context.Context, state State, permissionMode
 	if activeModel == "" {
 		activeModel = view.options.Model
 	}
-	promptCacheCapabilities := model.PromptCacheCapabilities{}
-	if capability, ok := view.requester.(PromptCacheRequester); ok {
-		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
-	}
+	promptCacheCapabilities := view.cacheCapabilities(activeModel)
 	if !promptCacheCapabilities.SessionAffinity {
 		state.PromptCacheTurnState = ""
 	}
@@ -64,26 +60,10 @@ func (view *Agent) preflight(ctx context.Context, state State, request model.Mod
 	if !state.AutoCompact {
 		return state, request, 0, false, nil
 	}
-	if state.ServerCompaction && view.options.LocalCompactionOnly != nil && view.options.LocalCompactionOnly(state.Provider) {
-		state.ServerCompactionFallback = true
-	}
 	threshold := contextengine.Threshold(state.ContextWindow, state.ReserveOutputTokens, state.AutoCompactThreshold, 0, false)
 	if state.ContextWindow > 0 && threshold <= 0 {
 		return state, request, 0, false, errors.New("automatic compaction has no available input-token budget")
 	}
-	if state.ContextWindow > 0 && state.ServerCompaction && !state.ServerCompactionFallback && threshold < minimumServerCompactionThreshold {
-		state.ServerCompactionFallback = true
-		view.notifyCompaction(ContextCompactionEvent{Stage: "fallback", Mode: "server", Threshold: threshold, Error: fmt.Errorf("server compaction requires a threshold of at least %d tokens; switching this task to local compaction", minimumServerCompactionThreshold)})
-	}
-	force := false
-	if state.ContextWindow > 0 && state.ServerCompaction && !state.ServerCompactionFallback {
-		estimate := modelruntime.EstimateInputTokens(request) + state.LastRequest.InputOverhead
-		force = state.ToolRounds == 0 && estimate >= threshold || estimate > state.ContextWindow-state.ReserveOutputTokens
-		if !force {
-			request.ContextManagement = model.ServerCompaction(threshold)
-			return state, request, threshold, true, nil
-		}
-	}
-	state, request, _, err := view.prepareCompaction(ctx, state, request, "threshold", force)
-	return state, request, threshold, false, err
+	state, request, _, err := view.prepareCompaction(ctx, state, request, "threshold", false)
+	return state, request, threshold, len(request.ContextManagement) > 0, err
 }

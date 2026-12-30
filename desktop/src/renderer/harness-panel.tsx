@@ -21,7 +21,7 @@ import {
   type MCPPromptResult, type MCPResource, type MCPResourceTemplate, type MCPServerStatus,
   type ModelOption, type ReviewContext, type RuntimeState, type SessionSummary, type TaskDiagnosisContext,
 } from './harness-types'
-import { latestLeadUsageRecord, formatTokenCount, formatCachedInput, type SessionUsageMetrics } from './usage-metrics'
+import { compactionElapsed, latestLeadUsageRecord, formatTokenCount, formatCachedInput, type SessionUsageMetrics } from './usage-metrics'
 
 function extractResponseInputText(input: unknown): string {
   if (input === null || input === undefined) return ''
@@ -1564,8 +1564,8 @@ function ContextInspector({
             <>
               <div className={kvRowCls}>
                 <span>{t('Context window')}</span>
-                {metrics.compacting ? (
-                  <code>{t('Compacting')}…</code>
+                {metrics.compactingSince !== undefined ? (
+                  <code><CompactionClock startedAt={metrics.compactingSince} /></code>
                 ) : (
                   <code title={`${metrics.usedContext.toLocaleString()} / ${contextLimit.toLocaleString()}`}>{formatTokenCount(metrics.usedContext)} / {formatTokenCount(contextLimit)} ({contextPct}%)</code>
                 )}
@@ -1593,4 +1593,15 @@ function ContextInspector({
       </div>
     </div>
   )
+}
+
+// Refresh only the visible clock, leaving the conversation and inspector untouched.
+export function CompactionClock({ startedAt }: { startedAt: number }) {
+  const { t } = useTranslation()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  return <>{t('Compacting')} ({compactionElapsed(startedAt, now)})</>
 }

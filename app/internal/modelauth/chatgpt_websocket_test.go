@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/coder/websocket"
 )
 
@@ -52,12 +54,12 @@ func TestChatGPTWebSocketContinuationRequiresSameRequestAndPrefix(t *testing.T) 
 	next := sha256.Sum256([]byte("next"))
 	settings := sha256.Sum256([]byte("settings"))
 	socket := chatGPTSocket{responseID: "resp", request: settings, history: [][sha256.Size]byte{first, result}}
-	if !socket.canContinue(settings, [][sha256.Size]byte{first, result, next}) {
+	if socket.fullReason(settings, [][sha256.Size]byte{first, result, next}) != "" {
 		t.Fatal("matching prefix and new input should continue")
 	}
-	if socket.canContinue(settings, [][sha256.Size]byte{first, next, result}) ||
-		socket.canContinue(next, [][sha256.Size]byte{first, result, next}) ||
-		socket.canContinue(settings, [][sha256.Size]byte{first, result}) {
+	if socket.fullReason(settings, [][sha256.Size]byte{first, next, result}) != "history_changed" ||
+		socket.fullReason(next, [][sha256.Size]byte{first, result, next}) != "settings_changed" ||
+		socket.fullReason(settings, [][sha256.Size]byte{first, result}) != "empty_suffix" {
 		t.Fatal("rewritten history, changed settings or empty suffix should send full input")
 	}
 }
@@ -143,11 +145,18 @@ func TestChatGPTWebSocketContinuesAndFallsBackWithFullHistory(t *testing.T) {
 	items = append(items, model.InputFunctionCallOutput{CallID: "first", Output: model.NewToolOutputText("result")})
 	request.Input = model.NewResponseInputItems(items...)
 	request.PromptCache.TurnState = response.PromptCacheTurnState
-	response, err = provider.StreamResponse(ctx, request, profile, nil)
+	trace, _ := new(cachewire.History).NewTask("", "").WithAttempt(ctx, slog.New(slog.DiscardHandler), "", 1, "main", "thread")
+	response, err = provider.StreamResponse(trace, request, profile, nil)
 	if err != nil || response.ID != "http" || upgrades.Load() != 1 || posts.Load() != 1 {
 		t.Fatalf("fallback response = %+v, err = %v", response, err)
 	}
 	delta, full := <-requests, <-requests
+	prefix := cachewire.FromContext(trace)
+	deltaBytes, _ := json.Marshal(delta)
+	fullBytes, _ := json.Marshal(full)
+	if prefix.Continued || prefix.Transport != "sse" || prefix.FullReason != "previous_response_not_found" || prefix.SentBytes != len(deltaBytes)+len(fullBytes) {
+		t.Fatalf("fallback attribution: %+v want %d+%d", prefix, len(deltaBytes), len(fullBytes))
+	}
 	if string(delta["previous_response_id"]) != `"resp_1"` ||
 		!bytes.Contains(delta["input"], []byte(`"function_call_output"`)) ||
 		bytes.Contains(delta["input"], []byte("fixed instructions")) {
@@ -190,5 +199,214 @@ func TestChatGPTWebSocketDoesNotRepeatAfterDisconnect(t *testing.T) {
 	var failure *model.RequestError
 	if !errors.As(err, &failure) || failure.Retryable() || text.String() != "partial" || posts.Load() != 0 {
 		t.Fatalf("drop should preserve partial output without replay: %q, %v, posts=%d", text.String(), err, posts.Load())
+	}
+}
+
+func TestChatGPTPreconnectAndDelta(t *testing.T) {
+	var upgrades, frames atomic.Int32
+	sizes := make(chan int, 2)
+	provider := socketFixtureProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		upgrades.Add(1)
+		if r.Method != http.MethodGet || r.Header.Get("Thread-Id") != "thread" || r.Header.Get("Session-Id") != "session" || r.Header.Get("Authorization") == "" {
+			t.Error("wrong handshake")
+		}
+		w.Header().Set("X-Codex-Turn-State", "handshake")
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		for i := 0; i < 2; i++ {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			frames.Add(1)
+			sizes <- len(data)
+			if bytes.Contains(data, []byte("previous_response_id")) != (i == 1) {
+				t.Error("wrong continuation")
+			}
+			reply := `{"type":"response.completed","response":{"id":"resp","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":1}}}`
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(reply)); err != nil {
+				return
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := socketFixtureRequest("thread")
+	provider.Preconnect(ctx, *req.PromptCache)
+	provider.Preconnect(ctx, *req.PromptCache)
+	if upgrades.Load() != 1 || frames.Load() != 0 {
+		t.Fatal("preconnect must only handshake once")
+	}
+	history := new(cachewire.History)
+	for i := 0; i < 2; i++ {
+		trace, _ := history.NewTask("", "").WithAttempt(ctx, slog.New(slog.DiscardHandler), "", 1, "main", "thread")
+		if i == 1 {
+			req.Input = model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("request")}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("again")})
+		}
+		resp, err := provider.StreamResponse(trace, req, model.ModelProfile{Model: req.Model}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix := cachewire.FromContext(trace)
+		if prefix.Transport != "websocket" || prefix.Preconnected != (i == 0) || prefix.Continued != (i == 1) || prefix.SentBytes != <-sizes || !prefix.Observed {
+			t.Fatalf("step %d: %+v", i, prefix)
+		}
+		if i == 0 && (resp.PromptCacheTurnState != "handshake" || prefix.FullReason != "no_previous_response") {
+			t.Fatal("missing handshake metadata")
+		}
+	}
+	if upgrades.Load() != 1 || frames.Load() != 2 {
+		t.Fatal("did not reuse the connection")
+	}
+}
+
+func TestChatGPTPreconnectSkip(t *testing.T) {
+	var requests atomic.Int32
+	provider := socketFixtureProvider(t, func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(400) })
+	hint := *socketFixtureRequest("thread").PromptCache
+	t.Setenv("LUNE_CHATGPT_TRANSPORT", "sse")
+	provider.Preconnect(t.Context(), hint)
+	t.Setenv("LUNE_CHATGPT_TRANSPORT", "")
+	c := provider.manager.memory["fixture"]
+	c.Expiry = time.Now()
+	provider.manager.memory["fixture"] = c
+	provider.Preconnect(t.Context(), hint)
+	if requests.Load() != 0 {
+		t.Fatal("unexpected dial or refresh")
+	}
+}
+
+func TestChatGPTPreconnectReservation(t *testing.T) {
+	var pool chatGPTSocketPool
+	key := chatGPTSocketKey{thread: "test"}
+	s, _ := pool.acquire(t.Context(), key, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, why := pool.acquire(ctx, key, false); got != nil || why != "canceled" {
+		t.Fatal("canceled wait acquired connection")
+	}
+	done := make(chan *chatGPTSocket, 1)
+	go func() { got, _ := pool.acquire(t.Context(), key, false); done <- got }()
+	pool.release(key, s, true)
+	got := <-done
+	if got != s {
+		t.Fatal("foreground request did not claim handshake")
+	}
+	pool.release(key, got, false)
+}
+
+func TestChatGPTPoolEviction(t *testing.T) {
+	var pool chatGPTSocketPool
+	ctx := t.Context()
+	for i := 0; i < chatGPTSocketLimit; i++ {
+		key := chatGPTSocketKey{thread: fmt.Sprint(i)}
+		s, _ := pool.acquire(ctx, key, false)
+		if i != 0 {
+			pool.release(key, s, true)
+		}
+	}
+	defer func() {
+		for k, s := range pool.sockets {
+			if s.timer != nil {
+				s.timer.Stop()
+			}
+			pool.release(k, s, false)
+		}
+	}()
+	extra := chatGPTSocketKey{thread: "extra"}
+	if s, reason := pool.acquire(ctx, extra, true); s != nil || reason != "pool_full" {
+		t.Fatal("speculative eviction")
+	}
+	s, _ := pool.acquire(ctx, extra, false)
+	if s == nil || len(pool.sockets) != chatGPTSocketLimit || pool.sockets[chatGPTSocketKey{thread: "0"}] == nil || pool.sockets[chatGPTSocketKey{thread: "1"}] != nil {
+		t.Fatal("expected oldest idle eviction")
+	}
+}
+
+func TestChatGPTFailedPreconnectDoesNotBackOffGeneration(t *testing.T) {
+	var upgrades atomic.Int32
+	provider := socketFixtureProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("unexpected fallback")
+			w.WriteHeader(400)
+			return
+		}
+		if upgrades.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err = conn.Read(r.Context()); err != nil {
+			return
+		}
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"real","status":"completed","output":[]}}`))
+	})
+	req := socketFixtureRequest("thread")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	provider.Preconnect(ctx, *req.PromptCache)
+	result, err := provider.StreamResponse(ctx, req, model.ModelProfile{Model: req.Model}, nil)
+	if err != nil || result.ID != "real" || upgrades.Load() != 2 {
+		t.Fatalf("failed preconnect affected generation: %v", err)
+	}
+}
+
+func TestChatGPTClosedIdleSocketReplaced(t *testing.T) {
+	var pool chatGPTSocketPool
+	key := chatGPTSocketKey{thread: "thread"}
+	s, _ := pool.acquire(t.Context(), key, false)
+	closed := make(chan struct{})
+	s.closed = closed
+	pool.release(key, s, true)
+	close(closed)
+	replacement, why := pool.acquire(t.Context(), key, false)
+	if replacement == nil || replacement == s || why != "socket_closed" {
+		t.Fatal("closed socket reused or fallback lost")
+	}
+	pool.release(key, replacement, false)
+}
+
+func TestChatGPTTriggerUsesNormalTransport(t *testing.T) {
+	provider := socketFixtureProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			t.Error("wrong compaction endpoint")
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		var frame struct {
+			Input      []struct{ Type string }
+			Management json.RawMessage `json:"context_management"`
+		}
+		if json.Unmarshal(data, &frame) != nil || len(frame.Input) != 3 || frame.Input[0].Type != "message" || frame.Input[1].Type != "message" || frame.Input[2].Type != "compaction_trigger" || len(frame.Management) > 0 {
+			t.Errorf("invalid checkpoint request: %v, management size %d", frame.Input, len(frame.Management))
+		}
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.completed","response":{"status":"completed","output":[{"type":"compaction","encrypted_content":"checkpoint"}]}}`))
+	})
+	req := socketFixtureRequest("thread")
+	req.Input = model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("example")})
+	req.ContextManagement = model.ServerCompaction(1500)
+	response, err := provider.CompactResponse(t.Context(), req, model.ModelProfile{Model: req.Model})
+	if err != nil || !response.Complete() || len(req.Input.Items) != 1 || len(req.ContextManagement) != 1 {
+		t.Fatalf("trigger: %v", err)
+	}
+	if (&accountProvider{kind: OpenRouter}).ProtocolCapabilities().Compaction.Explicit {
+		t.Fatal("capability leaked to another provider")
 	}
 }

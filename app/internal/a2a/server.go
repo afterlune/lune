@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/release"
 )
 
 // SessionRuntime abstracts the Lune session runtime operations needed by the A2A server.
@@ -193,7 +194,7 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 	card := map[string]any{
 		"name":               "Lune",
 		"description":        "Autonomous AI coding and workspace execution agent",
-		"version":            "0.1.0",
+		"version":            release.Version(),
 		"protocolVersion":    "1.0",
 		"url":                baseURL,
 		"preferredTransport": "JSONRPC",

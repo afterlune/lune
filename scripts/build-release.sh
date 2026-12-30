@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# Build release archives from this checkout's Go workspace. The version only names the artifacts.
+# Build release archives from this checkout's Go workspace.
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 version=${1:?Usage: scripts/build-release.sh VERSION [OUTPUT_DIRECTORY]}
-if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  printf 'Expected a version like v0.1.0.\n' >&2
-  exit 2
-fi
+node "$repo/scripts/release-version.mjs" "$version"
 mkdir -p -- "${2:-$repo/bin/release}"
 destination=$(cd -- "${2:-$repo/bin/release}" && pwd -P)
 cd -- "$repo"
@@ -52,11 +49,8 @@ for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; d
   )
   cp -- LICENSE NOTICE README.md config.example.json "$staging/"
   printf '%s\n' 'home-dot-lune' > "$staging/user-data-layout"
-  if [[ "$GOOS" == windows ]]; then
-    (cd -- "$(dirname -- "$staging")" && python3 -m zipfile -c "$destination/$archive.zip" "$archive")
-  else
-    tar -czf "$destination/$archive.tar.gz" -C "$(dirname -- "$staging")" "$archive"
-  fi
+  cp scripts/UPGRADE.txt "$staging/"
+  python3 scripts/pack-release.py "$staging" "$destination"
 done
 
 (

@@ -82,11 +82,9 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if state.Provider != "" && state.Provider != a.options.Provider || state.Model != "" && state.Model != a.options.Model {
 		return a.failTask(state, errors.New("provider/model changed; the paused task remains pinned to its original profile"))
 	}
-	if state.Protocol == "" {
-		state.Protocol = a.options.Protocol
-		state.ServerCompaction = a.options.ServerCompaction
-		state.Media = a.options.Media
-	} else if state.Protocol != a.options.Protocol || state.ServerCompaction != a.options.ServerCompaction || state.Media != a.options.Media {
+	// StartWithTranscript binds the capabilities once. An empty protocol is
+	// valid for a directly supplied provider, including after a downgrade.
+	if state.Protocol != a.options.Protocol || !a.options.Compaction.Supports(state.Compaction) || state.Media != a.options.Media {
 		return a.failTask(state, errors.New("provider protocol, media or compaction capability changed; the paused task remains pinned to its original configuration"))
 	}
 	if state.Transcript.Items == nil && state.Transcript.Text == nil {
@@ -202,11 +200,11 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		return response, err
 	}
 	response, responseErr := sendRequest(&request)
-	if serverCompactionRequested && requestCtx.Err() == nil && compactOptionUnsupported(responseErr) && !streamFailure(responseErr) {
-		state.ServerCompactionFallback = true
+	if serverCompactionRequested && requestCtx.Err() == nil && errors.Is(responseErr, model.ErrCompactionUnsupported) && !streamFailure(responseErr) {
+		state.Compaction.InlineMinimum = 0
 		a.notifyCompaction(ContextCompactionEvent{
-			Stage: "fallback", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold,
-			Error: errors.New("provider rejected context_management; switching this task to local compaction"),
+			Stage: "fallback", Backend: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold,
+			Error: errors.New("provider rejected inline compaction"),
 		})
 		request.ContextManagement = nil
 		var compacted bool
@@ -226,7 +224,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		// overflow budget, then retry the same request a single time.
 		state.OverflowCompactions++
 		if serverCompactionRequested {
-			state.ServerCompactionFallback = true
+			state.Compaction.InlineMinimum = 0
 			request.ContextManagement = nil
 			serverCompactionRequested = false
 		}
@@ -260,7 +258,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 			"error", responseErr,
 		)
 		if serverCompactionRequested && (modelruntime.EstimateInputTokens(request) >= compactionThreshold || (state.LastRequest.InputTokens > 0 && state.LastRequest.InputTokens >= compactionThreshold)) {
-			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
+			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Backend: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
 		}
 		return a.failOrPauseModel(ctx, state, responseErr)
 	}

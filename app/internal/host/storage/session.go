@@ -436,7 +436,14 @@ type EventStore interface {
 	RecentRuntimeEvents(ctx context.Context, sessionID string, limit int) ([]RuntimeEvent, error)
 }
 
+// Manual compaction has no queued turn to own its pending model receipts.
+const CompactionNamespace = "lune.compaction"
+const PendingCompaction = "pending"
+
 type TokenBudgetStore interface {
+	// FinishManualCompaction atomically releases the private journal and its
+	// reservations. A different operation must never be cleaned up by a retry.
+	FinishManualCompaction(ctx context.Context, sessionID, executionID string, version int64) error
 	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
 	// ExecutionRequestCount counts reservations, including child requests,
 	// until the terminal receipt releases this execution's ledger.

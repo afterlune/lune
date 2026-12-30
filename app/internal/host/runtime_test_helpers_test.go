@@ -37,9 +37,10 @@ type stubProtocolProvider struct {
 }
 
 func (p stubProtocolProvider) ProtocolCapabilities() publicmodel.ProtocolCapabilities {
-	return publicmodel.ProtocolCapabilities{
-		ServerCompaction: p.protocol == "responses" && !p.localCompactionOnly,
+	if p.protocol != "responses" || p.localCompactionOnly {
+		return publicmodel.ProtocolCapabilities{}
 	}
+	return publicmodel.ProtocolCapabilities{Compaction: publicmodel.CompactionSupport{Explicit: true, InlineMinimum: 1000}}
 }
 
 func (p stubProtocolProvider) Name() string { return p.name }
@@ -289,7 +290,7 @@ func (p stubProtocolProvider) CompactResponse(ctx context.Context, req publicmod
 func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
 	var caps publicmodel.ProtocolCapabilities
 	if protocol == "responses" {
-		caps.ServerCompaction = true
+		caps.Compaction = publicmodel.CompactionSupport{Explicit: true, InlineMinimum: 1000}
 	}
 	return publicmodel.ProtocolAdapter{
 		Protocol:     protocol,

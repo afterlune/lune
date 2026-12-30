@@ -657,6 +657,9 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	case core.EventContextCompaction:
 		if event.Compaction != nil {
 			d := *event.Compaction
+			if d.Stage != "started" && m.usage.compacting && m.usage.compactionTask != "" && event.TaskID != m.usage.compactionTask {
+				return m, nil
+			}
 			if d.Stage == "failed" && d.Reason != "manual" && event.ExecutionID != "" {
 				m.usage.finishCompaction(0)
 				m.ensureAgentMetrics("lead").Activity = "Thinking"
@@ -670,7 +673,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				}
 				m.recordTaskFailure(event.ExecutionID, fmt.Sprintf("context compaction · %s · estimated %s tokens · %s", event.Model, estimate, reason))
 			} else {
-				m.handleCompactionEvent(d)
+				m.handleCompactionEvent(event)
 			}
 		}
 

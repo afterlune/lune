@@ -936,3 +936,11 @@ func checkSubscriptionView(t *testing.T, client, other *testRPCClient, id, other
 	}
 	decodeResult(t, client.call(t, "runtime.unsubscribe", map[string]any{"subscriptionId": sub}), &result)
 }
+
+func TestSessionSummaryProjectsCompactedEstimate(t *testing.T) {
+	s := core.Session{ContextEstimate: 26401, AgentContext: json.RawMessage(`{"private":"do not expose"}`)}
+	raw, err := json.Marshal(summarizeSession(s))
+	if err != nil || !strings.Contains(string(raw), `"contextEstimate":26401`) || strings.Contains(string(raw), "private") {
+		t.Fatal("missing estimate or private metadata in RPC summary")
+	}
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
@@ -104,13 +105,13 @@ func TestErrorsAndServerCompactionHelpers(t *testing.T) {
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("turn 2")},
 		),
 	}
-	if _, _, err := serverCompactionResult(req, nil); err == nil {
+	if _, err := contextengine.Replacement(req, "responses", nil); err == nil {
 		t.Fatal("expected error for nil response")
 	}
-	if _, _, err := serverCompactionResult(req, &model.ModelResponse{Status: "failed"}); err == nil {
+	if _, err := contextengine.Replacement(req, "responses", &model.ModelResponse{Status: "failed"}); err == nil {
 		t.Fatal("expected error for failed status")
 	}
-	if _, _, err := serverCompactionResult(req, &model.ModelResponse{Status: "completed"}); err == nil {
+	if _, err := contextengine.Replacement(req, "responses", &model.ModelResponse{Status: "completed"}); err == nil {
 		t.Fatal("expected error when no compaction state item")
 	}
 	compResp := &model.ModelResponse{
@@ -119,11 +120,11 @@ func TestErrorsAndServerCompactionHelpers(t *testing.T) {
 			model.OutputCompaction{ID: "cmp-1", EncryptedContent: "enc"},
 		},
 	}
-	res, items, err := serverCompactionResult(req, compResp)
-	if err != nil || !res.Compacted || len(items) != 1 || res.Turns != 2 {
-		t.Fatalf("unexpected serverCompactionResult: %#v, items=%d, err=%v", res, len(items), err)
+	items, err := contextengine.Replacement(req, "responses", compResp)
+	if err != nil || len(items) != 1 || contextengine.UserTurns(req.Input) != 2 {
+		t.Fatalf("unexpected window: items=%d, err=%v", len(items), err)
 	}
-	if userTurnCount(nil) != 0 {
+	if contextengine.UserTurns(nil) != 0 {
 		t.Fatal("expected 0 turns for nil input")
 	}
 }

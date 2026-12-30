@@ -4,3 +4,5 @@ use (
 	.
 	./app
 )
+
+replace github.com/afterlune/lune v0.1.2 => .

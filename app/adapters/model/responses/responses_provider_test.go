@@ -360,20 +360,26 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 	}
 }
 
-func TestCompactEndpointServerErrorFallsBackToLocal(t *testing.T) {
+func TestCompactEndpointDistinguishesUnsupportedFromGatewayFailure(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented, 550, http.StatusBadGateway} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
+				var request responsesCompactWireRequest
+				if json.NewDecoder(r.Body).Decode(&request) != nil || !strings.Contains(request.Instructions, "context checkpoint") || !strings.HasSuffix(request.Instructions, model.HandoffRules) {
+					t.Error("missing standalone handoff contract")
+				}
 				http.Error(w, "no compact route", status)
 			}))
 			defer server.Close()
-			provider := NewChatGPT("vendor", "key", server.URL, server.Client())
+			provider := New("vendor", "key", server.URL, server.Client())
+			provider.official = true
 			for range 2 {
 				_, err := provider.CompactResponse(context.Background(), model.ModelRequest{Model: "m", Instructions: "compact"}, model.ModelProfile{Model: "m"})
-				if !errors.Is(err, model.ErrCompactionUnsupported) {
-					t.Fatalf("status %d error = %v, want ErrCompactionUnsupported", status, err)
+				unsupported := status == 404 || status == 405 || status == 501
+				if err == nil || errors.Is(err, model.ErrCompactionUnsupported) != unsupported {
+					t.Fatalf("status %d error = %v, unsupported=%v", status, err, unsupported)
 				}
 			}
 			want := int32(2)
@@ -492,5 +498,23 @@ func TestResponsesDoesNotRepairOverlappingCalls(t *testing.T) {
 	input := model.NewResponseInputItems(model.InputFunctionCall{CallID: "x"}, model.InputFunctionCall{CallID: "x"}, model.InputFunctionCallOutput{CallID: "x"})
 	if normalizeHistoryInput(input, false) != input {
 		t.Fatal("ambiguous provider calls were silently rewritten")
+	}
+}
+
+func TestCompactionFallbackRequiresRejectedOption(t *testing.T) {
+	wire := responsesWireRequest{ResponsesRequest: ResponsesRequest{ContextManagement: model.ServerCompaction(1000)}}
+	for _, failure := range []*model.RequestError{
+		{StatusCode: 401, Category: model.ErrorAuthentication},
+		{StatusCode: 429, Category: model.ErrorRateLimit},
+		{StatusCode: 400, Category: model.ErrorQuota},
+		{StatusCode: 503, Category: model.ErrorUnavailable},
+	} {
+		failure.Parameter = "context_management"
+		if errors.Is(inlineError(wire, failure), model.ErrCompactionUnsupported) {
+			t.Fatalf("unexpected fallback for %v", failure)
+		}
+	}
+	if !errors.Is(inlineError(wire, &model.RequestError{StatusCode: 400, Category: model.ErrorInvalidRequest, Parameter: "context_management"}), model.ErrCompactionUnsupported) {
+		t.Fatal("missing unsupported option fallback")
 	}
 }

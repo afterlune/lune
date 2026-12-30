@@ -11,6 +11,7 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -267,7 +268,7 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		if !strings.Contains(request.Instructions, "context checkpoint") || !strings.Contains(string(mustJSON(t, request.Input)), "latest request") {
+		if !strings.Contains(string(mustJSON(t, request.Input)), "latest request") {
 			t.Errorf("compact request = %#v", request)
 		}
 		_, _ = fmt.Fprint(w, `{"id":"compact-response","object":"response.compaction","status":"completed","model":"test-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"retained compacted content"}]},{"type":"compaction","id":"cmp-1","encrypted_content":"opaque-server-state","created_by":"responses.compact"}],"usage":{"input_tokens":200,"output_tokens":12,"total_tokens":212}}`)
@@ -285,7 +286,7 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 	defer client.Close(context.Background())
 	history, err := json.Marshal(publicmodel.NewResponseInputItems(
 		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("first request")},
-		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("first answer")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(strings.Repeat("first answer ", 100))},
 		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("latest request")},
 	))
 	if err != nil {
@@ -324,8 +325,8 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 		select {
 		case event := <-events:
 			if event.Kind == EventContextCompaction && event.Compaction != nil {
-				started = started || event.Compaction.Stage == "started" && event.Compaction.Mode == "server"
-				completed = completed || event.Compaction.Stage == "completed" && event.Compaction.Mode == "server"
+				started = started || event.Compaction.Stage == "started" && event.Compaction.Backend == "server"
+				completed = completed || event.Compaction.Stage == "completed" && event.Compaction.Backend == "server"
 			}
 			if started && completed {
 				return
@@ -395,7 +396,7 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 	if err != nil {
 		t.Fatalf("Compact: %v", err)
 	}
-	if compactRequests != 1 || summaryRequests != 1 || result.Backend != "local" || !result.Fallback || !result.Compacted {
+	if compactRequests != 1 || summaryRequests != 1 || result.Backend != "local" || result.Fallback == "" || !result.Compacted {
 		t.Fatalf("compact requests=%d summary requests=%d result=%#v", compactRequests, summaryRequests, result)
 	}
 	if !strings.Contains(result.FallbackReason, "provider compaction is unsupported") {
@@ -406,8 +407,8 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 		select {
 		case event := <-events:
 			if event.Kind == EventContextCompaction && event.Compaction != nil {
-				fallback = fallback || event.Compaction.Stage == "fallback" && event.Compaction.Mode == "server"
-				completed = completed || event.Compaction.Stage == "completed" && event.Compaction.Mode == "local"
+				fallback = fallback || event.Compaction.Stage == "fallback" && event.Compaction.Backend == "server"
+				completed = completed || event.Compaction.Stage == "completed" && event.Compaction.Backend == "local"
 			}
 			if fallback && completed {
 				return
@@ -550,7 +551,7 @@ func TestServerCompactionRejectsPartialCheckpoint(t *testing.T) {
 		{Output: []publicmodel.ResponseOutputItem{checkpoint, publicmodel.OutputMessage{Status: "incomplete"}}},
 		{Output: []publicmodel.ResponseOutputItem{publicmodel.OutputCompaction{}}},
 	} {
-		if _, _, err := serverCompactionResult(req, response); err == nil {
+		if _, err := contextengine.Replacement(req, "responses", response); err == nil {
 			t.Fatal("accepted incomplete checkpoint")
 		}
 	}

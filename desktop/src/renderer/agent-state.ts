@@ -171,7 +171,8 @@ export function deriveAgentSnapshots(params: {
     contextWindowForProfile(models, leadModelProfile) ||
     0
   let leadUsedContext = 0
-  if (liveContext?.afterTokens && liveContext.afterTokens > 0) leadUsedContext = liveContext.afterTokens
+  const estimate = liveContext?.afterTokens ?? session?.contextEstimate
+  if (estimate && estimate > 0) leadUsedContext = estimate
   else if (latestLeadInput) leadUsedContext = (latestLeadInput.usage?.input_tokens ?? 0) > 0 ? (latestLeadInput.usage?.input_tokens ?? 0) : (latestLeadInput.estimated_input_tokens ?? 0)
   else if (leadTotals && leadTotals.requests === 1 && leadTotals.input > 0) leadUsedContext = leadTotals.input
   const leadContextPct = leadContextWindow > 0 ? Math.min(100, Math.round((leadUsedContext / leadContextWindow) * 100)) : 0
@@ -190,7 +191,7 @@ export function deriveAgentSnapshots(params: {
           ? 'queued'
           : 'idle',
     activity: taskIsRunning
-      ? (liveContext?.compacting ? 'Compacting' : 'Working')
+      ? (liveContext?.compactingSince !== undefined ? 'Compacting' : 'Working')
       : runtime.task.status === 'paused'
         ? 'Paused'
         : runtime.task.status === 'queued' || runtime.queue.length > 0

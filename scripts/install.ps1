@@ -28,7 +28,7 @@ if (-not (Test-Path -LiteralPath $configPath)) {
 		foreach ($legacyEntry in @('config.json', 'settings.db', 'logs', 'model-credentials')) {
 			$legacyTarget = Join-Path $legacyConfig $legacyEntry
 			if (Test-Path -LiteralPath $legacyTarget) {
-				throw "Legacy user data found at $legacyTarget; Lune now uses $configDirectory and legacy locations are not supported or migrated. Remove or archive $legacyConfig before installing."
+				throw "Legacy user data found at $legacyTarget; Lune now uses $configDirectory and legacy locations are not supported or migrated. Stop Lune, move $legacyConfig to a private backup, then reinstall and reconfigure models. Sign in again. Sessions are not migrated."
 			}
 		}
 	}

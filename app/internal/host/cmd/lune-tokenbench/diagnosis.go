@@ -91,7 +91,7 @@ func (t *trialTrace) recordInput(ctx context.Context, req model.ModelRequest) {
 	if t.recall && d.Main == 1 {
 		raw, _ := json.Marshal(req.Input)
 		text := string(raw)
-		d.RawHistory = strings.Contains(text, historyMarker+"094") && strings.Contains(text, historyMarker+"096")
+		d.RawHistory = hasFixtureHistory(text)
 		d.SummarySeen = strings.Contains(text, "Earlier conversation summary:")
 		for _, part := range strings.Split(retentionFacts, "|") {
 			if strings.Contains(text, part) {
@@ -386,4 +386,8 @@ func diagnosePair(a, b benchmarkReport, out io.Writer) error {
 		}
 	}
 	return errors.Join(invalid...)
+}
+
+func hasFixtureHistory(text string) bool {
+	return strings.Contains(text, historyMarker+"094") && strings.Contains(text, historyMarker+"096")
 }

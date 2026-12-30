@@ -10,7 +10,7 @@ import { providerOriginsDiffer } from '../src/shared/provider-origin.ts'
 import {
   applyUsageEvent,
   deriveSessionUsageMetrics,
-  formatTokenCount, formatCachedInput,
+  formatTokenCount, formatCachedInput, compactionElapsed, compactionSize,
 } from '../src/renderer/usage-metrics.ts'
 import {
   loadLastSessionSettings,
@@ -48,6 +48,12 @@ test('readLimitedResponseBody cancels a response when streamed bytes exceed the 
   })
   await assert.rejects(() => readLimitedResponseBody(new Response(body), 4), /response is too large/)
   assert.equal(cancelled, true)
+})
+
+test('compaction marks opaque checkpoint estimates and omits unavailable counts', () => {
+  assert.equal(compactionSize('server', 12000, 320), '12K → ~320')
+  assert.equal(compactionSize('local', 12000, 320), '12K → 320')
+  assert.equal(compactionSize('server', 12000), '')
 })
 
 test('formatTokenCount handles 0, raw integers, K, M boundary, and rounding', () => {
@@ -174,11 +180,18 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
   assert.equal(leadMetrics.contextPct, 41)
   assert.equal(afterLead.usageRequests.at(-1)?.model, 'alpha-v1')
 
+  const progress = deriveSessionUsageMetrics({ session: afterLead, runtime, liveContext: { compactingSince: 1000 } })
+  assert.equal(progress.compactingSince, 1000)
+  assert.equal(compactionElapsed(1000, 950), '0s')
+  assert.equal(compactionElapsed(1000, 8100), '7s')
+  assert.equal(compactionElapsed(1000, 66000), '1m 5s')
+  assert.equal(compactionElapsed(1000, 3601000), '1h')
   const compacted = deriveSessionUsageMetrics({
     session: afterLead,
     runtime,
-    liveContext: { compacting: false, afterTokens: 24_000 },
+    liveContext: { afterTokens: 24_000 },
   })
+  assert.equal(compacted.compactingSince, undefined)
   assert.equal(compacted.usedContext, 24_000)
   assert.equal(compacted.contextPct, 12)
 
@@ -986,4 +999,18 @@ test('role budgets are independent of prior requests and the single model', () =
   assert.equal(read({ max_output_tokens: 2048 }).outputLimit, 2048)
   assert.equal(read({}, { contextWindow: 32000 }).contextWindow, 32000)
   assert.equal(read(undefined).outputLimit, 32000)
+})
+
+test('reopening a compacted session keeps its estimate until a new main measurement', () => {
+  const runtime = { task: {}, queue: [] }
+  let session = { settings: {}, contextEstimate: 26401, sessionUsage: { requests: 2 }, usageRequests: [
+    { request: 1, agent_id: 'lead', purpose: 'main', usage: { input_tokens: 115722 } },
+    { request: 2, agent_id: 'lead', purpose: 'compaction', usage: { input_tokens: 91796 } },
+  ] }
+  const used = () => deriveSessionUsageMetrics({ session, runtime }).usedContext
+  assert.equal(used(), 26401)
+  session = applyUsageEvent(session, projectedUsage(3, 210000, 900, 0, 0, { agentId: 'worker', usagePurpose: 'subagent', usage: { input_tokens: 1000 } }))
+  assert.equal(used(), 26401)
+  session = applyUsageEvent(session, projectedUsage(4, 239517, 1100, 0, 0, { agentId: 'lead', usagePurpose: 'main', usage: { input_tokens: 29517 } }))
+  assert.equal(used(), 29517)
 })

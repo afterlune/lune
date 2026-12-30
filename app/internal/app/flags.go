@@ -9,11 +9,9 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/release"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 )
-
-// AppVersion represents the current application release version.
-const AppVersion = "v0.1.0"
 
 // CLIFlags contains parsed command-line flags and prompt parameters.
 type CLIFlags struct {
@@ -294,10 +292,10 @@ Execution Modes:
     cat prompt.txt | lune                    Read prompt from stdin, execute and stream output
     lune "prompt..." > output.md             Stream response to redirected file (status to stderr)
 
-`, AppVersion, slashcmd.PermissionModeUsage())
+`, release.Tag(), slashcmd.PermissionModeUsage())
 }
 
 // PrintVersion outputs the application version and architecture to w.
 func PrintVersion(w io.Writer) {
-	fmt.Fprintf(w, "lune %s (%s/%s)\n", AppVersion, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(w, "lune %s (%s/%s)\n", release.Tag(), runtime.GOOS, runtime.GOARCH)
 }

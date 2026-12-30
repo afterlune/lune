@@ -116,7 +116,7 @@ func (c Config) ValidateStructure() error {
 // ValidateProtocol checks the requested features against one bound protocol.
 func (c Config) ValidateProtocol(providerName string, caps ProtocolCapabilities) error {
 	provider := c.Providers[providerName]
-	if provider.ServerCompaction && !caps.ServerCompaction {
+	if provider.ServerCompaction && !caps.Compaction.Available() {
 		return fmt.Errorf("provider %q enables serverCompaction but its bound provider does not support server compaction", providerName)
 	}
 	for name, profile := range c.Profiles {

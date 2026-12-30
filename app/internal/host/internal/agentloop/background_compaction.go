@@ -48,7 +48,7 @@ func (s *compactionScope) stop() {
 }
 
 func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req model.ModelRequest, threshold int64, server bool) {
-	if !state.AutoCompact || server || a.options.Compactor != nil ||
+	if !state.AutoCompact || server || state.Compaction.Available() || a.options.Compactor != nil ||
 		threshold <= 0 || req.Input == nil || state.Execution.TokenBudget > 0 || ctx.Err() != nil {
 		return
 	}

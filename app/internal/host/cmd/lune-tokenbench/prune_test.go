@@ -29,8 +29,8 @@ func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
 		return "", nil
 	}
 	result, err := (trialCompactor{true}).Compact(t.Context(), opts)
-	if err != nil || !result.Compacted || result.Mode != "prune" || result.After > result.Before/2 || len(result.Items) != len(request.Input.Items) {
-		t.Fatal(result.Mode, err)
+	if err != nil || !result.Compacted || result.Strategy != "prune" || result.After > result.Before/2 || len(result.Items) != len(request.Input.Items) {
+		t.Fatal(result.Strategy, err)
 	}
 	for i, item := range result.Items {
 		if i != 2 {
@@ -119,7 +119,7 @@ func TestRevisedFeeNeedsCurrentEvidence(t *testing.T) {
 			return "", nil
 		},
 	})
-	if err != nil || result.Mode != "prune" {
+	if err != nil || result.Strategy != "prune" {
 		t.Fatal("fixture did not trigger pruning", err)
 	}
 	replay := scenarioReplay{scenario: task}

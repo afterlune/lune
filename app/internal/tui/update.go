@@ -43,6 +43,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m, command
 	}
 	wasRestoring := m.run.restoringSession
+	wasCompacting := m.usage.compacting
 	wasSelecting := m.input.selecting || m.input.composerSelecting || m.input.workingSelecting
 	defer func() {
 		if current, ok := updated.(*tuiModel); ok {
@@ -57,7 +58,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			_, ticking := msg.(tickMsg)
 			current.syncSpinner(ticking)
-			if wasRestoring && !current.run.restoringSession && current.run.processing {
+			if (wasRestoring && !current.run.restoringSession && current.run.processing) ||
+				(!wasCompacting && current.usage.compacting && !current.run.processing) {
 				cmd = tea.Batch(cmd, tickClock())
 			}
 			current.syncTerminalTitle()
@@ -305,7 +307,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m, nil
 
 	case tickMsg:
-		if m.run.processing || (m.activeRecovery != nil && !m.activeRecovery.RetryNotBefore.IsZero()) {
+		if m.showWorkingBand() || (m.activeRecovery != nil && !m.activeRecovery.RetryNotBefore.IsZero()) {
 			m.view.invalidateLive()
 			if m.layoutReady {
 				m.updateLayout()
@@ -536,15 +538,21 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if (msg.sessionID != "" && msg.sessionID != m.sessionID) || !m.matchesBinding(msg.bindingGeneration) {
 			return m, nil
 		}
+		started := m.usage.compactionStartedAt
+		if !m.run.compactInFlight {
+			started = time.Time{}
+		}
 		m.run.compactInFlight = false
+		m.view.invalidateLive()
 		m.run.compactionQuitRequested = false
 		m.usage.resetCompaction()
 		switch {
 		case msg.err != nil:
 			m.finishSystemEntry(msg.entryID, "Compact failed: "+model.CompactionFailureReason(msg.err)+".")
-		case msg.result.Compacted && msg.result.Turns > 0:
+		case msg.result.Compacted:
 			m.usage.applyCompactResult(msg.result.After)
-			m.finishSystemEntry(msg.entryID, formatManualCompactionResult(msg.result))
+			m.restoreCompactedMetrics(msg.result.After)
+			m.finishSystemEntry(msg.entryID, formatManualCompactionResult(msg.result, started))
 		default:
 			m.finishSystemEntry(msg.entryID, "Nothing to compact")
 		}

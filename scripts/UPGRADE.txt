@@ -1,0 +1,15 @@
+## Upgrading from v0.1.1
+
+Finish active work and stop Lune, including its local service. Back up your
+workspaces and move the old Lune data directory to a safe backup location
+before rerunning the installer. Keep the backup private.
+
+- Linux: `$XDG_CONFIG_HOME/lune` (default `~/.config/lune`)
+- macOS: `~/Library/Application Support/lune`
+- Windows: `%APPDATA%\lune`
+- Legacy Web host, if present: `~/.local/share/lune/web-host`
+
+The installer creates a fresh configuration under `~/.lune` if missing.
+Configure your models and sign in again. Old settings, credentials and
+sessions are not migrated. Do not copy old databases into the new layout.
+Keep the previous binaries with the backup if you need to reopen old sessions.

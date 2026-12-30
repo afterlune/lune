@@ -56,11 +56,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 		AcknowledgeSteeringInputs: func(ctx context.Context, executionID string, inputs []agentloop.SteeringInput) ([]agentloop.SteeringInput, error) {
 			return c.acknowledgeSteeringInputs(ctx, taskState.SessionID, executionID, inputs)
 		},
-		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
-		LocalCompactionOnly: func(provider string) bool {
-			cfg, _ := snap.models.ProviderConfig(provider)
-			return cfg.LocalCompactionOnly
-		},
+		Protocol: providerConfig.Protocol, Compaction: providerConfig.Compaction,
 		Media:            profile.MediaSupport(providerConfig.ExtendedAudio),
 		AttachmentLimits: snap.attachmentLimits.Resolved(),
 		Execution:        agentloop.ExecutionOptions(taskState.Execution),
@@ -97,7 +93,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 		},
 		CompactionObserver: func(event agentloop.ContextCompactionEvent) {
 			details := &ContextCompactionDetails{
-				Stage: event.Stage, Mode: event.Mode, Reason: event.Reason, Strategy: event.Strategy,
+				Stage: event.Stage, Backend: event.Backend, Reason: event.Reason, Strategy: event.Strategy,
 				BeforeTokens: event.BeforeTokens, AfterTokens: event.AfterTokens, Threshold: event.Threshold,
 				Turns: event.Turns, Err: errorString(event.Error),
 			}

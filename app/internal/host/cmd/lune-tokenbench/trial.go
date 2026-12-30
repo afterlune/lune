@@ -28,7 +28,7 @@ func (p trialCompactor) Compact(ctx context.Context, in core.ContextCompactionRe
 				if err := ctx.Err(); err != nil {
 					return core.CompactionResult{}, err
 				}
-				return core.CompactionResult{Items: items, Turns: plan.Turns, Before: before, After: after, Threshold: threshold, Backend: "local", Mode: "prune", Compacted: true}, nil
+				return core.CompactionResult{Items: items, Turns: plan.Turns, Before: before, After: after, Threshold: threshold, Backend: "local", Strategy: "prune", Compacted: true}, nil
 			}
 		}
 	}

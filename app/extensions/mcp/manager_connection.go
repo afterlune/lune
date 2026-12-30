@@ -10,6 +10,7 @@ import (
 	"time"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/release"
 )
 
 func (manager *Manager) connectServer(ctx context.Context, name string, force bool) error {
@@ -164,7 +165,7 @@ func (manager *Manager) initializeServer(ctx context.Context, serverName string,
 		"capabilities": map[string]any{
 			"elicitation": map[string]any{"form": map[string]any{}, "url": map[string]any{}},
 		},
-		"clientInfo": clientInfo{Name: "Lune", Version: "0.1.0"},
+		"clientInfo": clientInfo{Name: "Lune", Version: release.Version()},
 	}
 	data, err := instance.client.Request(ctx, "initialize", params, "", nil)
 	if err != nil {
