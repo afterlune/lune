@@ -144,7 +144,10 @@ def exercise(binary, root, server):
             tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "--session", paused)
             visible("Select fixture color")
             tmux("send-keys", "Enter")
+            # The answer can stream before the turn settles. Commands sent
+            # while busy may be submitted as follow-up input instead.
             visible(reply)
+            wait(lambda: "Esc interrupt" not in tmux("capture-pane", "-p"))
             final = Model.requests[-1]
             if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
                 raise RuntimeError("empty output was not preserved")
@@ -155,7 +158,7 @@ def exercise(binary, root, server):
             tmux("resize-window", "-x", "84", "-y", "24")
             visible(reply)
             send("/model alternate")
-            visible("alternate")
+            visible("Model · alternate")
             send("/new")
             wait(lambda: reply not in tmux("capture-pane", "-p"))
             visible("alternate")
