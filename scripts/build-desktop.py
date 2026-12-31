@@ -60,6 +60,17 @@ def build_resources(stage, target, go_env, mygo, engram, version):
         shutil.copyfile(source, licenses / (name + ".txt"))
 
 
+def verify_desktop_files(root):
+    # Resource directories are copied into installers. Keep browser runtimes
+    # and frontend assets out even if they were produced by a previous build.
+    for path in root.rglob("*"):
+        name = path.name.lower()
+        if (name in {"node_modules", "webdist", "node", "node.exe", "libcef.dll", "chrome_elf.dll"}
+                or name.startswith(("electron", "webview2", "msedgewebview2", "libwebkit", "chromium"))
+                or path.suffix.lower() in {".asar", ".js", ".mjs", ".cjs", ".html", ".htm", ".css", ".wasm"}):
+            raise RuntimeError(f"Unexpected browser asset in desktop: {path.relative_to(root)}")
+
+
 def verify_executable(path, target, native=False):
     if not path.is_file():
         raise RuntimeError(f"Missing executable {path}")
@@ -68,6 +79,9 @@ def verify_executable(path, target, native=False):
     if target != f'{props["GOOS"]}-{props["GOARCH"]}' or props["CGO_ENABLED"] != "0":
         raise RuntimeError(f"Unexpected target for {path}")
     if native:
+        for dep in info.get("Deps", []):
+            if any(word in dep["Path"].lower() for word in ("webview", "webkit", "electron", "chromium")):
+                raise RuntimeError(f"Desktop linked a browser module: {dep['Path']}")
         tags = set(props.get("-tags", "").split(","))
         if not {"mygo_nowebview", "mygo_nodownload", "mygo_noinspector"} <= tags:
             raise RuntimeError("Desktop must have no WebView, inspector or runtime downloads")
@@ -82,6 +96,7 @@ def inspect(out, target, mygo):
     else:
         exe = out / ("Lune.exe" if suffix else "lune-desktop")
         assets = out
+    verify_desktop_files(out)
     verify_executable(exe, target, True)
     for name in [Path(p).name for p in HELPERS] + ["engram"]:
         verify_executable(assets / "bin" / (name + suffix), target)
@@ -115,6 +130,9 @@ def main():
     host = "-".join(go("env", "GOHOSTOS", "GOHOSTARCH", env=env, capture=True).split())
     if args.test and args.targets != [host]:
         parser.error(f"--test requires the native target {host}")
+    if json.loads((DESKTOP / "mygo.json").read_text())["linux"].get("webview") is not False:
+        parser.error("Desktop must disable the WebView backend")
+    verify_desktop_files(DESKTOP / "resources")
     dest = args.output.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     mygo, engram, version = tool_sources(env)

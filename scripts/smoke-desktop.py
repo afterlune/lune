@@ -17,6 +17,7 @@ import threading
 import time
 
 fixture = runpy.run_path(str(Path(__file__).with_name("smoke-lune.py")))
+verify_desktop_files = runpy.run_path(str(Path(__file__).with_name("build-desktop.py")))["verify_desktop_files"]
 linux = sys.platform == "linux"
 windows = sys.platform == "win32"
 
@@ -261,6 +262,7 @@ def main():
             dmg, = out.glob("*.dmg")
             subprocess.run(["hdiutil", "verify", dmg], check=True)
             core, packages = app / "Contents/Resources/bin/lune-core", [app / "Contents/MacOS/Lune"]
+        verify_desktop_files(core.parent.parent)
         for num, path in enumerate(packages):
             home = root / str(num)
             project = home / "Smoke workspace"
@@ -273,6 +275,7 @@ def main():
             if path.suffix == ".AppImage" and not opts.mount:
                 env.update(APPIMAGE=str(path), APPDIR=str(root / "squashfs-root"))
                 subprocess.run([path, "--appimage-extract"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
+                verify_desktop_files(root / "squashfs-root")
                 path = root / "squashfs-root/AppRun"
             Model.run_after_close = linux and num == 1
             Model.requests = []
