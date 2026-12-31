@@ -1,4 +1,12 @@
 {
+  "The provider may already have billed this request.": "服务商可能已对本次请求计费。",
+  "Model recovery": "模型恢复",
+  "Persistent retries may incur repeated charges.": "持续重试可能导致重复计费。",
+  "Inherit": "继承",
+  "Automatic retry": "自动重试",
+  "Retrying in": "下次重试倒计时",
+  "Pause retries": "暂停重试",
+  "Retry now": "立即重试",
   "Above compaction target": "未达到压缩目标",
   "Server compaction": "服务端压缩",
   "Local compaction": "本地压缩",

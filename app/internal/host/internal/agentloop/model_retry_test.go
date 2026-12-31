@@ -142,3 +142,52 @@ func TestModelRetryCompactionUsesSharedPolicy(t *testing.T) {
 		t.Fatalf("manual compaction calls=%d error=%v", r.calls, err)
 	}
 }
+
+func TestDurableRetryLimits(t *testing.T) {
+	for _, tc := range []struct {
+		mode            string
+		unsent          bool
+		prior, attempts int
+		automatic       bool
+	}{
+		{"safe", false, 0, 1, false}, {"auto", false, 0, 3, false}, {"auto", false, 2, 1, false},
+		{"safe", true, 0, 3, true}, {"auto", true, 8, 1, true}, {"persistent", false, 8, 1, true}, {"off", false, 0, 3, false},
+	} {
+		a, _ := retryTestAgent()
+		r := &retryRequester{failures: 9, err: &model.RequestError{Category: model.ErrorTimeout, Unsent: tc.unsent}}
+		s := State{Execution: ExecutionOptions{Recovery: tc.mode}, RetryAttempts: tc.prior}
+		if !tc.unsent {
+			s.RetryUncertain = tc.prior
+		}
+		_, err := a.sendModel(t.Context(), s, r, model.ModelRequest{}, nil)
+		var failure *attemptFailure
+		if !errors.As(err, &failure) || failure.failure.Automatic != tc.automatic || r.calls != tc.attempts {
+			t.Errorf("%+v calls=%d failure=%+v", tc, r.calls, failure)
+		}
+	}
+}
+
+func TestDayOfflineKeepsWaiting(t *testing.T) {
+	a, _ := retryTestAgent()
+	now := time.Now()
+	a.options.retry.now = func() time.Time { return now }
+	r := &retryRequester{failures: 1000, err: &model.RequestError{Category: model.ErrorNetwork, Unsent: true}}
+	s := State{Execution: ExecutionOptions{Recovery: "auto"}, RetryAttempts: 3}
+	for end := now.Add(24 * time.Hour); now.Before(end); {
+		_, err := a.sendModel(t.Context(), s, r, model.ModelRequest{}, nil)
+		var failure *attemptFailure
+		if !errors.As(err, &failure) || !failure.failure.Automatic || failure.failure.Uncertain != 0 {
+			t.Fatal("unexpected pause", err)
+		}
+		next := failure.failure.RetryNotBefore
+		if delta := next.Sub(now); delta < 5*time.Second || delta > 5*time.Minute {
+			t.Fatal("invalid backoff", delta)
+		}
+		now = next
+		s.RetryAttempts = failure.failure.Attempts
+	}
+	r.failures = 0
+	if _, err := a.sendModel(t.Context(), s, r, model.ModelRequest{}, nil); err != nil {
+		t.Fatal(err)
+	}
+}

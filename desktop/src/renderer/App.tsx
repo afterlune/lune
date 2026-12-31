@@ -901,7 +901,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setHarnessOpen(true)
     }
   }, [managed?.focusFilesToken, managed?.active])
-  const workspaceActivity: WorkspaceActivity = pending.length ? 'Needs attention'
+  const workspaceActivity: WorkspaceActivity = runtime.task.retrying ? 'Automatic retry' : pending.length ? 'Needs attention'
     : taskIsRunning ? 'Running' : taskIsPaused ? 'Paused' : taskIsQueued || runtime.queue.length ? 'Queued' : ''
   useEffect(() => { if (report) report(workspaceId, workspaceActivity) }, [report, workspaceId, workspaceActivity])
   useEffect(() => {
@@ -1445,7 +1445,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         })
       } else if (event.kind === 'model_retry' || event.kind === 'model_recovery_required') {
         if (event.modelFailure) setModelFailure(event.modelFailure)
-        if (event.kind === 'model_recovery_required') void refreshAll()
+        if (event.kind === 'model_recovery_required') {
+          if (event.modelFailure?.automatic) streamStore.clear()
+          void refreshAll()
+        }
       } else if (event.kind === 'model_recovery_resumed') {
         setModelFailure(null)
       } else if (event.kind === 'mcp_override_changed' && event.mcpOverride) {
@@ -1810,7 +1813,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (streamBlocked || composerBusy || composer.snapshot().sending) return
     let text = (options?.textOverride !== undefined ? options.textOverride : draft).trim()
     let forcePlan = Boolean(options?.forcePlanMode)
-    let steerMode = steer
+    let steerMode = steer && !runtime.task.retrying
     let restoreDraft = options?.restoreDraftOnError
     if (!client || activeSession?.id !== activeSessionId || !activeSessionId || (!text && !attachments.length) || working || connectionStatus !== 'connected') return
     if (options?.textOverride === undefined) {
@@ -2072,12 +2075,25 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     finally { setWorking(false) }
   }
 
+  const pauseRecovery = async () => {
+    if (streamBlocked || !client || !activeSessionId || !runtime.task.executionId) return
+    setWorking(true)
+    try {
+      await client.request('turn.pauseRecovery', { sessionId: activeSessionId, executionId: runtime.task.executionId })
+      await refreshSessionData(client, activeSessionId)
+    } catch (error) { setActionError(errorMessage(error)) }
+    finally { setWorking(false) }
+  }
+
+  const retryRequest = pending.find(item => item.kind === 'model_recovery')?.modelRecovery
+  const [retryChoice, setRetryChoice] = useState({ callId: '', mode: '' })
+  const retryMode = retryChoice.callId === retryRequest?.callId ? retryChoice.mode : ''
   const resumeRun = async () => {
     if (streamBlocked) return
     if (!client || !activeSessionId) return
     setWorking(true)
     try {
-      await client.request('turn.recover', { sessionId: activeSessionId })
+      await client.request('turn.recover', { sessionId: activeSessionId, executionId: retryRequest?.executionId, callId: retryRequest?.callId, recovery: retryMode || undefined })
       await refreshSessionData(client, activeSessionId)
     } catch (error) { setActionError(errorMessage(error)) }
     finally { setWorking(false) }
@@ -2105,7 +2121,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const changeModel = async (profile: string) => changeSettings({ modelProfile: profile })
-  const changeSettings = (settings: Pick<Partial<SessionSummary['settings']>, 'modelProfile' | 'reasoningEffort' | 'permissionMode'>) => {
+  const changeSettings = (settings: Pick<Partial<SessionSummary['settings']>, 'modelProfile' | 'reasoningEffort' | 'permissionMode' | 'recovery'>) => {
     const id = activeSessionIdRef.current || activeSessionId
     if (!client || !id || activeSessionRef.current?.id !== id) return false
     const remote = remotePreferenceKey()
@@ -3033,6 +3049,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [uiPreferences])
   useEffect(() => {
     const retryAt = modelFailure?.retry_not_before ? Date.parse(modelFailure.retry_not_before) : NaN
+    setRecoveryClock(Date.now())
     if (!Number.isFinite(retryAt) || retryAt <= Date.now()) return
     const timer = window.setInterval(() => {
       const now = Date.now()
@@ -4384,6 +4401,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                           </button>
                         )
                       })}
+                      {activeSession && <label className="flex flex-col gap-1 px-2 py-2 text-xs">
+                        {t('Model recovery')}
+                        <select disabled={savingSettings || streamBlocked} value={activeSession.settings.recovery ?? ''} onChange={e => void changeSettings({ recovery: e.target.value })}>
+                          <option value="">{t('Inherit')} ({activeSession.recoveryDefault ?? 'auto'} · {activeSession.recoverySource ?? 'default'})</option>
+                          {['off','safe','auto','persistent'].map(mode => <option key={mode}>{mode}</option>)}
+                        </select>
+                        {runtime.task.execution?.recovery && <small>{t('Model recovery')} · {runtime.task.execution.recovery} ({runtime.task.execution.recovery_source})</small>}
+                        <small>{t('Persistent retries may incur repeated charges.')}</small>
+                      </label>}
                     </div>
                   </div>
                 )}
@@ -4831,7 +4857,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     <div className={cn('model-recovery-card', pendingCardCls)}>
                       <div className={pendingHeadingCls}>
                         <div className={pendingIconCls}><RefreshCw size={16} /></div>
-                        <div className="flex flex-col text-[13px]"><strong className="text-ink">{t('Model request paused')}</strong><span className="text-ink-secondary">{t('The saved task can resume after the retry delay.')}</span></div>
+                        <div className="flex flex-col text-[13px]"><strong className="text-ink">{modelFailure.automatic ? t('Automatic retry') : t('Model request paused')} {modelFailure.mode} {modelFailure.source}</strong><span className="text-ink-secondary">{modelFailure.uncertain ? t('The provider may already have billed this request.') : t('The saved task can resume after the retry delay.')}</span></div>
                       </div>
                       <p className="pending-reason m-0 text-[13px] text-ink-secondary">
                         {t(modelFailure.category)}
@@ -4840,12 +4866,18 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         {modelFailure.attempts ? ` · ${t('Attempts')}: ${modelFailure.attempts}` : ''}
                       </p>
                       {Number.isFinite(Date.parse(modelFailure.retry_not_before || '')) && recoveryClock < Date.parse(modelFailure.retry_not_before || '')
-                        ? <p className="retry-countdown m-0 font-mono text-[12px] text-ink-muted">{t('Retry available in')} {Math.ceil((Date.parse(modelFailure.retry_not_before || '') - recoveryClock) / 1000)}s</p>
+                        ? <p className="retry-countdown m-0 font-mono text-[12px] text-ink-muted">{modelFailure.automatic ? t('Retrying in') : t('Retry available in')} {Math.ceil((Date.parse(modelFailure.retry_not_before || '') - recoveryClock) / 1000)}s</p>
                         : <p className="retry-countdown m-0 font-mono text-[12px] text-ink-muted">{t('Retry is available now.')}</p>}
                       <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
                         <button className={btnPlainDanger} disabled={streamBlocked || working} onClick={() => void discardPaused()}>{t('Discard')}</button>
                         <button className={btnSecondary} disabled={working} onClick={() => { setSettingsTab('models'); setSettingsOpen(true) }}>{t('Open model settings')}</button>
-                        <button className={btnPrimaryCompact} disabled={streamBlocked || working || (Number.isFinite(Date.parse(modelFailure.retry_not_before || '')) && recoveryClock < Date.parse(modelFailure.retry_not_before || ''))} onClick={() => void resumeRun()}><RefreshCw size={14} />{t('Resume run')}</button>
+                        {retryRequest?.callId && <select aria-label={t('Model recovery')} title={t('Persistent retries may incur repeated charges.')} value={retryMode} onChange={e => setRetryChoice({ callId: retryRequest.callId!, mode: e.target.value })}>
+                          <option value="">{t('Model recovery')} · {modelFailure.mode ?? 'off'}</option>
+                          {['off','safe','auto','persistent'].map(mode => <option key={mode}>{mode}</option>)}
+                        </select>}
+                        {retryMode==='persistent' && <small>{t('Persistent retries may incur repeated charges.')}</small>}
+                        {modelFailure.automatic && <button className={btnSecondary} disabled={streamBlocked || working} onClick={() => void pauseRecovery()}>{t('Pause retries')}</button>}
+                        <button className={btnPrimaryCompact} disabled={streamBlocked || working || recoveryClock < Date.parse((modelFailure.automatic ? modelFailure.server_until : modelFailure.retry_not_before) || '')} onClick={() => void resumeRun()}><RefreshCw size={14} />{modelFailure.automatic ? t('Retry now') : t('Resume run')}</button>
                       </div>
                     </div>
                   )}

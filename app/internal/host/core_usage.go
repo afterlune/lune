@@ -48,6 +48,7 @@ const (
 )
 
 type UsageRecord struct {
+	Unsent               bool             `json:"unsent,omitempty"`
 	MaxOutputTokens      int64            `json:"max_output_tokens,omitempty"`
 	ReasoningEffort      string           `json:"reasoning_effort,omitempty"`
 	Prefix               cachewire.Prefix `json:"prefix,omitzero"`
@@ -279,6 +280,7 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 		}}
 	if reservationID != 0 {
 		write.ReservationID, write.ActualTokens = reservationID, record.Usage.TotalTokens
+		write.Unsent = record.Unsent
 	}
 	if err := store.CommitUsage(ctx, id, workspace, write); err != nil {
 		return GenerationMetrics{}, err
@@ -299,7 +301,7 @@ func (totals *UsageTotals) AddRequest(record UsageRecord) {
 	totals.Requests++
 	totals.EstimatedInput += record.EstimatedInputTokens
 	if !record.Available {
-		if record.Failed {
+		if record.Failed && !record.Unsent {
 			totals.Unconfirmed++
 		}
 		return

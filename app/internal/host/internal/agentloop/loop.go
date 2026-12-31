@@ -128,11 +128,16 @@ func (a *Agent) applyReply(ctx context.Context, cp *Checkpoint, data []byte) err
 		}
 		s.ApprovalDecision = answer.Decision
 	case ModelRecoveryContinuation:
-		if s.ModelFailure == nil || time.Now().Before(s.ModelFailure.RetryNotBefore) {
+		if s.ModelFailure == nil || time.Now().Before(s.ModelFailure.ServerUntil) || !s.ModelFailure.Automatic && time.Now().Before(s.ModelFailure.RetryNotBefore) {
 			return errors.New("model retry is not ready")
 		}
 		if a.options.ModelObserver != nil {
 			a.options.ModelObserver(*s, "resumed", *s.ModelFailure)
+		}
+		if s.ModelFailure.Automatic {
+			s.RetryAttempts, s.RetryUncertain = s.ModelFailure.Attempts, s.ModelFailure.Uncertain
+		} else {
+			s.RetryAttempts, s.RetryUncertain = 0, 0
 		}
 		s.ModelFailure = nil
 	case ExternalWaitContinuation:

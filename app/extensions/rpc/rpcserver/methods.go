@@ -26,6 +26,8 @@ type helloParams struct {
 }
 
 type sessionSummary struct {
+	RecoverySource     string                         `json:"recoverySource,omitempty"`
+	RecoveryDefault    string                         `json:"recoveryDefault,omitempty"`
 	Roles              *subagent.OrchestratorSettings `json:"roles,omitempty"`
 	Notice             string                         `json:"notice,omitempty"`
 	ID                 string                         `json:"id"`
@@ -45,6 +47,7 @@ type sessionSummary struct {
 }
 
 type sessionSettings struct {
+	Recovery             string   `json:"recovery,omitempty"`
 	MaxOutputTokens      *int64   `json:"maxOutputTokens,omitempty"`
 	ModelProfile         string   `json:"modelProfile"`
 	ReasoningEffort      string   `json:"reasoningEffort,omitempty"`
@@ -58,6 +61,7 @@ type sessionSettings struct {
 // An omitted field leaves its owner untouched. Null clears an optional
 // context override; an empty reasoning effort explicitly selects Auto.
 type settingsChange struct {
+	Recovery             *string         `json:"recovery"`
 	ModelProfile         *string         `json:"modelProfile"`
 	ReasoningEffort      *string         `json:"reasoningEffort"`
 	PermissionMode       *string         `json:"permissionMode"`
@@ -69,6 +73,9 @@ type settingsChange struct {
 }
 
 func (p settingsChange) apply(s *core.SessionSettings) error {
+	if p.Recovery != nil {
+		s.Recovery = *p.Recovery
+	}
 	if p.ModelProfile != nil {
 		if err := subagent.SelectModel(s, *p.ModelProfile); err != nil {
 			return err
@@ -117,7 +124,7 @@ func summarizeSession(session core.Session) sessionSummary {
 		ID: session.ID, UpdatedAt: session.UpdatedAt, DataVersion: session.DataVersion,
 		Title: session.Title, Archived: session.Archived, RequiresRebind: session.RequiresRebind,
 		Analysis: session.Analysis,
-		Settings: sessionSettings{
+		Settings: sessionSettings{Recovery: session.Settings.Recovery,
 			ModelProfile: session.Settings.ModelProfile, ReasoningEffort: session.Settings.ReasoningEffort,
 			PermissionMode:  optionalString(session.Settings.PermissionMode),
 			MaxOutputTokens: session.Settings.MaxOutputTokens, ContextWindow: session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
@@ -509,15 +516,36 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			interrupted, err := runtime.Interrupt(c.ctx, params.ExecutionID)
 			return map[string]bool{"interrupted": interrupted}, err
 		})
-	case "turn.recover":
+	case "turn.pauseRecovery":
 		var params struct {
-			SessionID string                 `json:"sessionId"`
-			Execution *core.ExecutionOptions `json:"execution"`
+			SessionID   string `json:"sessionId"`
+			ExecutionID string `json:"executionId"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			err := runtime.PauseRecovery(c.ctx, params.ExecutionID)
+			return map[string]bool{"paused": err == nil}, err
+		})
+	case "turn.recover":
+		var params struct {
+			ExecutionID string                 `json:"executionId"`
+			CallID      string                 `json:"callId"`
+			Recovery    string                 `json:"recovery"`
+			SessionID   string                 `json:"sessionId"`
+			Execution   *core.ExecutionOptions `json:"execution"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			if params.ExecutionID != "" || params.CallID != "" || params.Recovery != "" {
+				if params.Execution != nil {
+					return nil, errors.New("cannot replace execution limits in a model retry")
+				}
+				return runtime.RetryModel(c.ctx, params.ExecutionID, params.CallID, params.Recovery, c.server.maxPermissionMode)
+			}
 			if params.Execution == nil {
 				return runtime.RecoverWithPermissionLimit(c.ctx, c.server.maxPermissionMode)
 			}

@@ -28,7 +28,7 @@ const allowedRuntimeMethods = new Set([
   'command.list', 'command.read', 'command.stop', 'command.resolve', 'command.stopMatching',
   'mcp.servers', 'mcp.enable', 'mcp.disable', 'mcp.listPrompts', 'mcp.getPrompt',
   'mcp.listResources', 'mcp.listResourceTemplates', 'mcp.readResource',
-  'model.list', 'turn.lookupSubmission', 'turn.submit', 'turn.interrupt', 'turn.recover', 'turn.discardPaused',
+  'model.list', 'turn.lookupSubmission', 'turn.submit', 'turn.interrupt', 'turn.recover', 'turn.pauseRecovery', 'turn.discardPaused',
   'permission.get',
   'turn.cancelQueued', 'turn.cancelWaiting', 'turn.pause', 'turn.cancelPending', 'turn.queuedInput', 'turn.replaceQueued', 'turn.implementPlan',
   'approval.resolve', 'question.resolve', 'question.saveDraft', 'interaction.resolve', 'toolRecovery.resolve',

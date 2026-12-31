@@ -46,6 +46,7 @@
     "defaultProfile": "deepseek-flash"
   },
   "runtime": {
+    "recovery": "auto",
     "permissions": {"normal": "workspace"},
     "maxParallelAgents": 4,
     "contextWindow": 0,

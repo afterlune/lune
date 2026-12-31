@@ -20,6 +20,9 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 	maxOutputTokens := setup.taskOptions.MaxOutputTokens
 	requester := &usageTrackingRequester{inner: client, modelName: profile.Model, maxOutputTokens: maxOutputTokens}
 	requester.observe = func(ctx context.Context, o usageObservation) {
+		if !o.failed && o.response != nil && o.response.Complete() {
+			c.modelReachable(setup.taskOptions.ModelBinding)
+		}
 		agentID := "lead"
 		state := taskState
 		childWindow := int64(0)

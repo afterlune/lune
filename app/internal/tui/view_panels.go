@@ -395,11 +395,22 @@ func renderRecoveryPanel(recovery *ActiveRecovery, width int) string {
 	th := activeTheme()
 	cardStyle := panelCardStyle(width)
 
+	if recovery.Automatic {
+		seconds := max(0, int(time.Until(recovery.RetryNotBefore).Round(time.Second)/time.Second))
+		controls := "R Retry now · P Pause · Esc Stop"
+		if time.Now().Before(recovery.ServerUntil) {
+			controls = "Provider cooldown · P Pause · Esc Stop"
+		}
+		return renderCardSurface(cardStyle, fmt.Sprintf("Retrying in %ds · %s (%s) · Attempt %d\n%s\n%s", seconds, recovery.Mode, recovery.Source, recovery.Attempts, terminaltext.Sanitize(recovery.Reason), controls))
+	}
 	var lines []string
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.WarningAmber)).
 		Render("Model request paused")
 	lines = append(lines, title)
 
+	if recovery.Uncertain > 0 {
+		lines = append(lines, fmt.Sprintf("%d requests may have been billed. Retry manually to continue.", recovery.Uncertain))
+	}
 	reason := recovery.Reason
 	if reason == "" {
 		reason = "Request interrupted or timed out"

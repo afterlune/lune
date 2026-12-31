@@ -48,6 +48,7 @@ type tuiModel struct {
 	boundContext      context.Context
 	boundCancel       context.CancelFunc
 	sessionTitle      string
+	recoveryMode      string
 	// pendingTitle holds a /title value chosen before the draft session exists.
 	pendingTitle                          string
 	currentModel                          string
@@ -206,6 +207,7 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 		m.permissionMode = core.PermissionMode(saved.Settings.PermissionMode)
 	}
 	m.pendingPermission = ""
+	m.recoveryMode = saved.Settings.Recovery
 	m.sessionTitle = saved.Title
 	if strings.TrimSpace(m.sessionTitle) == "" {
 		m.sessionTitle = deriveSessionTitleFromEntries(entries)
@@ -398,6 +400,7 @@ func (m *tuiModel) refreshMainContextWindow() {
 func (m *tuiModel) resetSessionState() {
 	m.rewindPreview = rewind.Preview{}
 	m.input.composer.Placeholder = ""
+	m.recoveryMode = ""
 	m.sessionTitle = ""
 	m.currentModel = ""
 	m.currentModelProfile = ""

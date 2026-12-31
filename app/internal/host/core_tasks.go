@@ -370,7 +370,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		trace.ID = rand.Text()
 	}
 	record := UsageRecord{
-		Prefix: o.prefix, Failed: o.failed,
+		Prefix: o.prefix, Failed: o.failed, Unsent: o.unsent,
 		TaskID: state.TaskID, ExecutionID: state.ExecutionID, AgentID: agentID,
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
 		ModelProfile: profile, Provider: provider, Model: o.modelName, Usage: value, Purpose: purpose,

@@ -49,7 +49,7 @@ func checkedUsage(snapshot storage.RecoverySnapshot) (json.RawMessage, error) {
 		return nil, err
 	}
 	// Failed requests can leave fully charged, unsettled reservations.
-	// A settled charge must always have corresponding measured usage.
+	// Only a confirmed unsent attempt can settle without measured usage.
 	for id, count := range snapshot.Reservations {
 		n, measured := 0, 0
 		var tokens int64
@@ -62,7 +62,10 @@ func checkedUsage(snapshot storage.RecoverySnapshot) (json.RawMessage, error) {
 			if err := json.Unmarshal(snapshot.Usage[i], &r); err != nil {
 				return nil, err
 			}
-			if r.Usage.TotalTokens > 0 {
+			if r.Unsent && (!r.Failed || r.Usage.TotalTokens != 0) {
+				return nil, errors.New("invalid unsent usage record")
+			}
+			if r.Usage.TotalTokens > 0 || r.Unsent {
 				measured++
 				tokens += r.Usage.TotalTokens
 			}

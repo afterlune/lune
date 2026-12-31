@@ -21,6 +21,18 @@ Base, reply = fixture["Model"], fixture["REPLY"]
 class Model(Base):
     title_observed = threading.Event()
 
+    def do_POST(self):
+        if len(self.requests) != 9:
+            return super().do_POST()
+        # Drop one stream after a visible delta, before response.completed.
+        self.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"uncommitted-draft"}\n\n')
+        self.wfile.flush()
+        self.close_connection = True
+
     def output(self, request):
         step = len(self.requests)
         if step == 1:
@@ -222,6 +234,22 @@ def exercise(binary, root, server):
             finally:
                 os.close(slave)
                 os.close(master)
+            send("/new")
+            title("Lune | workspace")
+            send("/recovery")
+            visible("Model recovery")
+            tmux("send-keys", "4")
+            visible("› 4. auto")
+            tmux("send-keys", "Enter")
+            visible("Recovery · auto")
+            send("recover interrupted stream")
+            visible("Retrying in")
+            if "uncommitted-draft" in tmux("capture-pane", "-p"):
+                raise RuntimeError("interrupted stream was not cleared")
+            visible(reply)
+            title("recover interrupted stream | workspace")
+            if len(Model.requests) != 11 or "uncommitted-draft" in json.dumps(Model.requests[-1]):
+                raise RuntimeError("retry reused a partial response or issued duplicate requests")
             send("/exit")
             wait(lambda: not tmux("list-sessions", check=False))
         finally:

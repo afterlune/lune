@@ -376,11 +376,11 @@ func (m *tuiModel) submitTurn(rawInput string) (tea.Model, tea.Cmd) {
 
 	autoPlan := planMode && m.orchestrator.Enabled && m.orchestrator.AutoExecute
 	m.run.submissionsInFlight++
-	if m.run.processing || m.run.hasInterruptedExecution() {
+	if m.autoRetrying() || m.run.processing || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an
 		// explicitly interrupted execution.
 		entryID := m.nextEntryID("queued")
-		steerInput := m.run.processing
+		steerInput := m.run.processing && !m.autoRetrying()
 		m.entries = append(m.entries, TranscriptEntry{
 			ID:            entryID,
 			Kind:          KindQueued,

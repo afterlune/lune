@@ -93,3 +93,49 @@ func TestCheckAndRepairUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsentBudgetSettlement(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			var s storage.SessionStore = memory.NewSessionStore()
+			if backend == "sqlite" {
+				db, err := session.Open(t.TempDir() + "/retry.db")
+				if err != nil {
+					t.Fatal(err)
+				}
+				s = db
+			}
+			defer s.Close()
+			data, _ := json.Marshal(Session{ID: "s", Workspace: "w", DataVersion: CurrentSessionDataVersion})
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetExecutionTokenBudget(ctx, "s", "e", 100); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"a", "b", "c"} {
+				r, ok, err := s.ReserveExecutionTokens(ctx, "e", 50, 50)
+				if err != nil || !ok {
+					t.Fatal("lost budget", id, err)
+				}
+				if _, err := saveUsage(ctx, s, "w", "s", UsageRecord{RequestID: id, ExecutionID: "e", Failed: true, Unsent: true}, r.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v, err := s.RecoverySnapshot(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckSession(v); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := s.ReserveExecutionTokens(ctx, "e", 50, 50); err != nil || !ok {
+				t.Fatal("budget unavailable", err)
+			}
+			if _, ok, err := s.ReserveExecutionTokens(ctx, "e", 1, 1); err != nil || ok {
+				t.Fatal("unknown costs were released", err)
+			}
+		})
+	}
+}

@@ -111,6 +111,7 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 	task := projectTask(id, data.Queue, current, taskCheckpoint{summary.State.ExecutionID, summary.Completed})
 	if task.Status != TaskRunning && task.ExecutionID != "" && task.ExecutionID == summary.State.ExecutionID && !summary.Completed {
 		frozen := summary.State.State
+		task.Execution = ExecutionOptions(frozen.Execution)
 		task.ModelProfile, task.Provider, task.Model = frozen.ModelProfile, frozen.Provider, frozen.Model
 		task.ReasoningEffort, task.ModelOverride = frozen.ReasoningEffort, frozen.ModelOverride
 		task.ContextWindow, task.MaxOutputTokens, task.ReserveOutputTokens = frozen.ContextWindow, frozen.MaxOutputTokens, frozen.ReserveOutputTokens
@@ -132,6 +133,13 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 		v.LastResult = &TurnResult{ExecutionID: data.LastExecutionID, Status: TaskStatus(data.LastStatus)}
 	}
 	v.Pending, err = c.projectPending(ctx, id, summary, data.Invocations, task.Status == TaskRunning)
+	if !task.Retrying {
+		for i := range v.Pending {
+			if rec := v.Pending[i].ModelRecovery; rec != nil {
+				rec.Failure.Automatic = false
+			}
+		}
+	}
 	if err != nil || !timeline {
 		return v, err
 	}

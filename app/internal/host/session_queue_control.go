@@ -183,6 +183,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (deleted boo
 	if err != nil {
 		return false, err
 	}
+	c.cancelRecoveryTimer(sessionID)
 	c.notifyEventHub(sessionID)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 	defer cancel()
@@ -224,7 +225,14 @@ func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executi
 		stored, _, err := runtime.GetTurnResult(context.Background(), executionID)
 		return stored, errors.Join(resultErr, err)
 	}
-	stored, err := runtime.WaitTurn(context.Background(), executionID)
+	waitCtx := context.Background()
+	if c.durableRecovery && cancelErr == nil {
+		waitCtx = ctx
+	}
+	stored, err := runtime.WaitTurn(waitCtx, executionID)
+	if err != nil && ctx.Err() != nil && c.durableRecovery {
+		_ = c.pauseRecovery(context.WithoutCancel(ctx), runtime.sessionID, executionID)
+	}
 	if err != nil {
 		return stored, err
 	}

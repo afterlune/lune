@@ -41,7 +41,7 @@ interface WorkspacesResponse {
 }
 interface Directories { path: string; parent: string; directories: string[]; recent: string[] }
 
-export type WorkspaceActivity = 'Needs attention' | 'Running' | 'Queued' | 'Paused' | ''
+export type WorkspaceActivity = 'Automatic retry' | 'Needs attention' | 'Running' | 'Queued' | 'Paused' | ''
 
 type SessionRequest = { workspaceId: string; sessionId: string | null }
 

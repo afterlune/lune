@@ -275,6 +275,10 @@ func (c *Core) prepareSessionTurn(saved Session, request TurnRequest) (storedTur
 		PermissionOverride: string(mode), PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),
 	}
+	if c.durableRecovery {
+		stored.Execution.Recovery = c.RecoveryMode(saved.Settings)
+		stored.Execution.RecoverySource = c.RecoverySource(saved.Settings)
+	}
 	return stored, nil
 }
 

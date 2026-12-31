@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -195,5 +197,209 @@ func TestModelMaxAttemptsSettings(t *testing.T) {
 	}
 	if got := mergeExecutionOptions(defaults, ExecutionOptions{}); got.TokenBudget != 500 {
 		t.Fatalf("host token budget default = %d, want 500", got.TokenBudget)
+	}
+}
+
+func TestAutomaticModelRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	provider := &faultHostProvider{failAt: 1, streamPartial: true, inner: &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("recovered"), hostTextResponse("next")}}}
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	cfg.DurableRecovery = true
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "recover")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, err := rt.ControlView(ctx)
+	if err != nil || !v.State.Task.Retrying {
+		t.Fatalf("no retry: %+v %v", v.State, err)
+	}
+	if _, ok, err := rt.GetTurnResult(ctx, sub.ExecutionID); ok || err != nil {
+		t.Fatal("early receipt", err)
+	}
+	next, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "next")}, QueueInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{sub.ExecutionID, next.ExecutionID} {
+		res, err := rt.WaitTurn(ctx, id)
+		if err != nil || res.Status != TaskCompleted {
+			t.Fatalf("turn %s %+v %v", id, res, err)
+		}
+	}
+}
+
+func TestRetrySQLiteRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	provider := &faultHostProvider{failAt: 1, streamPartial: true, inner: &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("done")}}}
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	cfg.DurableRecovery = true
+	open := func() (*Core, func()) {
+		db, err := session.Open(filepath.Join(cfg.StateDir, "sessions.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.SessionStore = db
+		c, err := newTestCore(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, func() {
+			if err := c.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
+		}
+	}
+	c, closeHost := open()
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := c.SubmitTurn(ctx, s.ID, TurnRequest{Input: mustSettingsTaskInput(t, "restart")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	closeHost()
+	c, closeHost = open()
+	defer closeHost()
+	snapshots, err := c.ListSessionTaskSnapshots(ctx)
+	if err != nil || len(snapshots) != 1 || !snapshots[0].Retrying {
+		t.Fatalf("missing retry after restart %+v %v", snapshots, err)
+	}
+	if err = c.RestorePendingWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	res, err := rt.WaitTurn(ctx, sub.ExecutionID)
+	if err != nil || res.Status != TaskCompleted {
+		t.Fatalf("restarted result=%+v error=%v", res, err)
+	}
+}
+
+func TestPauseAutomaticRetry(t *testing.T) {
+	ctx := t.Context()
+	provider := &faultHostProvider{failAt: 1, streamPartial: true, retryAfter: time.Hour}
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	cfg.DurableRecovery = true
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "wait")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rt.Recover(ctx); !errors.Is(err, ErrModelRetryNotReady) {
+		t.Fatal("ignored server cooldown", err)
+	}
+	if err = rt.PauseRecovery(ctx, sub.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = c.recoverSession(ctx, s.ID, recoveryOptions{automatic: true}); err == nil {
+		t.Fatal("stale wakeup")
+	}
+	v, err := rt.ControlView(ctx)
+	if err != nil || v.State.Task.Retrying || len(v.Pending) != 1 || v.Pending[0].ModelRecovery.Failure.Automatic {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if ok, err := rt.DiscardPaused(ctx); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestConcurrentManualRetryAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	provider := &faultHostProvider{failAt: 1, streamPartial: true, inner: &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("ready")}}}
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	cfg.DurableRecovery = true
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "retry once")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok, err := rt.PendingModelRecovery(ctx)
+	if err != nil || !ok || !rec.Failure.Automatic {
+		t.Fatal("not scheduled", err)
+	}
+	if _, err := rt.RetryModel(ctx, sub.ExecutionID, "stale", "persistent", PermissionReadOnly); !errors.Is(err, storage.ErrCheckpointConflict) {
+		t.Fatal("accepted stale retry", err)
+	}
+	var wg sync.WaitGroup
+	var successes int
+	var mu sync.Mutex
+	for range 4 {
+		wg.Go(func() {
+			if _, err := rt.RetryModel(ctx, sub.ExecutionID, rec.CallID, "safe", PermissionReadOnly); err == nil {
+				mu.Lock()
+				successes++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	res, err := rt.WaitTurn(ctx, sub.ExecutionID)
+	if err != nil || res.Status != TaskCompleted || successes != 1 {
+		t.Fatalf("successes=%d status=%v err=%v", successes, res.Status, err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.requests != 2 {
+		t.Fatalf("requests=%d", provider.requests)
 	}
 }

@@ -59,6 +59,7 @@ type terminalTitle struct {
 	label      string
 	started    time.Time
 	compacting bool
+	until      time.Time
 }
 
 const titleFrame = 250 * time.Millisecond
@@ -80,6 +81,8 @@ func (m *tuiModel) desiredTerminalTitle() terminalTitle {
 		return terminalTitle{label: "⚿ Approve · " + label}
 	case m.activeQuestion != nil || m.activePlanReview != nil:
 		return terminalTitle{label: "? Input · " + label}
+	case m.autoRetrying():
+		return terminalTitle{label: label, until: m.activeRecovery.RetryNotBefore}
 	case m.activeRecovery != nil || m.activeToolRecovery != nil:
 		return terminalTitle{label: "! Recovery · " + label}
 	case m.usage.compacting:
@@ -98,6 +101,10 @@ func (m *tuiModel) desiredTerminalTitle() terminalTitle {
 }
 
 func (t terminalTitle) at(now time.Time) string {
+	if !t.until.IsZero() {
+		seconds := max(0, int(t.until.Sub(now).Round(time.Second)/time.Second))
+		return fmt.Sprintf("↻ %02d:%02d · %s", seconds/60, seconds%60, t.label)
+	}
 	if t.started.IsZero() {
 		if t.compacting {
 			return "↻ " + t.label
@@ -133,9 +140,9 @@ func (m *terminalTitleManager) Set(title terminalTitle) error {
 		m.current = terminalTitle{}
 		return err
 	}
-	if !title.started.IsZero() {
+	if !title.started.IsZero() || !title.until.IsZero() {
 		interval := titleFrame
-		if title.compacting {
+		if title.compacting || !title.until.IsZero() {
 			interval = time.Second
 		}
 		var timer *time.Timer

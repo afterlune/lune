@@ -12,6 +12,8 @@ import (
 )
 
 type recoveryOptions struct {
+	mode      string
+	automatic bool
 	observed  *checkpointSummary
 	answer    func(checkpointSummary, PermissionMode, *storage.ResumeAdmission) error
 	wait      bool
@@ -118,12 +120,17 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if err = c.extensions.checkTurn(ctx, sessionID, pending.Extensions); err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	if pending.ModelFailure != nil && time.Now().Before(pending.ModelFailure.RetryNotBefore) {
+	if f := pending.ModelFailure; f != nil && (time.Now().Before(f.ServerUntil) || !f.Automatic && time.Now().Before(f.RetryNotBefore)) {
 		return TurnSubmission{}, nil, ErrModelRetryNotReady
 	}
 	old, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, pending.ExecutionID)
 	if err != nil {
 		return TurnSubmission{}, nil, err
+	}
+	// Another client or timer may have already admitted this exact wait.
+	// Never overwrite its queued policy or announce a second admission.
+	if cp.Wait == agentloop.ModelRecoveryContinuation && found && old.Status != storage.QueuedTurnPaused {
+		return TurnSubmission{}, nil, storage.ErrCheckpointConflict
 	}
 	var admission storage.ResumeAdmission
 	request := storedTurnRequest{Input: json.RawMessage("null")}
@@ -140,9 +147,20 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 	}
+	if opts.automatic && (cp.Wait != agentloop.ModelRecoveryContinuation || !found || old.Status != storage.QueuedTurnPaused || !c.retryDue(sessionID, request.RetryAt) || pending.ModelFailure == nil || !pending.ModelFailure.Automatic) {
+		return TurnSubmission{}, nil, storage.ErrCheckpointConflict
+	}
+	request.RetryAt = time.Time{}
+	request.NetworkBinding = ""
 	request.prepareResume(pending.Execution)
+	if opts.mode != "" && c.durableRecovery {
+		request.Execution.Recovery = opts.mode
+		request.Execution.RecoverySource = "task"
+	}
 	if len(executionOverride) == 1 {
+		mode, source := request.Execution.Recovery, request.Execution.RecoverySource
 		request.Execution = mergeExecutionOptions(snap.executionDefaults, executionOverride[0])
+		request.Execution.Recovery, request.Execution.RecoverySource = mode, source
 	}
 	permissionLimit, err = c.limitAnalysis(saved, permissionLimit)
 	if err != nil {
@@ -180,6 +198,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	c.cancelRecoveryTimer(sessionID)
 	c.notifyEventHub(sessionID)
 	var waiter chan error
 	if opts.wait {

@@ -89,6 +89,7 @@ type TaskRequest struct {
 }
 
 type TaskState struct {
+	Retrying   bool `json:"retrying,omitempty"`
 	delegation *delegation
 	Status     TaskStatus `json:"status"`
 	SessionID  string     `json:"sessionId"`
@@ -116,6 +117,9 @@ type TaskState struct {
 // Omitting recovery options keeps the checkpoint limits. Supplying options
 // applies non-zero fields to the current host defaults. An empty set resets all limits to those defaults.
 type ExecutionOptions struct {
+	// Recovery and RecoverySource are pinned at admission by the workspace host.
+	RecoverySource string `json:"recovery_source,omitempty"`
+	Recovery       string `json:"recovery,omitempty"`
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
 	ModelMaxAttempts int `json:"model_max_attempts,omitempty"`
 	// MaxSteps limits each run or resume. A resolved zero allows unlimited steps.

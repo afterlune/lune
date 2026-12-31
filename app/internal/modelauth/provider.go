@@ -210,6 +210,9 @@ func (p *accountProvider) StreamResponse(ctx context.Context, request model.Mode
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, errServiceUnreachable) {
+			return nil, &model.RequestError{Category: model.ErrorNetwork, Unsent: true, Code: "account_service_unreachable", Cause: err}
+		}
 		return nil, &model.RequestError{Category: model.ErrorAuthentication, Code: "model_login_required", Cause: err}
 	}
 	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: rejectRedirect}

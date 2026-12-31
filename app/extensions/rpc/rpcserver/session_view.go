@@ -99,6 +99,8 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 		page := viewPage{Revision: v.Revision, NextOffset: p.Offset}
 		if p.Offset == 0 {
 			summary := summarizeSession(v.Session)
+			summary.RecoverySource = c.server.core.RecoverySource(core.SessionSettings{})
+			summary.RecoveryDefault = c.server.core.RecoveryMode(core.SessionSettings{})
 			page.Session, page.State, page.Cursor, page.Draft = &summary, &v.State, v.Cursor, v.Draft
 			page.LastResult = v.LastResult
 			page.CompletedSourceID = v.CompletedSourceID()

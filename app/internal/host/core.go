@@ -44,6 +44,8 @@ type SessionResources interface {
 // built-in project settings. Hosts load configuration files. ModelConfig
 // and MaxParallelAgents overlay the matching catalog and runtime values.
 type Config struct {
+	// DurableRecovery enables checkpoint-backed retries while this host owns a workspace.
+	DurableRecovery           bool
 	SessionResources          []SessionResources
 	Workspace                 string
 	WorkspaceIdentity         string
@@ -158,6 +160,8 @@ type runtimeSettings struct {
 }
 
 type Core struct {
+	durableRecovery           bool
+	retries                   map[string]*retryAlarm
 	permissionCeiling         PermissionMode
 	resources                 []SessionResources
 	tasks                     sessionRegistry
@@ -328,6 +332,7 @@ func New(config Config) (_ *Core, err error) {
 	}
 	permissionPolicy, _ := extensions.permission.Get()
 	c := &Core{
+		durableRecovery:           config.DurableRecovery,
 		logger:                    logger,
 		permissionCeiling:         config.PermissionCeiling,
 		workspace:                 storageWorkspace,

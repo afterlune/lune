@@ -40,6 +40,9 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	if err != nil {
 		return result, err
 	}
+	if owner, ok := c.runningTask(id.SessionID); ok && owner.ExecutionID == id.ExecutionID {
+		settings.Recovery = owner.Execution.Recovery
+	}
 	link := delegation{
 		ParentSessionID: id.SessionID, ParentExecutionID: id.ExecutionID, InvocationID: id.InvocationID,
 		RootSessionID: id.SessionID, RootExecutionID: id.ExecutionID, AgentID: "lead", Depth: 1,
@@ -146,7 +149,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 		if len(queued) != 1 || queued[0].ExecutionID != link.ExecutionID {
 			return TaskResult{}, errManagedChild
 		}
-		if queued[0].Status == storage.QueuedTurnPaused {
+		if queued[0].Status == storage.QueuedTurnPaused && !retryPending(queued[0]) {
 			return c.ResumeTask(ctx, child.ID)
 		}
 		// Opening reconciles an interrupted queue before waiting for its result.

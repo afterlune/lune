@@ -242,7 +242,8 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 	}
 	if responseErr != nil {
-		if response != nil && !response.Complete() && response.Status != "failed" {
+		var interrupted *attemptFailure
+		if response != nil && !response.Complete() && response.Status != "failed" && !(errors.As(responseErr, &interrupted) && interrupted.failure.Automatic) {
 			state.LastRequest = trace
 			if text := modelruntime.ResponseText(response.Output); text != "" {
 				partial, _ := publictool.TruncateOutput("[Incomplete model response]\n"+text, publictool.OutputLimit{MaxBytes: publictool.OutputMaxBytes}, false)
@@ -262,6 +263,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		return a.failOrPauseModel(ctx, state, responseErr)
 	}
+	state.RetryAttempts, state.RetryUncertain = 0, 0
 	if streamToolErr != nil {
 		return StepResult{}, streamToolErr
 	}

@@ -250,6 +250,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 
 	helperPath := findSandboxHelper()
 	coreCfg := core.Config{
+		DurableRecovery:      true,
 		Workspace:            canonical,
 		StateDir:             stateDir,
 		ExclusiveState:       !s.sharedState,
@@ -386,21 +387,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		if err := entry.restoreWorkers(ctx); err != nil {
 			coreCfg.Logger.Warn("worker recovery pending", "error", err)
 		}
-		rows, listErr := client.ListSessionTaskSnapshots(ctx)
-		if listErr != nil {
-			coreCfg.Logger.Warn("cannot inspect queued work on activation", "error", listErr)
-		}
-		for _, row := range rows {
-			if row.Status != core.TaskQueued {
-				continue
-			}
-			handle, openErr := client.OpenSessionRuntime(ctx, row.SessionID)
-			if openErr != nil {
-				coreCfg.Logger.Warn("cannot claim queued work", "session_id", row.SessionID, "error", openErr)
-				continue
-			}
-			_ = handle.Close(context.Background())
-		}
+	}
+	if err := client.RestorePendingWork(context.Background()); err != nil {
+		coreCfg.Logger.Warn("cannot restore pending work", "error", err)
 	}
 	_ = s.store.TouchWorkspace(canonical)
 	_ = s.store.SaveWebConnection("local", canonical, filepath.Base(canonical), nil, false)

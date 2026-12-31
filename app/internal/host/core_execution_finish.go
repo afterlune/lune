@@ -49,6 +49,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	err := runErr
 	paused := errors.Is(err, ErrTaskPaused)
 	cancelled := errors.Is(err, ErrExecutionCancelled)
+	var modelFailure *ModelFailure
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
 	if paused {
@@ -56,6 +57,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		if readErr != nil && !errors.Is(readErr, storage.ErrNotFound) {
 			err = errors.Join(err, readErr)
 		} else if readErr == nil {
+			modelFailure = cp.State.ModelFailure
 			for _, item := range checkpointApprovals(cp) {
 				approvals = append(approvals, approvalRequestFromPending(item))
 			}
@@ -97,7 +99,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		}
 		return outcome
 	}
-	outcome := runOutcome{Status: status, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
+	outcome := runOutcome{Status: status, Err: err, ModelFailure: modelFailure, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	if final, ok := taskRuntime.LastState(); ok {
 		outcome.extensions = final.Extensions
 		outcome.Origins = final.Origins

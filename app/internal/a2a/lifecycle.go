@@ -262,6 +262,9 @@ func (s *Server) refreshTask(t *managedTask) bool {
 	if err != nil {
 		return false
 	}
+	if state.Task.Retrying {
+		return false
+	}
 	if len(reqs) > 0 && !t.cancelRequested {
 		p := reqs[0]
 		if err := s.parkTask(t, p); err != nil {

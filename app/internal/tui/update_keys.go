@@ -20,6 +20,8 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleShortcutModalKeyPress(msg, keyStr)
 	case modalMCPPicker:
 		return m.handleMCPServerPickerKeyPress(keyStr)
+	case modalRecoveryPicker:
+		return m.handleRecoveryPickerKey(keyStr)
 	case modalTheme:
 		return m.handleThemePickerKeyPress(keyStr)
 	case modalModel, modalPermission:
@@ -295,6 +297,15 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	if m.activeCardKind() == cardRecovery && m.input.composer.Value() == "" {
 		switch keyStr {
+		case "p":
+			if m.autoRetrying() {
+				if err := m.runtime.PauseRecovery(context.Background(), m.activeRecovery.ExecutionID); err != nil {
+					m.addSystemEntry(err.Error())
+				}
+				m.checkPendingState(context.Background())
+				m.updateLayout()
+				return m, nil
+			}
 		case "up", "k":
 			if m.activeRecovery.Selected > 0 {
 				m.activeRecovery.Selected--
@@ -302,6 +313,9 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "down", "j":
+			if m.autoRetrying() {
+				return m, nil
+			}
 			if m.activeRecovery.Selected < 1 {
 				m.activeRecovery.Selected++
 				m.updateLayout()
@@ -310,9 +324,13 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "2", "d":
 			return m.discardPausedTask(discardSourceModelRecovery)
 		case "enter", "1", "r":
+			if time.Now().Before(m.activeRecovery.ServerUntil) {
+				return m, nil
+			}
 			if keyStr == "enter" && m.activeRecovery.Selected != 0 {
 				return m.discardPausedTask(discardSourceModelRecovery)
 			}
+			recovery := *m.activeRecovery
 			m.activeRecovery = nil
 			m.pausedCheckpoint = nil
 			m.run.processing = true
@@ -324,7 +342,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				ctx = context.Background()
 			}
 			return m, func() tea.Msg {
-				sub, err := runtime.RecoverWithPermissionLimit(ctx, limit)
+				sub, err := runtime.RetryModel(ctx, recovery.ExecutionID, recovery.CallID, recovery.Override, limit)
 				return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, submission: sub, err: err}
 			}
 		}

@@ -132,7 +132,7 @@ func (s *localService) tryDrain(now time.Time, idle time.Duration) bool {
 			return false
 		}
 		for _, row := range rows {
-			if row.Status == core.TaskRunning || row.Status == core.TaskQueued || row.Status != core.TaskPaused && row.QueueCount > 0 {
+			if row.Retrying || row.Status == core.TaskRunning || row.Status == core.TaskQueued || row.Status != core.TaskPaused && row.QueueCount > 0 {
 				return false
 			}
 		}

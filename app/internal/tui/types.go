@@ -186,6 +186,13 @@ type ActiveApproval struct {
 
 // ActiveRecovery holds the state of a pending model recovery request.
 type ActiveRecovery struct {
+	Override           string
+	Source             string
+	Uncertain          int
+	Automatic          bool
+	Mode               string
+	Attempts           int
+	ServerUntil        time.Time
 	ReconnectAccountID string
 	RunID              string
 	ExecutionID        string

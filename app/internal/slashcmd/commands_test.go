@@ -39,7 +39,7 @@ func TestCLICommandsCarryUsageAndDescription(t *testing.T) {
 // TestTargetDifferenceMatchesFrontends pins the only place the two frontends
 // diverge: TUI-only commands.
 func TestTargetDifferenceMatchesFrontends(t *testing.T) {
-	wantTUIOnly := []string{"/fast", "/login", "/logout", "/orchestrator", "/shortcuts", "/theme", "/thought"}
+	wantTUIOnly := []string{"/fast", "/login", "/logout", "/orchestrator", "/recovery", "/shortcuts", "/theme", "/thought"}
 	if got := names(difference(For(TargetTUI), For(TargetCLI))); !equal(got, wantTUIOnly) {
 		t.Fatalf("TUI-only commands = %v, want %v", got, wantTUIOnly)
 	}
@@ -90,7 +90,7 @@ func TestDraftCommandsMatchTUIDraftGate(t *testing.T) {
 func TestAvailableDuringTaskSetIsStable(t *testing.T) {
 	want := []string{
 		"/agents", "/back", "/cancel-queue", "/context", "/detail", "/diagnose", "/diff", "/effort", "/fast", "/goal", "/help",
-		"/logs", "/mcp", "/model", "/permissions", "/ps", "/sessions",
+		"/logs", "/mcp", "/model", "/permissions", "/ps", "/recovery", "/sessions",
 		"/shortcuts", "/status", "/stop", "/stop-cmd", "/task-diff", "/theme", "/thought", "/title", "/toolchains",
 	}
 	var got []string

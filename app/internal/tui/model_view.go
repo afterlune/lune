@@ -106,6 +106,8 @@ func (m *tuiModel) overlaySection(contentWidth int) (string, int) {
 		view = renderThemePicker(m, contentWidth)
 	case active == modalModel:
 		view = renderModelPicker(m, contentWidth)
+	case active == modalRecoveryPicker:
+		view = m.renderRecoveryPicker(contentWidth)
 	case active == modalPermission:
 		view = renderPermissionPicker(m, contentWidth)
 	case active == modalProcess:
@@ -1039,7 +1041,7 @@ func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 		gapLine = strings.Repeat(" ", leftPad) + styled
 	} else if m.awayFromBottom() {
 		gapLine = renderScrollPill(m, contentWidth)
-	} else if m.hasPausedTask() && !m.run.processing {
+	} else if m.hasPausedTask() && !m.run.processing && !m.autoRetrying() {
 		gapLine = renderPausedBanner(contentWidth)
 	}
 	if planReviewGap {

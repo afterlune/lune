@@ -165,7 +165,9 @@ func TransportError(err error) error {
 			category = publicmodel.ErrorTimeout
 		}
 	}
-	return &publicmodel.RequestError{Category: category, Cause: err}
+	var op *net.OpError
+	unsent := errors.As(err, &op) && op.Op == "dial"
+	return &publicmodel.RequestError{Category: category, Cause: err, Unsent: unsent}
 }
 
 // ProtocolError reports model wire data that cannot be decoded or violates the

@@ -342,6 +342,8 @@ type ResumeStore interface {
 // TurnPause commits the waiting state and every associated notification
 // together. An interactive wait keeps WaitTurn open until the next outcome.
 type TurnPause struct {
+	Previous                        *QueuedTurn
+	Request                         json.RawMessage
 	SessionID, QueueID, ExecutionID string
 	Interactive                     bool
 	BudgetReason                    string
@@ -352,6 +354,9 @@ type TurnPause struct {
 func (p TurnPause) Validate() error {
 	if p.SessionID == "" || p.QueueID == "" || p.ExecutionID == "" || len(p.Events) == 0 || len(p.ModelFailure) > 0 && !json.Valid(p.ModelFailure) {
 		return errors.New("invalid turn pause")
+	}
+	if (p.Previous != nil || p.Request != nil) && (p.Previous == nil || !json.Valid(p.Request)) {
+		return ErrCheckpointConflict
 	}
 	if p.Interactive && (len(p.ModelFailure) != 0 || p.BudgetReason != "") {
 		return errors.New("interactive wait cannot publish a pause receipt")
@@ -503,8 +508,9 @@ type UsageChange struct {
 type UsageWrite struct {
 	Key UsageKey
 	// Set both fields only for a confirmed measurement on a reserved
-	// attempt. Commit the charge with the journal, projection and event.
+	// attempt or a proven unsent attempt. Commit the charge with the journal, projection and event.
 	ReservationID, ActualTokens int64
+	Unsent                      bool
 	Build                       func(previous json.RawMessage, duplicate bool) (UsageChange, error)
 }
 
@@ -515,7 +521,7 @@ func (w UsageWrite) Validate() error {
 	if w.ReservationID == 0 && w.ActualTokens == 0 {
 		return nil
 	}
-	if w.Key.ExecutionID == "" || w.ReservationID <= 0 || w.ActualTokens <= 0 {
+	if w.Key.ExecutionID == "" || w.ReservationID <= 0 || w.ActualTokens < 0 || (w.ActualTokens == 0) != w.Unsent {
 		return errors.New("invalid usage settlement")
 	}
 	return nil

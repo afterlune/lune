@@ -1,4 +1,12 @@
 {
+  "The provider may already have billed this request.": "The provider may already have billed this request.",
+  "Model recovery": "Model recovery",
+  "Persistent retries may incur repeated charges.": "Persistent retries may incur repeated charges.",
+  "Inherit": "Inherit",
+  "Automatic retry": "Automatic retry",
+  "Retrying in": "Retrying in",
+  "Pause retries": "Pause retries",
+  "Retry now": "Retry now",
   "Above compaction target": "Above compaction target",
   "Server compaction": "Server compaction",
   "Local compaction": "Local compaction",

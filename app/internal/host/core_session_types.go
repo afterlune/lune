@@ -33,6 +33,7 @@ type SessionSettingsResolver interface {
 // SessionSettings contains per-session overrides. Nil context settings inherit
 // the project defaults; a running task keeps its resolved values in checkpoint.
 type SessionSettings struct {
+	Recovery             string                     `json:"recovery,omitempty"`
 	ModelProfile         string                     `json:"model_profile"`
 	ReasoningEffort      string                     `json:"reasoning_effort,omitempty"`
 	FastMode             bool                       `json:"fast_mode,omitempty"`

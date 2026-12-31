@@ -152,6 +152,8 @@ type ContextCompactionEvent struct {
 type State struct {
 	prefix         storage.ConversationPrefix
 	transcriptBase storage.HistoryPrefix
+	RetryAttempts  int            `json:"retry_attempts,omitempty"`
+	RetryUncertain int            `json:"retry_uncertain,omitempty"`
 	ModelFailure   *model.Failure `json:"model_failure,omitempty"`
 	RunID          string         `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
@@ -267,6 +269,8 @@ type TaskOptions struct {
 // ExecutionOptions contains the small set of controls that affect one Agent run.
 // The host resolves defaults before constructing the agent.
 type ExecutionOptions struct {
+	RecoverySource string `json:"recovery_source,omitempty"`
+	Recovery       string `json:"recovery,omitempty"`
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
 	ModelMaxAttempts int           `json:"model_max_attempts,omitempty"`
 	MaxSteps         int           `json:"max_steps,omitempty"`

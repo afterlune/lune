@@ -27,6 +27,10 @@ const (
 // RequestError lets providers describe failures to the runtime. Providers should
 // disable their own retries: the runtime owns attempts and their shared deadline.
 type RequestError struct {
+	// Unsent requires positive evidence that no model request left the transport.
+	Unsent bool
+	// Ambiguous marks a disconnected transport after a possible provider accept.
+	Ambiguous  bool
 	Category   ErrorCategory
 	StatusCode int
 	Code       string
@@ -66,6 +70,12 @@ func (e *RequestError) Retryable() bool {
 
 // Failure is safe to persist and excludes the underlying error and response body.
 type Failure struct {
+	Unsent         bool          `json:"unsent,omitempty"`
+	Source         string        `json:"source,omitempty"`
+	Automatic      bool          `json:"automatic,omitempty"`
+	Mode           string        `json:"mode,omitempty"`
+	Uncertain      int           `json:"uncertain,omitempty"`
+	ServerUntil    time.Time     `json:"server_until,omitzero"`
 	Category       ErrorCategory `json:"category"`
 	StatusCode     int           `json:"status_code,omitempty"`
 	Code           string        `json:"code,omitempty"`

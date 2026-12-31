@@ -58,7 +58,7 @@ func NewHTTPClient() *http.Client {
 		ForceAttemptHTTP2:     true,
 		IdleConnTimeout:       idleConnTimeout,
 		TLSHandshakeTimeout:   25 * time.Second,
-		ResponseHeaderTimeout: 90 * time.Second,
+		ResponseHeaderTimeout: requestTimeout,
 		ExpectContinueTimeout: time.Second,
 	}
 	return &http.Client{
@@ -77,7 +77,7 @@ func StreamClient(ctx context.Context, client *http.Client) *http.Client {
 		return client
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) <= client.Timeout {
+	if ctx.Value(progressKey{}) != true && (!ok || time.Until(deadline) <= client.Timeout) {
 		return client
 	}
 	copy := *client

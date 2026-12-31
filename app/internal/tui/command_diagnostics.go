@@ -149,6 +149,9 @@ func (m *tuiModel) renderStatusTable() string {
 		fmt.Sprintf("Queued:         %d waiting", len(m.run.queuedTurns)),
 	}
 
+	if exec := m.run.taskSnapshot.Execution; exec.Recovery != "" && (m.run.processing || m.hasPausedTask()) {
+		lines = append(lines, fmt.Sprintf("Recovery:       %s (%s)", exec.Recovery, exec.RecoverySource))
+	}
 	if lead := m.agentMetrics["lead"]; lead != nil {
 		s := lead.Speed
 		ttft := "—"

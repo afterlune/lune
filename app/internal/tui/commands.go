@@ -205,6 +205,8 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 
 	case "/rewind":
 		return m.handleRewindCommand(parts)
+	case "/recovery":
+		return m.handleRecoveryCommand(parts)
 	case "/title":
 		return m.handleTitleCommand(parts)
 	case "/task-diff":

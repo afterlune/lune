@@ -155,6 +155,7 @@ func run(args []string) error {
 	}
 	var sqlStore *sqlite.Store
 	cfg := core.Config{
+		DurableRecovery: true, PermissionCeiling: maxPerm,
 		Workspace: *workspace, StateDir: effectiveStateDir,
 		ExclusiveState: true, ProjectConfig: projectConfig,
 		ProtocolAdapters: modeladapters.Adapters(),
@@ -193,6 +194,10 @@ func run(args []string) error {
 	})
 	if err != nil {
 		_ = client.Close(context.Background())
+		return err
+	}
+	if err := client.RestorePendingWork(ctx); err != nil {
+		_ = client.Shutdown(context.Background())
 		return err
 	}
 	var serveErr error

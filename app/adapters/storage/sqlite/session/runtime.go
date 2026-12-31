@@ -458,6 +458,11 @@ func (s *Store) PauseQueuedTurn(ctx context.Context, p storage.TurnPause) error 
 	}
 	defer tx.Rollback()
 	now := time.Now()
+	if p.Previous != nil {
+		if err = checkChanged(tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET request=? WHERE session_id=? AND queue_id=? AND execution_id=? AND status=? AND request=?`, []byte(p.Request), p.SessionID, p.QueueID, p.ExecutionID, p.Previous.Status, []byte(p.Previous.Request))); err != nil {
+			return err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET status=?,updated_at=?
  WHERE session_id=? AND queue_id=? AND execution_id=?`, QueuedTurnPaused, now.UnixNano(), p.SessionID, p.QueueID, p.ExecutionID)
 	if err != nil {

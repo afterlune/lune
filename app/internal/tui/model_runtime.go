@@ -201,6 +201,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 
 func (m *tuiModel) draftSettings() (core.SessionSettings, error) {
 	var next core.SessionSettings
+	next.Recovery = m.recoveryMode
 	if m.currentModelProfile != "" {
 		next.ModelProfile = m.currentModelProfile
 	}
@@ -251,7 +252,7 @@ func (m *tuiModel) restoreRuntimeSnapshot(state core.RuntimeState) {
 	}
 }
 
-// hasPausedTask reports whether the current session has an interrupted checkpoint or pending recovery.
+func (m *tuiModel) autoRetrying() bool { return m.activeRecovery != nil && m.activeRecovery.Automatic }
 func (m *tuiModel) hasPausedTask() bool {
 	return m.pausedCheckpoint != nil || m.activeRecovery != nil || m.activeToolRecovery != nil
 }
@@ -313,7 +314,7 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 	}
 
 	if foundRecovery != nil {
-		if m.activeRecovery == nil || m.activeRecovery.CallID != foundRecovery.CallID {
+		if m.activeRecovery == nil || m.activeRecovery.CallID != foundRecovery.CallID || m.activeRecovery.Automatic != foundRecovery.Failure.Automatic {
 			reason := string(foundRecovery.Failure.Category)
 			if foundRecovery.Failure.StatusCode > 0 {
 				reason = fmt.Sprintf("%s (status=%d, attempts=%d)", foundRecovery.Failure.Category, foundRecovery.Failure.StatusCode, foundRecovery.Failure.Attempts)
@@ -332,6 +333,7 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 				reason = "ChatGPT plan usage is unavailable. Manage your quota at https://chatgpt.com/settings/usage."
 			}
 			m.activeRecovery = &ActiveRecovery{
+				Source: foundRecovery.Failure.Source, Uncertain: foundRecovery.Failure.Uncertain, Automatic: foundRecovery.Failure.Automatic, Mode: foundRecovery.Failure.Mode, Attempts: foundRecovery.Failure.Attempts, ServerUntil: foundRecovery.Failure.ServerUntil,
 				ReconnectAccountID: reconnectAccount,
 				RunID:              foundRecovery.RunID,
 				ExecutionID:        foundRecovery.ExecutionID,

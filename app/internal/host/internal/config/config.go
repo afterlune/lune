@@ -25,9 +25,20 @@ const (
 	DefaultAttachmentMaxTotalBytes int64 = 20 << 20
 )
 
+// ValidRecovery includes the empty value for inheritance.
+func ValidRecovery(mode string) bool {
+	switch mode {
+	case "", "auto", "safe", "persistent", "off":
+		return true
+	}
+	return false
+}
+
 // RuntimeConfig contains kernel task defaults and execution limits.
 type RuntimeConfig struct {
-	Permissions struct {
+	RecoverySource string `json:"-"`
+	Recovery       string `json:"recovery,omitempty"`
+	Permissions    struct {
 		Normal string `json:"normal,omitempty"`
 	} `json:"permissions,omitzero"`
 	MaxParallelAgents    int     `json:"maxParallelAgents,omitempty"`
@@ -262,6 +273,9 @@ func (c Config) Validate() error {
 func (c Config) validateRuntimeSettings() error {
 	if err := validateExtensionSyntax(c.Extensions); err != nil {
 		return err
+	}
+	if !ValidRecovery(c.Runtime.Recovery) {
+		return errors.New("invalid runtime.recovery")
 	}
 	if c.Runtime.MaxParallelAgents < 0 {
 		return errors.New("runtime.maxParallelAgents must not be negative")

@@ -1089,8 +1089,12 @@ func (s *Store) EffectiveWebConfig(workspace string) (ResolvedProject, bool, err
 	if err != nil {
 		return ResolvedProject{}, false, err
 	}
+	source := "global"
 	if normalized != "" {
 		local, err := read(normalized)
+		if rt, _ := asJSONMap(local["runtime"]); rt["recovery"] != nil {
+			source = "workspace"
+		}
 		if err != nil {
 			return ResolvedProject{}, false, err
 		}
@@ -1101,6 +1105,9 @@ func (s *Store) EffectiveWebConfig(workspace string) (ResolvedProject, bool, err
 	}
 	var ready bool
 	result.ProjectConfig, ready, err = validateMergedWebProject(merged)
+	if result.Runtime.Recovery != "" {
+		result.Runtime.RecoverySource = source
+	}
 	return result, ready, err
 }
 

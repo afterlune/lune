@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -153,6 +154,8 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 			}
 		}
 	}
+	turnRequest.RetryAt = time.Time{}
+	turnRequest.NetworkBinding = ""
 	turnRequest.prepareResume(pending.Execution)
 	pending.Execution = agentloop.ExecutionOptions(turnRequest.Execution)
 	requestJSON, err := json.Marshal(turnRequest)

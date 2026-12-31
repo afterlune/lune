@@ -794,7 +794,7 @@ export function SettingsModal({
     setRawJSON(JSON.stringify(next, null, 2))
   }
 
-  const updateConfigField = (section: 'runtime' | 'attachments', field: string, value: number | boolean | '') => {
+  const updateConfigField = (section: 'runtime' | 'attachments', field: string, value: number | boolean | string) => {
     const values = { ...asObject(doc[section]) }
     if (value === '' || value === 0) delete values[field]
     else values[field] = value
@@ -2069,6 +2069,14 @@ export function SettingsModal({
               </section>
 
               <section className="settings-section flex flex-col gap-[7px]">
+                <h4 className={settingsSectionTitleCls}>{t('Model recovery')}</h4>
+                <label className={settingsRowCls}>
+                  <span>{t('Persistent retries may incur repeated charges.')}</span>
+                  <select className={fieldInput} value={String(asObject(doc.runtime).recovery ?? '')} onChange={e => updateConfigField('runtime', 'recovery', e.target.value)}>
+                    <option value="">{t('Inherit')}</option>
+                    {['off','safe','auto','persistent'].map(mode => <option key={mode} value={mode}>{mode}</option>)}
+                  </select>
+                </label>
                 <h4 className={settingsSectionTitleCls}>{t('Context compaction')}</h4>
                 <div className={settingsGroupCls}>
                   <label className={cn(settingsRowCls, 'settings-row-interactive cursor-pointer transition-[background] duration-120 hover:bg-hover')}>

@@ -473,6 +473,15 @@ func (m *tuiModel) handleOverlayMouseClick(msg tea.MouseClickMsg) (bool, tea.Cmd
 
 	active := m.modals.active()
 	switch active {
+	case modalRecoveryPicker:
+		for i, opt := range recoveryModes {
+			if strings.Contains(line, recoveryRow(i, opt.name)) {
+				m.modals.recovery.selected = i
+				m.updateLayout()
+				break
+			}
+		}
+		return true, nil
 	case modalShortcuts:
 		m.modals.shortcuts = false
 		m.updateLayout()
@@ -785,6 +794,11 @@ func (m *tuiModel) handleOverlayMouseWheel(event tea.MouseWheelMsg, delta int) b
 	if m.modals.active() == modalNone && m.activeCardKind() == cardNone && m.input.autocompleteOpen && len(m.input.autocompleteItems) > 0 {
 		n := len(m.input.autocompleteItems)
 		m.input.autocompleteIndex = clamp(m.input.autocompleteIndex+delta, 0, n-1)
+		m.updateLayout()
+		return true
+	}
+	if p := m.modals.recovery; p != nil {
+		p.selected = clamp(p.selected+delta, 0, len(recoveryModes)-1)
 		m.updateLayout()
 		return true
 	}

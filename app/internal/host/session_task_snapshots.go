@@ -14,6 +14,7 @@ type SessionTaskSnapshot struct {
 	SessionID   string     `json:"sessionId"`
 	Status      TaskStatus `json:"status"`
 	ExecutionID string     `json:"executionId,omitempty"`
+	Retrying    bool       `json:"retrying,omitempty"`
 	QueueCount  int        `json:"queueCount,omitempty"`
 }
 
@@ -57,7 +58,7 @@ func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTa
 			current = TaskState{}
 		}
 		state := projectTask(h.SessionID, h.Queue, current, taskCheckpoint{h.CheckpointExecution, h.Completed})
-		snapshots = append(snapshots, SessionTaskSnapshot{SessionID: h.SessionID, Status: state.Status, ExecutionID: state.ExecutionID, QueueCount: len(h.Queue)})
+		snapshots = append(snapshots, SessionTaskSnapshot{SessionID: h.SessionID, Status: state.Status, ExecutionID: state.ExecutionID, Retrying: state.Retrying, QueueCount: len(h.Queue)})
 	}
 	return snapshots, nil
 }
@@ -92,6 +93,7 @@ func projectTask(id string, queue []storage.QueuedTurn, running TaskState, cp ta
 			state.Status = TaskQueued
 		case storage.QueuedTurnPaused:
 			state.Status = TaskPaused
+			state.Retrying = retryPending(q)
 			if cp.completed && cp.executionID == q.ExecutionID {
 				state.Status = TaskQueued
 			}

@@ -135,6 +135,8 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
+	NetworkBinding         string                     `json:"network_binding,omitempty"`
+	RetryAt                time.Time                  `json:"retry_at,omitzero"`
 	Check                  *StartCondition            `json:"start_check,omitempty"`
 	SourceVersion          int64                      `json:"source_version,omitempty"`
 	Settings               SessionSettings            `json:"settings,omitzero"`

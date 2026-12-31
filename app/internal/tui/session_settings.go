@@ -76,6 +76,7 @@ func (m *tuiModel) adoptSettings(saved core.SessionSettings) error {
 	if err != nil {
 		return err
 	}
+	m.recoveryMode = saved.Recovery
 	m.setProfile(saved.ModelProfile)
 	m.fastMode, m.reasoningEffort, m.orchestrator = saved.FastMode, saved.ReasoningEffort, roles
 	m.setSessionBudgetFields(saved)

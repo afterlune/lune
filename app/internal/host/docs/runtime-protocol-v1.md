@@ -84,7 +84,8 @@ application bootstrap.
 | `turn.wait` | `sessionId`, `executionId` | terminal turn result |
 | `turn.pause` | `sessionId`, `executionId` | `requested` acknowledges a pause for the matching running attempt with a checkpoint. Observe the resulting state before recovery. |
 | `turn.interrupt` | `sessionId`, `executionId` | whether cancellation was accepted |
-| `turn.recover` | `sessionId`, optional `execution` | resumed turn submission |
+| `turn.pauseRecovery` | `sessionId`, `executionId` | suspend automatic recovery of a waiting model request |
+| `turn.recover` | `sessionId`, optional `execution` or the exact `executionId` and `callId` with an optional task-only `recovery` mode | resumed turn submission |
 | `turn.discardPaused` | `sessionId` | whether the paused turn was discarded |
 | `approval.resolve` | `sessionId`, `id`, `decision` | resolution acknowledgement |
 | `externalWait.complete` | `sessionId`, `requestId`, optional `output`, `modelOutput`, `error` | Pass the current `externalWait.id` from `runtime.pending`. The tool's `waitId` is a reusable correlation key. |
@@ -110,6 +111,8 @@ The submission receipt reports the effective `mode` and `permissionMode`.
 A steering request that cannot safely join its parent is admitted as
 `queue_input` without a parent. A queued edit keeps its original execution
 and model and cannot raise the permission ceiling.
+
+A paused task with `retrying: true` is waiting for automatic recovery. Its pending model failure includes `mode`, `attempts`, `uncertain`, `retry_not_before` and, for a provider cooldown, `server_until`. A manual retry may shorten local backoff but never the provider cooldown. Set `settings.recovery` to `safe`, `auto`, `persistent` or `off` for future turns. An empty string inherits the workspace policy. Persistent mode can repeat billable requests.
 
 Omit `execution` on `turn.recover` to keep the saved limits. Sending an object
 applies its nonzero fields to the current host defaults. An empty object

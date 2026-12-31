@@ -483,7 +483,7 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 func (s *Store) TaskHeaders(ctx context.Context, workspace string) ([]storage.TaskHeader, error) {
 	rows, err := s.db.QueryContext(ctx, `
     SELECT s.id,coalesce(c.execution_id,''),coalesce(json_extract(CAST(c.payload AS TEXT),'$.Completed'),0),
-        coalesce(q.queue_id,''),coalesce(q.execution_id,''),coalesce(q.status,'')
+        coalesce(q.queue_id,''),coalesce(q.execution_id,''),coalesce(q.status,''), CASE WHEN q.status='paused' THEN json_object('retry_at', json_extract(CAST(q.request AS TEXT),'$.retry_at')) END
     FROM sessions s
     LEFT JOIN execution_checkpoints c ON c.run_id=CASE WHEN s.id=? THEN s.id ELSE ?||s.id END
         AND NOT EXISTS (SELECT 1 FROM turn_results r WHERE r.session_id=s.id AND r.execution_id=c.execution_id AND r.status<>'paused')
@@ -498,9 +498,11 @@ func (s *Store) TaskHeaders(ctx context.Context, workspace string) ([]storage.Ta
 	for rows.Next() {
 		var h storage.TaskHeader
 		var q storage.QueuedTurn
-		if err = rows.Scan(&h.SessionID, &h.CheckpointExecution, &h.Completed, &q.QueueID, &q.ExecutionID, &q.Status); err != nil {
+		var request []byte
+		if err = rows.Scan(&h.SessionID, &h.CheckpointExecution, &h.Completed, &q.QueueID, &q.ExecutionID, &q.Status, &request); err != nil {
 			return nil, err
 		}
+		q.Request = request
 		if len(out) == 0 || out[len(out)-1].SessionID != h.SessionID {
 			out = append(out, h)
 		}

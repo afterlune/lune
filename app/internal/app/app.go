@@ -275,6 +275,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		}
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 	}
+	config.DurableRecovery = flags.A2AListen != "" || interactive && !isOneShot
 	client, err := startCore(userStore, config, findSandboxHelper(), flags.NoSandbox, stderr)
 	if err != nil {
 		return err
@@ -298,6 +299,9 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 			return err
 		}
 		if err := client.SetPermissionMode(flags.PermissionMode); err != nil {
+			return err
+		}
+		if err := client.RestorePendingWork(context.Background()); err != nil {
 			return err
 		}
 		fmt.Fprintf(stderr, "Lune A2A server listening on %s\n", flags.A2AListen)

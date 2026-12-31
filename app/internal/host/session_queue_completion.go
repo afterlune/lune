@@ -48,6 +48,28 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		if pending.ExecutionID != "" && pending.ExecutionID != queued.ExecutionID {
 			return storage.ErrCheckpointConflict
 		}
+		if f := pending.ModelFailure; f != nil && f.Automatic && !outcome.rejected && queued.Status == storage.QueuedTurnActive && outcome.BudgetReason == "" && c.durableRecovery {
+			req, err := decodeStoredTurnRequest(queued.Request)
+			if err != nil {
+				return err
+			}
+			req.RetryAt = f.RetryNotBefore
+			if f.Unsent && f.ServerUntil.IsZero() {
+				req.NetworkBinding = req.ModelBinding
+			}
+			pause.Interactive = true
+			pause.Previous = &queued
+			pause.Request, err = json.Marshal(req)
+			if err != nil {
+				return err
+			}
+			pause.Events = []json.RawMessage{mustMarshalEvent(Event{Kind: EventModelRecoveryRequired, SessionID: queued.SessionID, ExecutionID: queued.ExecutionID, TaskID: state.TaskID, Status: TaskPaused, ModelFailure: f})}
+			if err = c.queue.store.PauseQueuedTurn(ctx, pause); err != nil {
+				return err
+			}
+			c.releaseClaim(queued.SessionID, state.TaskID)
+			return nil
+		}
 		pause.ModelFailure, err = encodeModelFailure(pending.ModelFailure)
 		if err != nil {
 			return err

@@ -414,8 +414,8 @@ func ambiguousChatGPTSocketError(ctx context.Context) error {
 	}
 	return &model.RequestError{
 		Category: model.ErrorUnknown,
-		Code:     "chatgpt_websocket_ambiguous",
-		Cause:    errors.New("ChatGPT WebSocket closed before the outcome of the request was known"),
+		Code:     "chatgpt_websocket_ambiguous", Ambiguous: true,
+		Cause: errors.New("ChatGPT WebSocket closed before the outcome of the request was known"),
 	}
 }
 

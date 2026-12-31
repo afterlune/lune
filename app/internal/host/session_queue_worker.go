@@ -85,6 +85,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		}
 		for _, item := range queued {
 			if item.Status == storage.QueuedTurnPaused {
+				c.scheduleRecovery(item)
 				return
 			}
 			if item.Status == storage.QueuedTurnActive {
@@ -154,6 +155,25 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 				return
 			}
 			request, decodeErr := decodeStoredTurnRequest(queued[0].Request)
+			if decodeErr == nil && c.durableRecovery && queued[0].Status == storage.QueuedTurnPaused && c.retryDue(sessionID, request.RetryAt) {
+				resumeCtx := ctx
+				if link := saved.Delegation; link != nil {
+					parent, ok := c.runningTask(link.ParentSessionID)
+					if !ok || parent.ExecutionID != link.ParentExecutionID || link.ExecutionID != pending.ExecutionID {
+						return c.pauseRecovery(ctx, sessionID, pending.ExecutionID)
+					}
+					resumeCtx = context.WithValue(ctx, childKey{}, *link)
+				}
+				_, _, err := c.recoverSession(resumeCtx, sessionID, recoveryOptions{automatic: true})
+				if err != nil {
+					if errors.Is(err, storage.ErrCheckpointConflict) || errors.Is(err, ErrSessionBusy) {
+						return nil
+					}
+					c.logger.Warn("automatic recovery blocked", "session_id", sessionID)
+					return c.pauseRecovery(ctx, sessionID, pending.ExecutionID)
+				}
+				continue
+			}
 			if decodeErr != nil || !request.Resume {
 				return
 			}
@@ -251,6 +271,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		}
 		if cleanupErr != nil {
 			resultErr = errors.Join(resultErr, cleanupErr)
+		}
+		if outcome.Status == TaskPaused && outcome.ModelFailure != nil && outcome.ModelFailure.Automatic && persistErr == nil && cleanupErr == nil && !closing {
+			resultErr = nil
 		}
 		notifyTurnWaiter(waiter, resultErr)
 		if persistErr != nil || cleanupErr != nil || closing {

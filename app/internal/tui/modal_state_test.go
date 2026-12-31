@@ -24,6 +24,7 @@ func TestModalStateKeepsOneOverlay(t *testing.T) {
 		{modalMCPPicker, func() { m.modals.mcp.picker = &ActiveMCPServerPicker{} }},
 		{modalTheme, func() { m.modals.theme = &ActiveThemePicker{} }},
 		{modalModel, func() { m.modals.model = &ActiveModelPicker{} }},
+		{modalRecoveryPicker, func() { m.modals.recovery = &recoveryPicker{} }},
 		{modalPermission, func() { m.modals.permission = &ActivePermissionPicker{} }},
 		{modalProcess, func() { m.modals.process.open = true }},
 		{modalToolPager, func() { m.modals.toolPager.open = true }},

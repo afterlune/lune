@@ -58,6 +58,9 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 	if trace.ID == "" {
 		trace, _ = traceRequest(state, request, state.ExecutionID+":aux:"+cryptorand.Text(), a.permissionMode(state))
 	}
+	mode := state.Execution.Recovery
+	durable := (mode == "safe" || mode == "auto" || mode == "persistent") && state.Execution.ModelMaxAttempts == 0 && a.options.RetryPolicy == nil
+	uncertain := state.RetryUncertain
 	streamStarted := false
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -75,7 +78,9 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		var response *model.ModelResponse
 		var err error
 		if streaming, ok := requester.(StreamingRequester); ok && emit != nil {
-			response, err = streaming.StreamResponse(attemptCtx, request, func(event model.ModelStreamEvent) error {
+			response, err = modeltransport.WatchStream(attemptCtx, func(callCtx context.Context, progress func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+				return streaming.StreamResponse(callCtx, request, progress)
+			}, func(event model.ModelStreamEvent) error {
 				streamStarted = true
 				event.RequestAttempt = attempt
 				return emit(event)
@@ -149,6 +154,10 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 				requestErr = policyReqErr
 			}
 		}
+		manual := requestErr != nil && (requestErr.Category == model.ErrorAuthentication || requestErr.Category == model.ErrorQuota)
+		if durable && requestErr != nil && (requestErr.Ambiguous || manual) {
+			decision.Action = ModelRetryPause
+		}
 		if decision.Action == ModelRetryFail {
 			return nil, err
 		}
@@ -178,6 +187,30 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			Attempts:       attempt,
 			StreamStarted:  streamStarted,
 			RetryNotBefore: timing.now().Add(decision.Delay),
+		}
+		if durable {
+			total := state.RetryAttempts + attempt
+			if !manual && !effectiveReqErr.Unsent && effectiveReqErr.Category != model.ErrorRateLimit && (effectiveReqErr.StatusCode != 503 || streamStarted) {
+				uncertain++
+			}
+			failure.Unsent = effectiveReqErr.Unsent
+			failure.Source = state.Execution.RecoverySource
+			failure.Attempts, failure.Uncertain, failure.Mode = total, uncertain, mode
+			if effectiveReqErr.RetryAfter > 0 {
+				failure.ServerUntil = timing.now().Add(effectiveReqErr.RetryAfter)
+			}
+			blocked := manual || mode == "safe" && uncertain > 0 || mode == "auto" && uncertain >= 3
+			if blocked || total >= 3 || decision.Action == ModelRetryPause {
+				decision.Action = ModelRetryPause
+				failure.Automatic = !blocked
+				if !blocked {
+					delay := min(300*time.Second, 5*time.Second<<min(6, max(0, total-3)))
+					failure.RetryNotBefore = timing.now().Add(min(5*time.Minute, delay+timing.jitter()))
+					if failure.ServerUntil.After(failure.RetryNotBefore) {
+						failure.RetryNotBefore = failure.ServerUntil
+					}
+				}
+			}
 		}
 		if decision.Action == ModelRetryPause {
 			return nil, &attemptFailure{failure: failure, cause: &effectiveReqErr}

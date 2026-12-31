@@ -409,7 +409,17 @@ func (s *SessionStore) TaskHeaders(ctx context.Context, workspace string) ([]sto
 			h.CheckpointExecution, h.Completed = cp.ExecutionID, status.Completed
 		}
 		for _, q := range s.queue[id] {
-			q.Request = nil
+			if q.Status == storage.QueuedTurnPaused {
+				var marker struct {
+					RetryAt time.Time `json:"retry_at,omitzero"`
+				}
+				if err := json.Unmarshal(q.Request, &marker); err != nil {
+					return nil, err
+				}
+				q.Request, _ = json.Marshal(marker)
+			} else {
+				q.Request = nil
+			}
 			h.Queue = append(h.Queue, q)
 		}
 		out = append(out, h)
@@ -1101,6 +1111,12 @@ func (s *SessionStore) PauseQueuedTurn(ctx context.Context, p storage.TurnPause)
 			continue
 		}
 		now := time.Now()
+		if p.Previous != nil {
+			if q.Status != p.Previous.Status || !bytes.Equal(q.Request, p.Previous.Request) {
+				return storage.ErrCheckpointConflict
+			}
+			list[i].Request = cloneRaw(p.Request)
+		}
 		s.transitionLocked(&list[i], storage.QueuedTurnPaused, now)
 		if !p.Interactive {
 			s.saveTurnResultLocked(storage.TurnResult{SessionID: p.SessionID, ExecutionID: p.ExecutionID, Status: storage.QueuedTurnPaused, ModelFailure: cloneRaw(p.ModelFailure), BudgetReason: p.BudgetReason, UpdatedAt: now})

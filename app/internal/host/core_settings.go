@@ -340,6 +340,9 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	if err != nil {
 		return SessionSettings{}, err
 	}
+	if !projectconfig.ValidRecovery(settings.Recovery) {
+		return SessionSettings{}, errors.New("invalid recovery mode")
+	}
 	clonedExt, err := cloneSessionExtensions(settings.Extensions)
 	if err != nil {
 		return SessionSettings{}, err
@@ -478,6 +481,9 @@ func clonePublicResponseText(src *publicmodel.ResponseText) *publicmodel.Respons
 }
 
 func validateExecutionOptions(options ExecutionOptions) error {
+	if !projectconfig.ValidRecovery(options.Recovery) {
+		return errors.New("invalid recovery mode")
+	}
 	if options.ModelMaxAttempts < 0 || options.MaxSteps < 0 || options.MaxConcurrency < 0 || options.TokenBudget < 0 {
 		return errors.New("execution limits must not be negative")
 	}

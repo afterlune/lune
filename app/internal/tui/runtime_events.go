@@ -740,6 +740,12 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 
 	case core.EventModelRecoveryRequired:
+		if event.ModelFailure != nil && event.ModelFailure.Automatic {
+			m.pausedCheckpoint = nil
+			m.run.resetStream()
+			m.run.resetReasoning()
+			m.resetStreamReveal()
+		}
 		m.run.thinking = false
 		m.run.processing = false
 		m.checkPendingState(context.Background())

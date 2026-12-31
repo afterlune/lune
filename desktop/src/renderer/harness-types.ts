@@ -98,6 +98,8 @@ export interface UsageRecord {
 
 export type RoleChoice = { profile: string; effort?: string; context_window?: number; max_output_tokens?: number }
 export interface SessionSummary {
+  recoveryDefault?: string
+  recoverySource?: string
   roles?: { planning: RoleChoice; execution: RoleChoice; subagent: RoleChoice }
   id: string
   updatedAt: string
@@ -113,6 +115,7 @@ export interface SessionSummary {
   usageRequests?: UsageRecord[]
   analysis?: AnalysisMetadata
   settings: {
+    recovery?: string
     modelProfile: string
     reasoningEffort?: string
     permissionMode?: string
@@ -144,6 +147,8 @@ export interface ModelOption {
 }
 
 export interface TaskState {
+  execution?: { recovery?: string; recovery_source?: string }
+  retrying?: boolean
   maxOutputTokens?: number
   reserveOutputTokens?: number
   goalId?: string
@@ -168,6 +173,11 @@ export interface RuntimeState {
 }
 
 export interface ModelFailure {
+  source?: string
+  automatic?: boolean
+  mode?: string
+  uncertain?: number
+  server_until?: string
   category: string
   status_code?: number
   code?: string
@@ -217,7 +227,7 @@ export interface Pending {
   }
   interaction?: { id: string; serverName: string; request: unknown }
   toolRecovery?: { retryAllowed?: boolean; invocationId: string; tool: string; arguments: unknown }
-  modelRecovery?: { failure?: ModelFailure }
+  modelRecovery?: { executionId?: string; callId?: string; failure?: ModelFailure }
   blocker?: { id: string; tool: string; reason: string }
 }
 

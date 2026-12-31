@@ -194,7 +194,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if resume {
 		if recoveryErr := c.checkToolRecovery(ctx, sessionID, taskState); recoveryErr != nil {
 			// A failed ledger read cannot establish that the turn is safe to finish.
-			return runOutcome{Status: TaskPaused, Err: recoveryErr}
+			return reject(recoveryErr)
 		}
 	}
 	taskRuntime, err := c.newTurnContext(&setup, taskState)

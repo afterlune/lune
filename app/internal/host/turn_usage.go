@@ -18,6 +18,7 @@ type usageObservation struct {
 	unsupported             bool
 	outputLimit             int64
 	prefix                  cachewire.Prefix
+	unsent                  bool
 	failed                  bool
 	usage                   model.ResponseUsage
 	modelName               string
@@ -128,6 +129,11 @@ func (r *usageTrackingRequester) observeUsage(ctx context.Context, request model
 	}
 	if request.Model != "" {
 		o.modelName = request.Model
+	}
+	var failure *model.RequestError
+	if response == nil && errors.As(err, &failure) && failure.Unsent {
+		o.unsent = true
+		o.reservationID = reservation.ID
 	}
 	if err == nil && response != nil {
 		if response.Usage.InputTokens <= 0 {

@@ -22,6 +22,7 @@ const (
 	modalTheme
 	modalModel
 	modalPermission
+	modalRecoveryPicker
 	modalProcess
 	modalToolPager
 	modalDiff
@@ -51,6 +52,7 @@ type modalState struct {
 	theme      *ActiveThemePicker
 	model      *ActiveModelPicker
 	permission *ActivePermissionPicker
+	recovery   *recoveryPicker
 	title      *titleModalState
 	export     *exportModalState
 	goal       *goalModalState
@@ -154,6 +156,8 @@ func (s *modalState) active() modalKind {
 		return modalTheme
 	case s.model != nil:
 		return modalModel
+	case s.recovery != nil:
+		return modalRecoveryPicker
 	case s.permission != nil:
 		return modalPermission
 	case s.process.open:
@@ -208,6 +212,7 @@ func (s *modalState) close() {
 	s.theme = nil
 	s.model = nil
 	s.permission = nil
+	s.recovery = nil
 	s.title = nil
 	s.export = nil
 	s.goal = nil
