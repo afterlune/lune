@@ -27,6 +27,7 @@ type attachment struct {
 	Data      []byte `json:"data"`
 }
 type draft struct {
+	plan  bool
 	text  string
 	files []attachment
 }

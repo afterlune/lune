@@ -85,6 +85,9 @@ func (w *Window) renderRow(m *message) {
 			ui.Text(m.text).Selectable().Style(muted)
 			return
 		}
+		if w.planMessage(m) {
+			return
+		}
 		ui.Column().Selectable().CopyData(markdown.CopyData).Children(func() {
 			markdown.Stream(m.text, m.done, &markdown.Options{ShareSelection: true})
 		})

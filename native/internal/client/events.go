@@ -11,6 +11,13 @@ import (
 )
 
 type Event struct {
+	AgentTask, AgentRole, Provider, ModelProfile, Model, OccurredAt string
+	Extension                                                       *struct{ Extension, Type string }
+	Compaction                                                      *struct {
+		Stage, Backend, Reason, Error string
+		BeforeTokens, AfterTokens     int
+	}
+	ModelFailure                                                 *Failure
 	Kind, ExecutionID, TaskID, Status, AgentID, AgentName, Error string
 	Cursor                                                       uint64
 	Stream                                                       *struct {

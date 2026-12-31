@@ -96,6 +96,7 @@ func (w *Window) conversation() {
 						}
 					})
 				})
+				iconButton("Goal", goalIcon, w.goal).Disabled(w.blocked)
 				iconButton("Changes", changesIcon, func() { w.toggle("changes") })
 				ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
 			})
@@ -103,6 +104,7 @@ func (w *Window) conversation() {
 		ui.Divider()
 		w.findBar()
 		w.history()
+		w.taskBar()
 		ui.Show(func() bool { return w.notice.Get() != "" }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Background(side), s.Padding(8, 16)).Children(func() {
 				ui.Text(w.notice).Selectable().Style(s.Grow(1), s.MaxLines(4))

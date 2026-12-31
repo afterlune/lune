@@ -9,14 +9,20 @@ import (
 )
 
 type Session struct {
-	ID, Title, UpdatedAt     string
-	Archived, RequiresRebind bool
-	Settings                 struct {
+	RecoveryDefault, RecoverySource string
+	ID, Title, UpdatedAt            string
+	Archived, RequiresRebind        bool
+	Settings                        struct {
 		ModelProfile, ReasoningEffort, PermissionMode, Recovery string
 		MaxOutputTokens, ReserveOutputTokens, ContextWindow     int
 	}
 }
 type Task struct {
+	ContextWindow, MaxOutputTokens, ReserveOutputTokens int
+	Execution                                           struct {
+		Recovery string
+		Source   string `json:"recovery_source"`
+	}
 	ExecutionID, TaskID, Status, ModelProfile, Model, Provider, ReasoningEffort string
 	Retrying                                                                    bool
 }
@@ -48,8 +54,11 @@ type Draft struct {
 }
 
 type View struct {
-	Session Session
-	State   struct {
+	Goal              *Goal
+	Pending           []Pending
+	CompletedSourceID string
+	Session           Session
+	State             struct {
 		Task  Task
 		Queue []QueuedTurn
 	}

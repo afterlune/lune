@@ -80,6 +80,7 @@ func (w *Window) attach() {
 		w.closeLink()
 	}
 	w.subscription = nil
+	w.task.live.Set(nil)
 	w.sending.Set(false)
 	w.checking.Set(false)
 	w.peer = nil
@@ -172,6 +173,8 @@ func (w *Window) selectSession(id string) {
 	w.saveDraft()
 	w.dismiss()
 	w.selected.Set(id)
+	w.task.agents.Set(nil)
+	w.task.started = time.Time{}
 	w.remember(id)
 	w.notice.Set("")
 	w.view.Set(nil)
@@ -188,6 +191,10 @@ func (w *Window) resumeSelection() {
 	}
 	ctx, cancel := context.WithCancel(w.link)
 	w.session, w.detach = ctx, cancel
+	w.task.live.Set(nil)
+	w.task.busy.Set(false)
+	w.task.afterJoin = nil
+	w.task.status.Set("")
 	id := w.selected.Peek()
 	w.subscription = nil
 	if id == "" {
@@ -212,16 +219,21 @@ func (w *Window) receive(u client.Update) {
 	if v := u.View; v != nil {
 		w.install(v)
 		w.view.Set(v)
+		w.reconcilePending()
 		if w.panel.Peek() == "changes" {
 			w.loadChanges()
 		}
 	}
 	for _, e := range u.Events {
+		w.observe(e)
 		switch e.Kind {
 		case "model_stream":
 			w.delta(e)
 		case "task_finished", "task_discarded":
 			w.list(false)
+			w.subscription.Refresh()
+		case "extension":
+			w.loadInteractions()
 			w.subscription.Refresh()
 		case "command_started", "command_finished":
 		default:
@@ -233,9 +245,15 @@ func (w *Window) receive(u client.Update) {
 		w.ready.Set(false)
 		w.status.Set("Syncing")
 	case "ready":
+		w.loadInteractions()
 		w.ready.Set(true)
 		w.status.Set("Connected")
+		if run := w.task.afterJoin; run != nil {
+			w.task.afterJoin = nil
+			run()
+		}
 	case "lost":
+		w.task.live.Set(nil)
 		w.ready.Set(false)
 		w.status.Set("Disconnected")
 		w.notice.Set("Live updates interrupted · reconnect before sending or approving")

@@ -1,50 +1,22 @@
 package client
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
+
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/afterlune/lune/native/internal/testservice"
 )
 
 // Exercise the installed bridge, a real local service and a deliberately
 // delayed provider. HOME and all platform-specific state roots are private.
 func TestAcceptedTurnOutlivesClient(t *testing.T) {
-	bin := os.Getenv("LUNE_TEST_BIN")
-	if bin == "" {
-		t.Skip("set LUNE_TEST_BIN to the directory of the built helpers")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	helper := filepath.Join(bin, "lune-core")
-	tmp := "/tmp"
-	if runtime.GOOS == "windows" {
-		helper += ".exe"
-		tmp = ""
-	}
-	home, err := os.MkdirTemp(tmp, "ln-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
-	for _, env := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "LOCALAPPDATA"} {
-		t.Setenv(env, home)
-	}
-	workspace := filepath.Join(home, "test project")
-	for _, p := range []string{workspace, filepath.Join(home, ".lune")} {
-		if err := os.MkdirAll(p, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	ctx := t.Context()
 	var calls atomic.Int32
 	started := make(chan struct{}, 1)
 	gate := make(chan struct{})
@@ -67,32 +39,12 @@ func TestAcceptedTurnOutlivesClient(t *testing.T) {
 	}))
 	defer provider.Close()
 	defer resume()
-	config := fmt.Sprintf(`{"models":{"providers":{"test":{"protocol":"responses","baseURL":%q}},"profiles":{"fixture":{"provider":"test","model":"fixture"}},"defaultProfile":"fixture"},"runtime":{},"extensions":{}}`, provider.URL)
-	if err = os.WriteFile(filepath.Join(home, ".lune", "config.json"), []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(ctx, helper, "__local-service")
-	cmd.Dir = workspace
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	endpoint := "service.sock"
-	if runtime.GOOS == "windows" {
-		endpoint = "access"
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(home, ".lune", "local", endpoint)); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	svc := testservice.Start(t, provider.URL)
+	home, workspace, helper := svc.Home, svc.Workspace, svc.Core
+	testContext := svc.Context
+	var err error
 	dial := func() *Client {
-		c, err := DialLocal(ctx, helper, workspace, "test")
+		c, err := DialLocal(testContext, helper, workspace, "test")
 		if err != nil {
 			t.Fatal(err)
 		}

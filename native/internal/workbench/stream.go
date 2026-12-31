@@ -15,6 +15,12 @@ type answer struct {
 
 func (w *Window) install(v *client.View) {
 	rows := w.project(v)
+	if old := w.view.Peek(); old != nil && old.Session.ID == v.Session.ID && v.Revision != old.Revision && len(rows) > 0 && len(v.Entries) > v.ReplaceFrom {
+		last := rows[len(rows)-1]
+		if last.role == "assistant" && !last.narration && last.offset >= v.ReplaceFrom {
+			w.reading.answer(last.key)
+		}
+	}
 	prev := w.stream
 	w.stream = nil
 	if d := v.Draft; d != nil && d.ID != "" {

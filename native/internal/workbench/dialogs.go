@@ -8,13 +8,15 @@ import (
 )
 
 type dialog struct {
+	wait  string
 	title string
 	width float32
 	body  func()
 }
 
 func (w *Window) show(title string, width float32, body func()) {
-	w.dialog.Set(&dialog{title, width, body})
+	w.task.errorText.Set("")
+	w.dialog.Set(&dialog{title: title, width: width, body: body})
 }
 func (w *Window) dismiss() { w.dialog.Set(nil) }
 
@@ -26,6 +28,7 @@ func (w *Window) dialogs() {
 			iconButton("Close", closeIcon, w.dismiss)
 		})
 		d.body()
+		ui.Show(func() bool { return w.task.errorText.Get() != "" }, func() { ui.Text(w.task.errorText).Selectable().Style(muted, s.MaxLines(4)) })
 	})
 }
 

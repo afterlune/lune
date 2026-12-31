@@ -24,6 +24,7 @@ func (w *Window) sessionMenu(m *ui.Menu, item client.Session) {
 	m.Item("Export Markdown…").Disabled(disabled).OnClick(func() { w.export(id) })
 	m.Item("Fork session").Disabled(busy).OnClick(func() { w.fork(id) })
 	if active {
+		m.Item("Activity").OnClick(func() { w.agents("") })
 		m.Item("Compact context").Disabled(busy).OnClick(w.compact)
 		m.Item("Rewind…").Disabled(busy).OnClick(w.rewind)
 	}

@@ -22,10 +22,10 @@ func (w *Window) saveDraft() {
 	if w.draftKey == "" {
 		return
 	}
-	if w.input.Peek() == "" && len(w.files.Peek()) == 0 {
+	if w.input.Peek() == "" && len(w.files.Peek()) == 0 && !w.task.plan.Peek() {
 		delete(w.drafts, w.draftKey)
 	} else {
-		w.drafts[w.draftKey] = draft{text: w.input.Peek(), files: w.files.Peek()}
+		w.drafts[w.draftKey] = draft{text: w.input.Peek(), files: w.files.Peek(), plan: w.task.plan.Peek()}
 	}
 }
 func (w *Window) restoreDraft() {
@@ -33,6 +33,7 @@ func (w *Window) restoreDraft() {
 	w.reading.reset(w.draftKey)
 	w.input.Set(w.drafts[w.draftKey].text)
 	w.files.Set(w.drafts[w.draftKey].files)
+	w.task.plan.Set(w.drafts[w.draftKey].plan)
 }
 
 func (w *Window) busy() bool {
@@ -41,7 +42,7 @@ func (w *Window) busy() bool {
 }
 
 func (w *Window) canSubmit() bool {
-	if !w.ready.Get() || w.sending.Get() || w.checking.Get() {
+	if !w.ready.Get() || w.sending.Get() || w.checking.Get() || w.task.busy.Get() {
 		return false
 	}
 	id := w.selected.Get()
@@ -53,7 +54,8 @@ func (w *Window) canSubmit() bool {
 	return true
 }
 
-func (w *Window) send() {
+func (w *Window) send() { w.sendMode(false) }
+func (w *Window) sendMode(steer bool) {
 	if !w.canSubmit() || w.peer == nil {
 		return
 	}
@@ -66,7 +68,17 @@ func (w *Window) send() {
 	if w.busy() {
 		mode = "queue_input"
 	}
+	if steer {
+		v := w.view.Peek()
+		if v == nil || v.State.Task.Status != "running" || w.task.plan.Peek() {
+			return
+		}
+		mode = "steer_input"
+	}
 	params := client.Params{"input": text, "mode": mode}
+	if w.task.plan.Peek() {
+		params["planMode"] = true
+	}
 	if len(files) > 0 {
 		if err := validate(files); err != nil {
 			w.notice.Set(err.Error())
@@ -78,8 +90,16 @@ func (w *Window) send() {
 		}
 		params["attachments"] = files
 	}
+	w.reading.bottom()
+	w.withSession(func() { w.submit("turn.submit", w.selected.Peek(), params) })
+}
+
+func (w *Window) withSession(run func()) {
+	if !w.canSubmit() || w.peer == nil {
+		return
+	}
 	if w.selected.Peek() != "" {
-		w.submit("turn.submit", w.selected.Peek(), params)
+		run()
 		return
 	}
 	// Allocate the session on first send. Keep the draft until the service
@@ -103,7 +123,7 @@ func (w *Window) send() {
 			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
 			w.resumeSelection()
-			w.submit("turn.submit", created.ID, params)
+			w.task.afterJoin = run
 		})
 	}()
 }
@@ -155,6 +175,12 @@ func (w *Window) transmit(ticket submission) {
 				return
 			}
 			w.accept(rec)
+			if ref.Action == "turn.implementPlan" && active.Err() == nil {
+				w.task.plan.Set(false)
+			}
+			if ticket.params["mode"] == "steer_input" && rec.Mode == "queue_input" {
+				w.notice.Set("Queued separately · the current turn will not receive this message")
+			}
 			if err := j.Forget(rec.Reference); err != nil {
 				w.notice.Set(err.Error())
 			}
@@ -187,7 +213,7 @@ func (w *Window) accept(rec client.Receipt) {
 			if w.draftKey == t.draftKey && w.input.Peek() == t.text && sameFiles(w.files.Peek(), t.files) {
 				w.files.Set(nil)
 				w.input.Set("")
-				w.reading.bottom()
+
 			}
 			if d := w.drafts[t.draftKey]; d.text == t.text && sameFiles(d.files, t.files) {
 				delete(w.drafts, t.draftKey)
@@ -293,6 +319,7 @@ func (w *Window) composer() {
 			w.composerInput.Label("Message").Style(s.MinHeight(40), s.Padding(4, 6), s.Width(s.Fill))
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				iconButton("Add attachments", clipIcon, w.chooseFiles)
+				ui.Button("Plan").Style(flat, s.When(w.task.plan, s.Background(tint), s.TextColor(accent))).OnClick(func() { w.task.plan.Set(!w.task.plan.Peek()) })
 				ui.Text(func() string {
 					if v := w.view.Get(); v != nil {
 						if v.State.Task.Model != "" {
@@ -310,6 +337,14 @@ func (w *Window) composer() {
 							w.attach()
 						}
 					})
+				})
+				ui.Show(func() bool {
+					v := w.view.Get()
+					return v != nil && v.State.Task.Status == "running" && !w.task.plan.Get()
+				}, func() {
+					ui.Button("Steer").Disabled(func() bool {
+						return !w.canSubmit() || strings.TrimSpace(w.input.Get()) == "" && len(w.files.Get()) == 0
+					}).OnClick(func() { w.sendMode(true) })
 				})
 				ui.PrimaryButton(func() string {
 					if w.sending.Get() {
