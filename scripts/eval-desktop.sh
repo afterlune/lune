@@ -16,9 +16,7 @@ fi
 go test -c -o "$lab/bundle/check" ./app/extensions/mcp
 timeout 40 scripts/desktop-lab.sh --check "$driver" "$lab/bundle" python3 main.py
 (
-  cd desktop
+  cd web
   npm run build
-  npm run build:web
-  node scripts/eval-ui.mjs web
-  timeout 60 ../scripts/desktop-lab.sh --ui "$(command -v node)" "$PWD" electron
+  node scripts/eval-ui.mjs
 )

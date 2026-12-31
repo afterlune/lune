@@ -30,11 +30,11 @@ try {
 	$env:GOWORK = Join-Path $workspaceRoot 'go.work'
 	$webTags = @()
 	if ($env:LUNE_EMBED_WEB -eq '1') {
-		Push-Location (Join-Path $workspaceRoot 'desktop')
+		Push-Location (Join-Path $workspaceRoot 'web')
 		try {
 			& npm ci --ignore-scripts
 			if ($LASTEXITCODE -ne 0) { throw 'Could not install Web dependencies.' }
-			& npm run build:web
+			& npm run build
 			if ($LASTEXITCODE -ne 0) { throw 'Could not build Web assets.' }
 			& node scripts/embed-web.mjs
 			if ($LASTEXITCODE -ne 0) { throw 'Could not stage Web assets.' }

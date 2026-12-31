@@ -16,10 +16,7 @@ sessions.db
 diag
 **/node_modules
 **/dist
-desktop/out/
-desktop/out-electron/
-desktop/release/
-desktop/resources/bin/
+desktop/
 docs/
 app/internal/app/webdist
 **/.cache

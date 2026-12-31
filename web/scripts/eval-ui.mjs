@@ -1,0 +1,45 @@
+// Exercise the built application with an empty profile. Do not inherit any
+// live Core connection, desktop configuration, or browser session.
+import { strict as assert } from 'node:assert'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
+import { firefox } from 'playwright'
+import { exerciseWorkbench } from './eval-workbench.mjs'
+
+const home = await mkdtemp(join(tmpdir(), 'lune-ui-'))
+const env = { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home }
+async function appearance(page, change) {
+  page.setDefaultTimeout(10000)
+  const picker = page.locator('.appearance select')
+  await picker.waitFor()
+  if (change) await picker.selectOption('dark')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  assert.equal(await picker.inputValue(), 'dark')
+  assert.equal(await page.locator('input[type=password]').count(), 1)
+}
+async function web() {
+  const browser = await firefox.launch({ env })
+  try {
+    const serveAssets = (page, origin) => page.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== origin) return route.abort()
+      const path = resolve('dist', '.' + (url.pathname === '/' ? '/index.html' : url.pathname))
+      if (!path.startsWith(resolve('dist') + sep)) return route.abort()
+      try { await route.fulfill({ path }) }
+      catch { await route.fulfill({ status: 404 }) }
+    })
+    const page = await browser.newPage()
+    await serveAssets(page, 'http://localhost')
+    await page.goto('http://localhost/')
+    await appearance(page, true)
+    await page.reload()
+    await appearance(page, false)
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lune:ui-preferences')).theme), 'dark')
+    await exerciseWorkbench(browser, serveAssets)
+  } finally { await browser.close() }
+}
+try {
+  await web()
+  console.log(JSON.stringify({ task: 'web', verified: true }))
+} finally { await rm(home, { force: true, recursive: true }) }

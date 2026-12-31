@@ -20,9 +20,9 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 
 (
-  cd desktop
+  cd web
   npm ci --ignore-scripts
-  npm run build:web
+  npm run build
   node scripts/embed-web.mjs
 )
 
