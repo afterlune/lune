@@ -27,9 +27,16 @@ type QueuedTurn struct {
 }
 
 type Entry struct {
+	Outcome struct {
+		Kind, CommandStatus string
+		ExitCode            *int
+	}
 	ID, ExecutionID, InputID, StreamID, CallEntryID, InvocationID string
 	Narration                                                     bool
 	Item                                                          struct {
+		Parts                                      json.RawMessage
+		IsError                                    bool `json:"is_error"`
+		Status                                     string
 		Type, Role, Name, Text                     string
 		CallID                                     string `json:"call_id"`
 		Content, Summary, Arguments, Output, Input json.RawMessage

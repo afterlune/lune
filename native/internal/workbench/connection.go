@@ -24,7 +24,8 @@ func (t target) label() string {
 }
 
 func (w *Window) open(dir string) { w.connect(target{dir: filepath.Clean(dir)}) }
-func (w *Window) connect(to target) {
+func (w *Window) leave() {
+	w.dismiss()
 	w.saveDraft()
 	if w.disconnect != nil {
 		w.disconnect()
@@ -43,13 +44,27 @@ func (w *Window) connect(to target) {
 	w.view.Set(nil)
 	w.rows.Set(nil)
 	w.input.Set("")
+	w.files.Set(nil)
 	w.receipts.Set(nil)
 	w.sending.Set(false)
+	w.workspace = nil
+	w.target = target{}
+	w.remote.Set(false)
+	w.dir.Set("")
+	w.ready.Set(false)
+	w.status.Set("")
+	w.nav.query.Set("")
+	w.nav.archived.Set(false)
+	w.nav.more.Set(false)
+	w.scope = ""
+	w.draftKey = ""
+}
+
+func (w *Window) connect(to target) {
+	w.leave()
 	w.target = to
 	w.remote.Set(to.endpoint != "")
 	w.dir.Set(to.label())
-	w.scope = ""
-	w.draftKey = ""
 	w.workspace, w.disconnect = context.WithCancel(w.life)
 	w.attach()
 }
@@ -112,6 +127,9 @@ func (w *Window) attach() {
 		w.post(ctx, func() {
 			w.peer = peer
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
+			if to.endpoint == "" {
+				w.loadSpaces(false)
+			}
 			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
 			w.scanReceipts()
 			if scope != "" && w.draftKey != "" {
@@ -147,34 +165,14 @@ func (w *Window) post(ctx context.Context, apply func()) {
 	})
 }
 
-func (w *Window) list(initial bool) {
-	w.listSeq++
-	seq := w.listSeq
-	request(w, w.link, func(ctx context.Context, c *client.Client) ([]client.Session, error) {
-		var items []client.Session
-		err := c.Call(ctx, "session.list", client.Params{"limit": 100}, &items)
-		return items, err
-	}, func(items []client.Session) {
-		if seq != w.listSeq {
-			return
-		}
-		w.sessions.Set(items)
-		if initial {
-			id := ""
-			if len(items) > 0 {
-				id = items[0].ID
-			}
-			w.selectSession(id)
-		}
-	})
-}
-
 func (w *Window) selectSession(id string) {
 	if w.peer == nil {
 		return
 	}
 	w.saveDraft()
+	w.dismiss()
 	w.selected.Set(id)
+	w.remember(id)
 	w.notice.Set("")
 	w.view.Set(nil)
 	w.rows.Set(nil)
@@ -212,8 +210,8 @@ func (w *Window) resumeSelection() {
 
 func (w *Window) receive(u client.Update) {
 	if v := u.View; v != nil {
-		w.view.Set(v)
 		w.install(v)
+		w.view.Set(v)
 		if w.panel.Peek() == "changes" {
 			w.loadChanges()
 		}

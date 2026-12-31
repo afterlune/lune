@@ -15,17 +15,22 @@ import (
 )
 
 type Window struct {
+	reading                          reading
+	byCall                           map[string]*message
+	files                            *ui.Signal[[]attachment]
+	composerInput                    *ui.TextAreaElement
+	nav                              navigation
+	dialog                           *ui.Signal[*dialog]
 	profile, scope                   string
 	target                           target
 	link                             context.Context
 	closeLink                        context.CancelFunc
 	ready, remote, sending, checking *ui.Signal[bool]
-	listSeq                          uint64
 	journal                          client.Journal
 	receipts                         *ui.Signal[[]client.Receipt]
 	draftKey                         string
 	retry                            map[string]submission
-	drafts                           map[string]string
+	drafts                           map[string]draft
 	subscription                     *client.Subscription
 	stream                           *answer
 	ui                               *ui.Context
@@ -53,8 +58,8 @@ type Window struct {
 
 func New(bundle platform.Bundle, version, dir string) *Window {
 	life, cancel := context.WithCancel(context.Background())
-	return &Window{profile: platform.Directory(), ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
-		receipts: ui.NewSignalFunc[[]client.Receipt](nil, nil), drafts: map[string]string{}, retry: map[string]submission{}, bundle: bundle, version: version, initial: dir, life: life, cancel: cancel,
+	return &Window{reading: newReading(), files: ui.NewSignalFunc[[]attachment](nil, nil), nav: newNavigation(), dialog: ui.NewSignal[*dialog](nil), profile: platform.Directory(), ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
+		receipts: ui.NewSignalFunc[[]client.Receipt](nil, nil), drafts: map[string]draft{}, retry: map[string]submission{}, bundle: bundle, version: version, initial: dir, life: life, cancel: cancel,
 		dir: ui.NewSignal(""), notice: ui.NewSignal(""), status: ui.NewSignal(""), selected: ui.NewSignal(""),
 		sessions: ui.NewSignalFunc[[]client.Session](nil, nil), view: ui.NewSignal[*client.View](nil),
 		rows: ui.NewSignalFunc[[]*message](nil, nil), input: ui.NewSignal(""),

@@ -15,11 +15,12 @@ type Workspace struct {
 	ID, Path, Name, LastSessionID string
 	IsOpen                        bool
 	LastOpenedAt                  int64
-	Sessions                      []struct {
-		SessionID, Title, TaskStatus, ExecutionID string
-		QueueCount                                int
-		Archived                                  bool
-	}
+	Sessions                      []WorkspaceSession
+}
+type WorkspaceSession struct {
+	SessionID, Title, TaskStatus, ExecutionID string
+	QueueCount                                int
+	Archived                                  bool
 }
 
 // Local requests are window-independent service operations. Their documents

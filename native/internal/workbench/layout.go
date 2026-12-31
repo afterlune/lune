@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/afterlune/lune/native/internal/client"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -47,6 +46,15 @@ func iconButton(name string, icon *ui.SVG, click func()) ui.Element {
 
 func (w *Window) View() {
 	w.ui = ui.Current()
+	w.ui.SetMenuPresentation(ui.PopoverMenus)
+	ui.Shortcut(ui.Cmd, ui.KeyB, func() { w.sidebar.Set(!w.sidebar.Peek()) })
+	ui.Shortcut(ui.Cmd, ui.KeyN, w.newSession)
+	ui.Shortcut(ui.Cmd, ui.KeyO, w.choose)
+	ui.Shortcut(ui.Cmd, ui.KeyBackquote, func() {
+		if w.target.dir != "" {
+			w.toggle("terminal")
+		}
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.FontSize(14)).Children(func() {
 		ui.Split(ui.NewSignal(float32(248)), w.navigation, func() {
 			ui.Split(w.width, w.conversation, w.inspector).Second().Collapsed(func() bool { return w.panel.Get() == "" }).
@@ -54,37 +62,16 @@ func (w *Window) View() {
 		}).Limits(ui.SplitLimits{FirstMin: 192, FirstMax: 380, SecondMin: 480}).Reset(248).
 			Collapsed(func() bool { return !w.sidebar.Get() }).Style(fill)
 	})
-	if w.initial != "" {
+	w.dialogs()
+	if w.initial == "" {
+		w.loadSpaces(true)
+	} else {
 		w.ui.Post(func() {
 			if w.life.Err() == nil {
 				w.open(w.initial)
 			}
 		})
 	}
-}
-
-func (w *Window) navigation() {
-	ui.Column().Style(fill, s.Background(side)).Children(func() {
-		ui.Row().Style(bar).Children(func() {
-			ui.Text("Lune").Style(s.FontSize(18), strong)
-			ui.Spacer()
-			iconButton("New session", plusIcon, func() { w.selectSession("") }).Disabled(func() bool { return !w.ready.Get() && w.status.Get() != "Disconnected" })
-			iconButton("Open workspace", folderIcon, w.choose)
-		})
-		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
-			ui.Text(func() string { return filepath.Base(w.dir.Get()) }).Style(s.Padding(10, 16), strong, ellipsis).Tooltip(w.dir)
-			ui.List(w.sessions, func(item client.Session) string { return item.ID }, func(item client.Session, _ ui.ListRow) {
-				title := item.Title
-				if title == "" {
-					title = "New session"
-				}
-				ui.Button("").Label(title).Style(flat, s.Grow(1), s.Justify(s.Start), s.MinWidth(0), s.Padding(9, 12),
-					s.When(func() bool { return w.selected.Get() == item.ID }, s.Background(tint), s.TextColor(accent))).
-					OnClick(func() { w.selectSession(item.ID) }).Children(func() { ui.Text(title).Style(ellipsis).TooltipTruncated() })
-			}).RowStyle(s.Padding(1, 8)).Style(fill)
-		}, func() { ui.Spacer() })
-		ui.Text(w.status).Style(muted, s.Padding(14, 18))
-	})
 }
 
 func (w *Window) conversation() {
@@ -102,11 +89,19 @@ func (w *Window) conversation() {
 				return ""
 			}).Style(strong, ellipsis, s.Grow(1))
 			ui.Show(func() bool { return w.dir.Get() != "" }, func() {
+				ui.Show(func() bool { return w.view.Get() != nil }, func() {
+					menuIcon("Conversation actions", moreIcon, func(m *ui.Menu) {
+						if v := w.view.Peek(); v != nil {
+							w.sessionMenu(m, v.Session)
+						}
+					})
+				})
 				iconButton("Changes", changesIcon, func() { w.toggle("changes") })
 				ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
 			})
 		})
 		ui.Divider()
+		w.findBar()
 		w.history()
 		ui.Show(func() bool { return w.notice.Get() != "" }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Background(side), s.Padding(8, 16)).Children(func() {

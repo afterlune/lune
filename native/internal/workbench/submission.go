@@ -6,6 +6,7 @@ import (
 
 	"github.com/afterlune/lune/native/internal/client"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,21 +14,25 @@ type submission struct {
 	ref            client.Reference
 	params         client.Params
 	draftKey, text string
+	files          []attachment
 }
 
 func (w *Window) saveDraft() {
+	w.bookmark()
 	if w.draftKey == "" {
 		return
 	}
-	if w.input.Peek() == "" {
+	if w.input.Peek() == "" && len(w.files.Peek()) == 0 {
 		delete(w.drafts, w.draftKey)
 	} else {
-		w.drafts[w.draftKey] = w.input.Peek()
+		w.drafts[w.draftKey] = draft{text: w.input.Peek(), files: w.files.Peek()}
 	}
 }
 func (w *Window) restoreDraft() {
 	w.draftKey = w.scope + "\x00" + w.selected.Peek()
-	w.input.Set(w.drafts[w.draftKey])
+	w.reading.reset(w.draftKey)
+	w.input.Set(w.drafts[w.draftKey].text)
+	w.files.Set(w.drafts[w.draftKey].files)
 }
 
 func (w *Window) busy() bool {
@@ -53,7 +58,8 @@ func (w *Window) send() {
 		return
 	}
 	text := w.input.Peek()
-	if strings.TrimSpace(text) == "" {
+	files := w.files.Peek()
+	if strings.TrimSpace(text) == "" && len(files) == 0 {
 		return
 	}
 	mode := "start_if_idle"
@@ -61,6 +67,17 @@ func (w *Window) send() {
 		mode = "queue_input"
 	}
 	params := client.Params{"input": text, "mode": mode}
+	if len(files) > 0 {
+		if err := validate(files); err != nil {
+			w.notice.Set(err.Error())
+			return
+		}
+		if len(text) > 128<<10 {
+			w.notice.Set("Messages with attachments are limited to 128 KiB")
+			return
+		}
+		params["attachments"] = files
+	}
 	if w.selected.Peek() != "" {
 		w.submit("turn.submit", w.selected.Peek(), params)
 		return
@@ -83,6 +100,7 @@ func (w *Window) send() {
 			}
 			delete(w.drafts, w.draftKey)
 			w.selected.Set(created.ID)
+			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
 			w.resumeSelection()
 			w.submit("turn.submit", created.ID, params)
@@ -101,6 +119,7 @@ func (w *Window) submit(action, source string, p client.Params) {
 	if action == "turn.submit" {
 		ticket.draftKey = w.draftKey
 		ticket.text, _ = p["input"].(string)
+		ticket.files, _ = p["attachments"].([]attachment)
 	}
 	w.transmit(ticket)
 }
@@ -165,10 +184,12 @@ func (w *Window) transmit(ticket submission) {
 func (w *Window) accept(rec client.Receipt) {
 	if t, ok := w.retry[rec.ID]; ok {
 		if t.draftKey != "" {
-			if w.draftKey == t.draftKey && w.input.Peek() == t.text {
+			if w.draftKey == t.draftKey && w.input.Peek() == t.text && sameFiles(w.files.Peek(), t.files) {
+				w.files.Set(nil)
 				w.input.Set("")
+				w.reading.bottom()
 			}
-			if w.drafts[t.draftKey] == t.text {
+			if d := w.drafts[t.draftKey]; d.text == t.text && sameFiles(d.files, t.files) {
 				delete(w.drafts, t.draftKey)
 			}
 		}
@@ -257,15 +278,21 @@ func (w *Window) receiptBar() {
 func (w *Window) composer() {
 	w.receiptBar()
 	ui.Row().Style(s.Justify(s.Center), s.Padding(18, 26)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MaxWidth(820), s.MinWidth(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Padding(10, 12), s.Gap(6)).Children(func() {
-			ui.TextAreaBase(w.input).Lines(2, 8).Placeholder("Message Lune").OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
+		ui.Column().Style(s.Grow(1), s.MaxWidth(820), s.MinWidth(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Padding(10, 12), s.Gap(6)).OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.FileList, transfer.PNG}}, func(d transfer.Drop) { w.importData(d.Data) }).Children(func() {
+			ui.Dynamic(func() { w.attachmentRow(w.files.Get(), true) })
+			w.composerInput = ui.TextAreaBase(w.input).Lines(2, 8).Placeholder("Message Lune").OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyV && k.Mods == ui.Cmd && w.importData(w.ui.Clipboard().Data(transfer.FileList, transfer.PNG)) {
+					return true
+				}
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
 					w.send()
 					return true
 				}
 				return false
-			}).Label("Message").Style(s.MinHeight(40), s.Padding(4, 6), s.Width(s.Fill))
+			})
+			w.composerInput.Label("Message").Style(s.MinHeight(40), s.Padding(4, 6), s.Width(s.Fill))
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				iconButton("Add attachments", clipIcon, w.chooseFiles)
 				ui.Text(func() string {
 					if v := w.view.Get(); v != nil {
 						if v.State.Task.Model != "" {
@@ -293,7 +320,9 @@ func (w *Window) composer() {
 					}
 					return "Send"
 				}).
-					Disabled(func() bool { return !w.canSubmit() || strings.TrimSpace(w.input.Get()) == "" }).OnClick(w.send)
+					Disabled(func() bool {
+						return !w.canSubmit() || strings.TrimSpace(w.input.Get()) == "" && len(w.files.Get()) == 0
+					}).OnClick(w.send)
 			})
 		})
 	})
