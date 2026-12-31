@@ -18,21 +18,7 @@ var (
 
 func (w *Window) history() {
 	ui.Column().Style(fill).Children(func() {
-		ui.Show(func() bool { return len(w.rows.Get()) == 0 }, func() {
-			ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
-				ui.Text("Lune").Style(s.FontSize(32), strong)
-				ui.Show(func() bool { return w.dir.Get() == "" }, func() {
-					ui.PrimaryButton("Open workspace").OnClick(w.choose)
-				}, func() {
-					ui.Text(func() string {
-						if w.ready.Get() && w.selected.Get() == "" {
-							return "What would you like to work on?"
-						}
-						return w.status.Get()
-					}).Style(muted)
-				})
-			})
-		}, func() {
+		ui.Show(func() bool { return len(w.rows.Get()) == 0 }, w.start, func() {
 			l := ui.List(w.rows, func(m *message) string { return m.key }, func(m *message, row ui.ListRow) {
 				w.reading.track(m, row)
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
@@ -43,7 +29,7 @@ func (w *Window) history() {
 			ui.AfterFrame(w.readFrame)
 			ui.Show(func() bool { return !l.AtEnd() }, func() {
 				ui.Row().Style(s.Justify(s.Center), s.Padding(2, 4)).Children(func() {
-					ui.Button("Jump to latest").Style(flat, muted, s.Background(side)).OnClick(w.reading.bottom)
+					ui.Button(tr("Jump to latest")).Style(flat, muted, s.Background(side)).OnClick(w.reading.bottom)
 				})
 			})
 		})
@@ -54,7 +40,7 @@ func (w *Window) renderRow(m *message) {
 	switch m.role {
 	case "user":
 		ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
-			iconButton("Edit and resend", editIcon, func() { w.edit(m) }).Disabled(func() bool { return !w.canSubmit() || w.busy() }).Style(muted)
+			iconButton(tr("Edit and resend"), editIcon, func() { w.edit(m) }).Disabled(func() bool { return !w.canSubmit() || w.busy() }).Style(muted)
 			ui.Column().Style(s.MinWidth(0), s.MaxWidth(620), s.Background(tint), s.Padding(11, 15), s.Radius(14), s.Gap(6)).Children(func() {
 				if m.text.Peek() != "" {
 					ui.Text(m.text).Selectable()
@@ -63,15 +49,15 @@ func (w *Window) renderRow(m *message) {
 			})
 		})
 	case "reasoning":
-		w.fold("Reasoning", func() { ui.Text(m.text).Selectable().Style(muted) })
+		w.fold(tr("Reasoning"), func() { ui.Text(m.text).Selectable().Style(muted) })
 	case "tools":
-		label := fmt.Sprintf("%d tool calls", len(m.tools))
+		label := fmt.Sprintf(tr("%d tool calls"), len(m.tools))
 		if len(m.tools) == 1 {
 			label = m.tools[0].name + "  ·  " + m.tools[0].outcome
 		}
 		w.fold(label, func() {
 			for _, call := range m.tools {
-				ui.Text(call.name + "   " + call.outcome).Style(strong)
+				ui.Text(call.name + "   " + tr(call.outcome)).Style(strong)
 				if call.args != "" {
 					ui.Text(call.args).Selectable().Style(muted)
 				}
@@ -89,18 +75,18 @@ func (w *Window) renderRow(m *message) {
 			return
 		}
 		ui.Column().Selectable().CopyData(markdown.CopyData).Children(func() {
-			markdown.Stream(m.text, m.done, &markdown.Options{ShareSelection: true})
+			ui.DynamicOn(func() [2]int { p := w.desktop.prefs.Get(); return [2]int{p.BodySize, p.CodeSize} }, func([2]int) { markdown.Stream(m.text, m.done, w.markdownOptions()) })
 		})
 		ui.Show(m.done, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				iconButton("Copy answer", copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(23), s.Height(23))
+				iconButton(tr("Copy answer"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(23), s.Height(23))
 			})
 		})
 	}
 }
 
 func (w *Window) fold(title string, body func()) {
-	open := ui.NewSignal(false)
+	open := ui.NewSignal(w.desktop.prefs.Peek().Details)
 	ui.Button(func() string {
 		if open.Get() {
 			return "⌄   " + title
@@ -138,30 +124,30 @@ func (w *Window) edit(m *message) {
 	files := ui.NewSignalFunc(slices.Clone(m.files), func(_, _ []attachment) bool { return false })
 	w.preview(turns, func(p preview) {
 		if p.Removed != turns || p.Digest == "" || w.view.Peek() == nil || w.view.Peek().Revision != v.Revision {
-			w.notice.Set("History changed · refresh the session before editing")
+			w.notice.Set(tr("History changed · refresh the session before editing"))
 			w.subscription.Refresh()
 			return
 		}
-		w.show("Edit and resend", 580, func() {
-			ui.Text(fmt.Sprintf("Replace the last %d user turns. Files stay unchanged.", turns)).Style(muted)
-			ui.TextArea(value).Lines(3, 8).Label("Edited message").Focus()
+		w.show(tr("Edit and resend"), 580, func() {
+			ui.Text(fmt.Sprintf(tr("Replace the last %d user turns. Files stay unchanged."), turns)).Style(muted)
+			ui.TextArea(value).Lines(3, 8).Label(tr("Edited message")).Focus()
 			ui.Dynamic(func() {
 				selected := files.Get()
 				for i, a := range selected {
 					ui.Row().Style(s.Align(s.Center)).Children(func() {
 						ui.Text(a.Name).Style(ellipsis, s.Grow(1))
-						iconButton("Remove "+a.Name, closeIcon, func() { files.Set(slices.Delete(slices.Clone(selected), i, i+1)) })
+						iconButton(tr("Remove ")+a.Name, closeIcon, func() { files.Set(slices.Delete(slices.Clone(selected), i, i+1)) })
 					})
 				}
 			})
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-				ui.Button("Cancel").OnClick(w.dismiss)
-				ui.PrimaryButton("Replace and send").Disabled(func() bool {
+				ui.Button(tr("Cancel")).OnClick(w.dismiss)
+				ui.PrimaryButton(tr("Replace and send")).Disabled(func() bool {
 					return !w.canSubmit() || w.busy() || strings.TrimSpace(value.Get()) == "" && len(files.Get()) == 0
 				}).OnClick(func() {
 					if w.view.Peek() == nil || w.view.Peek().Revision != v.Revision {
 						w.dismiss()
-						w.notice.Set("History changed · try again")
+						w.notice.Set(tr("History changed · try again"))
 						return
 					}
 					w.dismiss()

@@ -39,7 +39,7 @@ func (w *Window) observe(e client.Event) {
 			t.started = time.Now()
 		}
 		t.agents.Set(nil)
-		t.status.Set("Working")
+		t.status.Set(tr("Working"))
 	case "task_finished", "task_discarded":
 		t.status.Set("")
 		t.started = time.Time{}
@@ -50,10 +50,10 @@ func (w *Window) observe(e client.Event) {
 		if c := e.Compaction; c != nil {
 			switch c.Stage {
 			case "started", "start":
-				t.status.Set("Compacting")
+				t.status.Set(tr("Compacting"))
 			case "completed", "finished":
-				t.status.Set("Working")
-				w.notice.Set(fmt.Sprintf("Compacted · %d → %d · %s", c.BeforeTokens, c.AfterTokens, c.Backend))
+				t.status.Set(tr("Working"))
+				w.notice.Set(fmt.Sprintf(tr("Compacted · %d → %d · %s"), c.BeforeTokens, c.AfterTokens, c.Backend))
 			default:
 				if c.Error != "" {
 					w.notice.Set(c.Error)
@@ -62,9 +62,9 @@ func (w *Window) observe(e client.Event) {
 		}
 		return
 	case "model_retry":
-		t.status.Set("Retrying")
+		t.status.Set(tr("Retrying"))
 	case "model_recovery_resumed":
-		t.status.Set("Resuming")
+		t.status.Set(tr("Resuming"))
 	case "tool_started", "tool_finished", "agent_started", "agent_finished", "model_stream":
 	default:
 		return
@@ -99,7 +99,7 @@ func (w *Window) observe(e client.Event) {
 			a.detail = e.Tool.Name
 		}
 	case "tool_finished":
-		a.detail = "Working"
+		a.detail = tr("Working")
 	case "agent_finished", "task_finished", "task_discarded":
 		a.status = e.Status
 		if a.status == "" {
@@ -110,10 +110,10 @@ func (w *Window) observe(e client.Event) {
 		if stream := e.Stream; stream != nil {
 			switch stream.Type {
 			case "reasoning_delta":
-				a.detail = "Thinking"
+				a.detail = tr("Thinking")
 				a.reasoning = appendTail(a.reasoning, stream.Delta)
 			case "text_delta":
-				a.detail = "Writing"
+				a.detail = tr("Writing")
 				if id != "lead" {
 					a.output = appendTail(a.output, stream.Delta)
 				}
@@ -145,7 +145,7 @@ func (w *Window) elapsed() {
 }
 
 func (w *Window) agents(filter string) {
-	w.show("Activity", 620, func() {
+	w.show(tr("Activity"), 620, func() {
 		ui.ScrollView().Style(s.MaxHeight(405), s.MinHeight(100)).Children(func() {
 			ui.Dynamic(func() {
 				count := 0
@@ -156,7 +156,7 @@ func (w *Window) agents(filter string) {
 					count++
 					ui.Column().Style(s.Padding(12), s.Gap(6)).Children(func() {
 						ui.Text(a.name + "  ·  " + a.status).Style(strong)
-						ui.Text(fmt.Sprintf("%s  %s  ·  %d tools", a.role, a.model, a.tools)).Style(muted)
+						ui.Text(fmt.Sprintf(tr("%s  %s  ·  %d tools"), a.role, a.model, a.tools)).Style(muted)
 						for _, s := range []string{a.task, a.detail, a.reasoning, a.output} {
 							if s != "" {
 								ui.Text(s).Selectable()
@@ -165,7 +165,7 @@ func (w *Window) agents(filter string) {
 					})
 				}
 				if count == 0 {
-					ui.Text("No live activity to show").Style(muted, s.Padding(10))
+					ui.Text(tr("No live activity to show")).Style(muted, s.Padding(10))
 				}
 			})
 		})

@@ -53,7 +53,7 @@ func (w *Window) export(id string) {
 		}
 		return exportText(v), nil
 	}, func(text string) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export Markdown", DefaultPath: "conversation.md", Filters: []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}}})
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: tr("Export Markdown"), DefaultPath: "conversation.md", Filters: []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}}})
 		if err != nil {
 			w.notice.Set(err.Error())
 			return
@@ -67,7 +67,7 @@ func (w *Window) export(id string) {
 				if err != nil {
 					w.notice.Set(err.Error())
 				} else {
-					w.notice.Set("Markdown exported")
+					w.notice.Set(tr("Markdown exported"))
 				}
 			})
 		}()

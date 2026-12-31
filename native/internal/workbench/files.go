@@ -48,11 +48,11 @@ func directory(ctx context.Context, c client.Caller, dir string, offset int) (*c
 		return nil, err
 	}
 	if page.More && (page.NextOffset <= offset || page.NextOffset != offset+len(page.Items)) {
-		return nil, errors.New("invalid workspace file page")
+		return nil, errors.New(tr("invalid workspace file page"))
 	}
 	for _, item := range page.Items {
 		if item.Name == "" || item.Name == "." || item.Name == ".." || strings.ContainsAny(item.Name, "/\\") || (item.Kind != "directory" && item.Kind != "file") {
-			return nil, errors.New("invalid directory entry")
+			return nil, errors.New(tr("invalid directory entry"))
 		}
 	}
 	return &page, nil
@@ -176,12 +176,12 @@ func (w *Window) fileBrowser() {
 	ui.SplitVertical(f.height, func() {
 		ui.Column().Style(fill).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Padding(5, 9), s.Gap(6)).Children(func() {
-				ui.SearchField(f.filter).Placeholder("Filter files").OnChange(f.rebuild).Style(s.Grow(1), s.MinWidth(0))
-				iconButton("Refresh files", refreshIcon, w.refreshFiles)
+				ui.SearchField(f.filter).Placeholder(tr("Filter files")).OnChange(f.rebuild).Style(s.Grow(1), s.MinWidth(0))
+				iconButton(tr("Refresh files"), refreshIcon, w.refreshFiles)
 			})
 			ui.List(f.entries, func(e treeRow) string { return e.kind + ":" + e.path }, func(e treeRow, _ ui.ListRow) {
 				if e.kind == "more" {
-					ui.Button("Load more").Style(flat).OnClick(func() {
+					ui.Button(tr("Load more")).Style(flat).OnClick(func() {
 						if d := f.dirs[e.path]; d != nil {
 							w.folder(e.path, d.NextOffset)
 						}
@@ -201,9 +201,9 @@ func (w *Window) fileBrowser() {
 				}
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(0, 6, 0, float32(min(100, 8+e.depth*16))), s.Hover(s.Background(side)),
 					s.When(func() bool { return f.file.Get() == e.path }, s.Background(tint))).ContextMenu(func(m *ui.Menu) {
-					m.Item("Insert path").OnClick(func() { w.insertPath(e.path) })
-					m.Item("Copy path").OnClick(func() { w.ui.Clipboard().SetText(e.path) })
-					m.Item("Review").Disabled(!w.canSubmit()).OnClick(func() { w.analyze("review", e.path) })
+					m.Item(tr("Insert path")).OnClick(func() { w.insertPath(e.path) })
+					m.Item(tr("Copy path")).OnClick(func() { w.ui.Clipboard().SetText(e.path) })
+					m.Item(tr("Review")).Disabled(!w.canSubmit()).OnClick(func() { w.analyze("review", e.path) })
 				}).Children(func() {
 					ui.Button("").Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Gap(6), s.Padding(6)).Label(e.path).OnClick(click).Children(func() {
 						icon := documentIcon
@@ -218,7 +218,7 @@ func (w *Window) fileBrowser() {
 						ui.Icon(icon).Style(muted)
 						ui.Text(path.Base(e.path)).Style(ellipsis).Tooltip(e.path)
 					})
-					iconButton("Insert "+e.path, plusIcon, func() { w.insertPath(e.path) }).Style(s.Width(25), s.Height(25), muted)
+					iconButton(tr("Insert ")+e.path, plusIcon, func() { w.insertPath(e.path) }).Style(s.Width(25), s.Height(25), muted)
 				})
 			}).RowStyle(s.Padding(0)).Style(fill)
 		})
@@ -230,7 +230,7 @@ func (w *Window) fileBrowser() {
 			})
 			ui.DynamicOn(f.preview.Get, func(st *editor.State) {
 				if st == nil {
-					ui.Text("Select a text file to preview").Style(muted, s.Padding(12))
+					ui.Text(tr("Select a text file to preview")).Style(muted, s.Padding(12))
 					return
 				}
 				editor.View(st).Style(fill)

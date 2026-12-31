@@ -31,20 +31,20 @@ func (w *Window) pending(v *client.View) []requestCard {
 		switch {
 		case p.Approval != nil:
 			a := p.Approval
-			add("approve/"+a.ID, "Approval required · "+a.Tool, func() { w.approval(a) })
+			add("approve/"+a.ID, tr("Approval required · ")+a.Tool, func() { w.approval(a) })
 		case p.ToolRecovery != nil:
 			t := p.ToolRecovery
-			add("tool/"+t.InvocationID, "Verify tool result · "+t.Tool, func() { w.toolRecovery(t) })
+			add("tool/"+t.InvocationID, tr("Verify tool result · ")+t.Tool, func() { w.toolRecovery(t) })
 		case p.UserQuestion != nil:
 			q := p.UserQuestion
-			add("question/"+q.ExecutionID+"/"+q.InvocationID+"/"+q.CallID, "Lune has a question", func() { w.question(q) })
+			add("question/"+q.ExecutionID+"/"+q.InvocationID+"/"+q.CallID, tr("Lune has a question"), func() { w.question(q) })
 		case p.ExternalWait != nil:
 			wait := p.ExternalWait
-			add("wait/"+wait.ID, "Waiting · "+wait.Tool, func() { w.external(wait) })
+			add("wait/"+wait.ID, tr("Waiting · ")+wait.Tool, func() { w.external(wait) })
 		}
 	}
 	for _, i := range w.task.live.Get() {
-		add("mcp/"+i.ID, "Interaction · "+i.ServerName, func() { w.interaction(i) })
+		add("mcp/"+i.ID, tr("Interaction · ")+i.ServerName, func() { w.interaction(i) })
 	}
 	return cards
 }
@@ -61,7 +61,7 @@ func (w *Window) requests(cards []requestCard) {
 		cards[0].show()
 		return
 	}
-	w.show("Pending requests", 480, func() {
+	w.show(tr("Pending requests"), 480, func() {
 		ui.ScrollView().Style(s.MaxHeight(320)).Children(func() {
 			for _, card := range cards {
 				ui.Button(card.title).OnClick(card.show).Style(flat, s.Justify(s.Start))
@@ -77,7 +77,7 @@ func (w *Window) resolve(method string, p client.Params) {
 	}
 	if !slices.ContainsFunc(w.pending(w.view.Peek()), func(c requestCard) bool { return c.key == d.wait }) {
 		w.dismiss()
-		w.notice.Set("Request is no longer pending")
+		w.notice.Set(tr("Request is no longer pending"))
 		return
 	}
 	w.act(method, p, func() {
@@ -98,7 +98,7 @@ func details(text string) {
 
 func (w *Window) approval(a *client.Approval) {
 	if a.AgentID != "" && a.AgentID != "lead" {
-		ui.Text("Agent · " + a.AgentID).Style(muted)
+		ui.Text(tr("Agent · ") + a.AgentID).Style(muted)
 	}
 	if a.Reason != "" {
 		ui.Text(a.Reason).Selectable()
@@ -110,27 +110,27 @@ func (w *Window) approval(a *client.Approval) {
 	choice := func(value string) { w.resolve("approval.resolve", client.Params{"id": a.ID, "decision": value}) }
 	confirmed := ui.NewSignal(false)
 	if a.RequireExplicitConfirmation {
-		ui.Checkbox(confirmed, "I have reviewed and explicitly confirm this operation.")
+		ui.Checkbox(confirmed, tr("I have reviewed and explicitly confirm this operation."))
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("Deny").Disabled(w.blocked).OnClick(func() { choice("deny") })
+		ui.Button(tr("Deny")).Disabled(w.blocked).OnClick(func() { choice("deny") })
 		ui.Spacer()
 		if !a.RequireExplicitConfirmation {
-			label := "Allow same action this session"
+			label := tr("Allow same action this session")
 			if a.PathGrant != nil {
-				label = "Allow directory this session"
+				label = tr("Allow directory this session")
 			}
 			ui.Button(label).Disabled(w.blocked).OnClick(func() { choice("allow_session") })
 		}
-		ui.Button("Allow once").Disabled(func() bool { return w.blocked() || a.RequireExplicitConfirmation && !confirmed.Get() }).OnClick(func() { choice("allow_once") })
+		ui.Button(tr("Allow once")).Disabled(func() bool { return w.blocked() || a.RequireExplicitConfirmation && !confirmed.Get() }).OnClick(func() { choice("allow_once") })
 	})
 }
 
 func (w *Window) toolRecovery(t *client.ToolRecovery) {
-	ui.Text("The result is unknown. Check what actually happened before continuing.")
+	ui.Text(tr("The result is unknown. Check what actually happened before continuing."))
 	details(pretty(t.Arguments))
 	result := ui.NewSignal("")
-	ui.TextArea(result).Lines(2, 5).Placeholder("Verified result").Label("Verified result")
+	ui.TextArea(result).Lines(2, 5).Placeholder(tr("Verified result")).Label(tr("Verified result"))
 	submit := func(decision string) {
 		p := client.Params{"invocationId": t.InvocationID, "decision": decision}
 		if decision == "resolve" {
@@ -139,24 +139,24 @@ func (w *Window) toolRecovery(t *client.ToolRecovery) {
 		w.resolve("toolRecovery.resolve", p)
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("Skip").Disabled(w.blocked).OnClick(func() { submit("skip") })
+		ui.Button(tr("Skip")).Disabled(w.blocked).OnClick(func() { submit("skip") })
 		if t.RetryAllowed {
-			ui.Button("Retry tool").Disabled(w.blocked).OnClick(func() { submit("retry") })
+			ui.Button(tr("Retry tool")).Disabled(w.blocked).OnClick(func() { submit("retry") })
 		}
 		ui.Spacer()
-		ui.PrimaryButton("Record result").Disabled(func() bool { return w.blocked() || strings.TrimSpace(result.Get()) == "" }).OnClick(func() { submit("resolve") })
+		ui.PrimaryButton(tr("Record result")).Disabled(func() bool { return w.blocked() || strings.TrimSpace(result.Get()) == "" }).OnClick(func() { submit("resolve") })
 	})
 }
 
 func (w *Window) interaction(i client.Interaction) {
 	details(pretty(i.Request))
 	value := ui.NewSignal("")
-	ui.TextArea(value).Lines(3, 7).Placeholder("JSON response").Label("JSON response")
+	ui.TextArea(value).Lines(3, 7).Placeholder(tr("JSON response")).Label(tr("JSON response"))
 	send := func(resp any) { w.resolve("interaction.resolve", client.Params{"id": i.ID, "response": resp}) }
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Button("Decline").Disabled(w.blocked).OnClick(func() { send(client.Params{"action": "decline"}) })
+		ui.Button(tr("Decline")).Disabled(w.blocked).OnClick(func() { send(client.Params{"action": "decline"}) })
 		ui.Spacer()
-		ui.PrimaryButton("Send response").Disabled(func() bool { return w.blocked() || !json.Valid([]byte(value.Get())) }).OnClick(func() { send(json.RawMessage(value.Peek())) })
+		ui.PrimaryButton(tr("Send response")).Disabled(func() bool { return w.blocked() || !json.Valid([]byte(value.Get())) }).OnClick(func() { send(json.RawMessage(value.Peek())) })
 	})
 }
 
@@ -164,14 +164,14 @@ func (w *Window) external(wait *client.Wait) {
 	ui.Text(wait.Reason)
 	details(pretty(wait.Metadata))
 	value := ui.NewSignal("")
-	ui.TextArea(value).Lines(2, 5).Placeholder("Result or error").Label("External result")
+	ui.TextArea(value).Lines(2, 5).Placeholder(tr("Result or error")).Label(tr("External result"))
 	resolve := func(field string) {
 		w.resolve("externalWait.complete", client.Params{"requestId": wait.ID, field: value.Peek()})
 	}
 	off := func() bool { return w.blocked() || strings.TrimSpace(value.Get()) == "" }
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-		ui.Button("Report error").Disabled(off).OnClick(func() { resolve("error") })
-		ui.Button("Record result").Disabled(off).OnClick(func() { resolve("output") })
+		ui.Button(tr("Report error")).Disabled(off).OnClick(func() { resolve("error") })
+		ui.Button(tr("Record result")).Disabled(off).OnClick(func() { resolve("output") })
 	})
 }
 
@@ -203,7 +203,7 @@ func (w *Window) question(q *client.QuestionRequest) {
 				for _, opt := range item.Options {
 					label := opt.Label
 					if opt.Recommended {
-						label += "  ·  Recommended"
+						label += tr("  ·  Recommended")
 					}
 					ui.Button("").Label(opt.Label).OnClick(func() { fields[i].Set(opt.Label) }).Style(flat, s.Justify(s.Start), s.When(func() bool { return fields[i].Get() == opt.Label }, s.Background(tint))).Children(func() {
 						ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
@@ -214,7 +214,7 @@ func (w *Window) question(q *client.QuestionRequest) {
 						})
 					})
 				}
-				ui.TextArea(fields[i]).Lines(1, 4).Placeholder("Your answer").Label(item.Question).Style(s.MinHeight(32))
+				ui.TextArea(fields[i]).Lines(1, 4).Placeholder(tr("Your answer")).Label(item.Question).Style(s.MinHeight(32))
 			}
 		})
 	})
@@ -237,10 +237,10 @@ func (w *Window) question(q *client.QuestionRequest) {
 		return out
 	}
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-		ui.Button("Save draft").Disabled(w.blocked).OnClick(func() {
+		ui.Button(tr("Save draft")).Disabled(w.blocked).OnClick(func() {
 			w.resolve("question.saveDraft", client.Params{"wait": q.Wait(), "draft": draft()})
 		})
-		ui.PrimaryButton("Send answers").Disabled(func() bool {
+		ui.PrimaryButton(tr("Send answers")).Disabled(func() bool {
 			if w.blocked() || len(fields) == 0 {
 				return true
 			}

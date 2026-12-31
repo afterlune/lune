@@ -27,9 +27,10 @@ type attachment struct {
 	Data      []byte `json:"data"`
 }
 type draft struct {
-	plan  bool
-	text  string
-	files []attachment
+	settings map[string]any
+	plan     bool
+	text     string
+	files    []attachment
 }
 
 var mediaTypes = map[string]string{
@@ -40,7 +41,7 @@ var mediaTypes = map[string]string{
 func (a attachment) isImage() bool { return strings.HasPrefix(a.MediaType, "image/") }
 func (a attachment) valid() error {
 	if a.Name == "" || a.Name == "." || a.Name == ".." || len(a.Name) > 255 || strings.ContainsAny(a.Name, "/\\") || strings.ContainsFunc(a.Name, unicode.IsControl) {
-		return errors.New("invalid attachment name")
+		return errors.New(tr("invalid attachment name"))
 	}
 	if a.MediaType == "" || mediaTypes[strings.ToLower(filepath.Ext(a.Name))] != a.MediaType {
 		return errors.New("use TXT, Markdown, CSV, PNG or JPEG")
@@ -48,10 +49,10 @@ func (a attachment) valid() error {
 	if a.isImage() {
 		c, format, err := image.DecodeConfig(bytes.NewReader(a.Data))
 		if len(a.Data) > 2<<20 || err != nil || "image/"+format != a.MediaType || c.Width < 1 || c.Height < 1 || max(c.Width, c.Height) > 8192 {
-			return fmt.Errorf("%s must be a valid image up to 2 MiB and 8192 pixels per side", a.Name)
+			return fmt.Errorf(tr("%s must be a valid image up to 2 MiB and 8192 pixels per side"), a.Name)
 		}
 	} else if len(a.Data) > 128<<10 || !utf8.Valid(a.Data) || bytes.IndexByte(a.Data, 0) >= 0 {
-		return fmt.Errorf("%s must be UTF-8 text up to 128 KiB", a.Name)
+		return fmt.Errorf(tr("%s must be UTF-8 text up to 128 KiB"), a.Name)
 	}
 	return nil
 }
@@ -65,7 +66,7 @@ func validate(files []attachment) error {
 		size += len(a.Data)
 	}
 	if len(files) > 5 || size > 4<<20 {
-		return errors.New("attach up to five files totalling at most 4 MiB")
+		return errors.New(tr("attach up to five files totalling at most 4 MiB"))
 	}
 	return nil
 }
@@ -77,7 +78,7 @@ func readAttachment(path string) (attachment, error) {
 	}
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return a, errors.New("choose a regular file")
+		return a, errors.New(tr("choose a regular file"))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -96,7 +97,7 @@ func readAttachment(path string) (attachment, error) {
 }
 
 func (w *Window) chooseFiles() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Add attachments", Multiple: true, Filters: []mygo.FileFilter{{Name: "Text and images", Extensions: []string{"md", "markdown", "txt", "csv", "png", "jpg", "jpeg"}}}})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: tr("Add attachments"), Multiple: true, Filters: []mygo.FileFilter{{Name: tr("Text and images"), Extensions: []string{"md", "markdown", "txt", "csv", "png", "jpg", "jpeg"}}}})
 	if err != nil {
 		w.notice.Set(err.Error())
 		return
@@ -108,7 +109,7 @@ func (w *Window) attachPaths(paths []string) {
 		return
 	}
 	if len(paths)+len(w.files.Peek()) > 5 {
-		w.notice.Set("Attach up to five files.")
+		w.notice.Set(tr("Attach up to five files."))
 		return
 	}
 	ctx := w.session
@@ -157,7 +158,7 @@ func (w *Window) previewAttachment(a attachment) {
 			if bitmap, err := ui.DecodeBitmap(a.Data); err == nil {
 				ui.Image(bitmap).Style(s.Width(s.Fill), s.Height(380))
 			} else {
-				ui.Text("Unable to decode image")
+				ui.Text(tr("Unable to decode image"))
 			}
 		} else {
 			ui.ScrollView().Style(s.MaxHeight(350), s.MinHeight(60)).Children(func() { ui.Text(string(a.Data)).Selectable() })
@@ -177,7 +178,7 @@ func (w *Window) attachmentRow(files []attachment, editable bool) {
 				})
 				ui.Text(fmt.Sprintf("%.1f KiB", float64(len(a.Data))/1024)).Style(muted)
 				if editable {
-					iconButton("Remove "+a.Name, closeIcon, func() {
+					iconButton(tr("Remove ")+a.Name, closeIcon, func() {
 						w.files.Set(slices.Delete(slices.Clone(files), i, i+1))
 					}).Style(s.Width(22), s.Height(22))
 				}

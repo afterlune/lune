@@ -54,15 +54,15 @@ func (w *Window) planMessage(m *message) bool {
 		markdown.View(before, nil)
 	}
 	ui.Column().Style(s.Gap(10), s.Padding(16), s.Background(side), s.Radius(12)).Children(func() {
-		ui.Text("Proposed plan").Style(strong, s.TextColor(accent))
+		ui.Text(tr("Proposed plan")).Style(strong, s.TextColor(accent))
 		markdown.View(plan, nil)
 		ui.Show(func() bool {
 			v := w.view.Get()
 			return v != nil && v.CanImplement() && v.CompletedSourceID == m.execution
 		}, func() {
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-				ui.Button("New context").Disabled(func() bool { return !w.canSubmit() }).OnClick(func() { w.implement(m.execution, "new_context") })
-				ui.PrimaryButton("Implement plan").Disabled(func() bool { return !w.canSubmit() }).OnClick(func() { w.implement(m.execution, "same_context") })
+				ui.Button(tr("New context")).Disabled(func() bool { return !w.canSubmit() }).OnClick(func() { w.implement(m.execution, "new_context") })
+				ui.PrimaryButton(tr("Implement plan")).Disabled(func() bool { return !w.canSubmit() }).OnClick(func() { w.implement(m.execution, "same_context") })
 			})
 		})
 	})

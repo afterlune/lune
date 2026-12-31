@@ -43,7 +43,8 @@ func (c *connection) analysisService() analysis.Service {
 func (c *connection) startAnalysis(raw json.RawMessage, kind string) (any, *rpcError) {
 	var params struct {
 		analysis.Request
-		FromDraft bool `json:"fromDraft"`
+		DraftSettings *settingsChange `json:"draftSettings"`
+		FromDraft     bool            `json:"fromDraft"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
@@ -52,12 +53,23 @@ func (c *connection) startAnalysis(raw json.RawMessage, kind string) (any, *rpcE
 	a.Kind = kind
 	a.SourceSessionID = strings.TrimSpace(a.SourceSessionID)
 	a.SourceExecutionID = strings.TrimSpace(a.SourceExecutionID)
-	if params.FromDraft == (a.SourceSessionID != "") || params.FromDraft && (kind != "review" || a.SourceExecutionID != "") || strings.TrimSpace(a.SubmissionID) == "" || len(a.SubmissionID) > 128 {
+	validSource := a.SourceSessionID != "" && params.DraftSettings == nil
+	if params.FromDraft {
+		validSource = kind == "review" && a.SourceSessionID == "" && a.SourceExecutionID == ""
+	}
+	if !validSource || strings.TrimSpace(a.SubmissionID) == "" || len(a.SubmissionID) > 128 {
 		return nil, &rpcError{Code: -32602, Message: "invalid analysis source or submissionId"}
 	}
 	if params.FromDraft {
 		if _, err := c.applyPreferences(&a.Draft, true); err != nil {
 			return nil, applicationError(err)
+		}
+		if p := params.DraftSettings; p != nil {
+			// Read-only access is selected by analysis.Service on every host.
+			p.PermissionMode = nil
+			if err := p.apply(&a.Draft); err != nil {
+				return nil, applicationError(err)
+			}
 		}
 	}
 	target, err := c.analysisService().Start(c.ctx, a)

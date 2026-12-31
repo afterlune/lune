@@ -59,11 +59,15 @@ func (w *Window) leave() {
 	w.rows.Set(nil)
 	w.input.Set("")
 	w.files.Set(nil)
+	w.selection.draft.Set(nil)
+	w.selection.models.Set(nil)
+	w.selection.permissions.Set(client.Permission{})
 	w.receipts.Set(nil)
 	w.sending.Set(false)
 	w.workspace = nil
 	w.target = target{}
 	w.remote.Set(false)
+	w.credentialWarning.Set("")
 	w.dir.Set("")
 	w.ready.Set(false)
 	w.status.Set("")
@@ -126,9 +130,9 @@ func (w *Window) attach() {
 		}
 		if err == nil {
 			if scope != "" && scope != to.endpoint+"\x00"+peer.Hello.WorkspaceKey {
-				err = errors.New("workspace identity changed · reopen the workspace")
+				err = errors.New(tr("workspace identity changed · reopen the workspace"))
 			} else if !slices.Contains(peer.Hello.Capabilities, "session.view") || !slices.Contains(peer.Hello.Capabilities, "turn.lookupSubmission") {
-				err = errors.New("runtime lacks session snapshots or submission receipts")
+				err = errors.New(tr("runtime lacks session snapshots or submission receipts"))
 			}
 			if err != nil {
 				peer.Close()
@@ -152,6 +156,7 @@ func (w *Window) attach() {
 			}
 			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
 			w.scanReceipts()
+			w.loadModels()
 			if scope != "" && w.draftKey != "" {
 				w.resumeSelection()
 			} else {
@@ -249,6 +254,9 @@ func (w *Window) receive(u client.Update) {
 	for _, e := range u.Events {
 		w.observe(e)
 		switch e.Kind {
+		case "config_reloaded":
+			w.loadModels()
+			w.subscription.Refresh()
 		case "model_stream":
 			w.delta(e)
 		case "task_finished", "task_discarded":
@@ -284,6 +292,6 @@ func (w *Window) receive(u client.Update) {
 		w.task.live.Set(nil)
 		w.ready.Set(false)
 		w.status.Set("Disconnected")
-		w.notice.Set("Live updates interrupted · reconnect before sending or approving")
+		w.notice.Set(tr("Live updates interrupted · reconnect before sending or approving"))
 	}
 }

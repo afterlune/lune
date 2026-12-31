@@ -58,6 +58,14 @@ func waitUI(t *testing.T, w *Window, tt *ui.Tester, condition func() bool) {
 		}
 		time.Sleep(8 * time.Millisecond)
 	}
+	if v := w.view.Peek(); v != nil {
+		t.Logf("snapshot status=%q queued=%d entries=%d pending=%d last=%s cursor=%d", v.State.Task.Status, len(v.State.Queue), len(v.Entries), len(v.Pending), v.LastResult.Status, v.Cursor)
+		if w.peer != nil {
+			if current, err := client.LoadView(t.Context(), w.peer, v.Session.ID, "", nil); err == nil {
+				t.Logf("service status=%q queued=%d entries=%d pending=%d last=%s cursor=%d", current.State.Task.Status, len(current.State.Queue), len(current.Entries), len(current.Pending), current.LastResult.Status, current.Cursor)
+			}
+		}
+	}
 	t.Fatalf("condition not reached · %s / %s · %q", w.status.Peek(), w.notice.Peek(), tt.Texts())
 }
 

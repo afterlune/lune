@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -20,6 +21,9 @@ func (w *Window) toggle(panel string) {
 }
 
 func (w *Window) openPanel(panel string) {
+	if w.desktop.quick.Peek() {
+		w.toggleQuick()
+	}
 	switch panel {
 	case "files":
 		if w.tree.dirs[""] == nil {
@@ -50,21 +54,21 @@ func (w *Window) inspector() {
 			ui.Text(func() string {
 				switch w.panel.Get() {
 				case "terminal":
-					return "Terminal"
+					return tr("Terminal")
 				case "files":
-					return "Files"
+					return tr("Files")
 				case "commands":
-					return "Commands"
+					return tr("Commands")
 				default:
-					return "Changes"
+					return tr("Changes")
 				}
 			}).Style(strong)
 			ui.Spacer()
-			iconButton("Files", folderIcon, func() { w.openPanel("files") })
-			iconButton("Task changes", changesIcon, func() { w.openPanel("changes") })
-			iconButton("Commands", processIcon, func() { w.openPanel("commands") })
-			ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Shells", terminalIcon, func() { w.openPanel("terminal") }) })
-			iconButton("Hide panel", closeIcon, func() { w.panel.Set("") })
+			iconButton(tr("Files"), folderIcon, func() { w.openPanel("files") })
+			iconButton(tr("Task changes"), changesIcon, func() { w.openPanel("changes") })
+			iconButton(tr("Commands"), processIcon, func() { w.openPanel("commands") })
+			ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton(tr("Shells"), terminalIcon, func() { w.openPanel("terminal") }) })
+			iconButton(tr("Hide panel"), closeIcon, func() { w.panel.Set("") })
 		})
 		ui.Divider()
 		ui.DynamicOn(w.panel.Get, func(panel string) {
@@ -101,7 +105,7 @@ func (w *Window) loadChanges() {
 				return nil, err
 			}
 			if all.ExecutionID != "" && all.ExecutionID != page.ExecutionID {
-				return nil, fmt.Errorf("task selection changed")
+				return nil, errors.New(tr("task selection changed"))
 			}
 			all.ExecutionID, all.Status, all.Unverified = page.ExecutionID, page.Status, all.Unverified || page.Unverified
 			all.Files = append(all.Files, page.Files...)
@@ -109,7 +113,7 @@ func (w *Window) loadChanges() {
 				return &all, nil
 			}
 			if page.ExecutionID == "" || page.Next <= all.Next {
-				return nil, fmt.Errorf("invalid file changes page")
+				return nil, errors.New(tr("invalid file changes page"))
 			}
 			all.Next = page.Next
 			p["after"], p["executionId"] = page.Next, page.ExecutionID
@@ -130,8 +134,8 @@ func (w *Window) diff() {
 	ui.Dynamic(func() {
 		changes := w.changes.Get()
 		ui.Row().Style(s.Align(s.Center), s.Padding(6, 10), s.Gap(8)).Children(func() {
-			ui.Button("Task").Menu(func(menu *ui.Menu) {
-				menu.Item("Latest").Checked(w.changeExecution == "").OnClick(func() { w.changeExecution = ""; w.loadChanges() })
+			ui.Button(tr("Task")).Menu(func(menu *ui.Menu) {
+				menu.Item(tr("Latest")).Checked(w.changeExecution == "").OnClick(func() { w.changeExecution = ""; w.loadChanges() })
 				if v := w.view.Peek(); v != nil {
 					seen := map[string]bool{}
 					for _, entry := range slices.Backward(v.Entries) {
@@ -147,14 +151,14 @@ func (w *Window) diff() {
 			if changes != nil {
 				ui.Text(changes.Status+" · "+changes.ExecutionID).Style(muted, ellipsis, s.Grow(1))
 			}
-			iconButton("Refresh changes", refreshIcon, w.loadChanges)
+			iconButton(tr("Refresh changes"), refreshIcon, w.loadChanges)
 		})
-		ui.Text("Confirmed file-tool writes only").Style(muted, s.Padding(0, 14, 6))
+		ui.Text(tr("Confirmed file-tool writes only")).Style(muted, s.Padding(0, 14, 6))
 		if changes != nil && changes.Unverified {
-			ui.Text("Other changes could not be verified.").Style(muted, s.Padding(6, 14))
+			ui.Text(tr("Other changes could not be verified.")).Style(muted, s.Padding(6, 14))
 		}
 		if changes == nil || len(changes.Files) == 0 {
-			ui.Text("No confirmed file changes").Style(s.Padding(20), muted)
+			ui.Text(tr("No confirmed file changes")).Style(s.Padding(20), muted)
 			return
 		}
 		ui.ScrollView().Style(s.MaxHeight(138)).Children(func() {
@@ -173,16 +177,16 @@ func (w *Window) diff() {
 			file := changes.Files[i]
 			p, ok := patch(file)
 			if !ok {
-				ui.Text("Preview unavailable · "+file.Omitted).Style(muted, s.Padding(16))
+				ui.Text(tr("Preview unavailable · ")+file.Omitted).Style(muted, s.Padding(16))
 				return
 			}
 			if file.Truncated {
-				ui.Text("Partial preview").Style(muted, s.Padding(8, 16))
+				ui.Text(tr("Partial preview")).Style(muted, s.Padding(8, 16))
 			}
 			ui.Row().Style(s.Align(s.Center), s.Padding(6, 10), s.Gap(6)).Children(func() {
-				ui.Button("Open file").OnClick(func() { w.openPanel("files"); w.previewFile(file.Path) })
+				ui.Button(tr("Open file")).OnClick(func() { w.openPanel("files"); w.previewFile(file.Path) })
 				ui.Spacer()
-				ui.Checkbox(w.unified, "Unified")
+				ui.Checkbox(w.unified, tr("Unified"))
 			})
 			ui.DynamicOn(w.unified.Get, func(unified bool) {
 				state := &editor.DiffState{}

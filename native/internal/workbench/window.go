@@ -5,6 +5,7 @@ package workbench
 
 import (
 	"context"
+	"slices"
 
 	"github.com/afterlune/lune/native/internal/client"
 	"github.com/afterlune/lune/native/internal/platform"
@@ -13,65 +14,87 @@ import (
 )
 
 type Window struct {
-	size                             ui.Reader[ui.Size]
-	tree                             *fileTree
-	processes                        processes
-	changeExecution                  string
-	diffSeq                          uint64
-	unified                          *ui.Signal[bool]
-	shells                           *ui.Signal[[]*console]
-	activeShell                      *ui.Signal[*console]
-	termCount                        int
-	task                             taskControls
-	reading                          reading
-	byCall                           map[string]*message
-	files                            *ui.Signal[[]attachment]
-	composerInput                    *ui.TextAreaElement
-	nav                              navigation
-	dialog                           *ui.Signal[*dialog]
-	profile, scope                   string
+	ui                        *ui.Context
+	size                      ui.Reader[ui.Size]
+	bundle                    platform.Bundle
+	version, initial, profile string
+	desktop                   desktop
+	dialog                    *ui.Signal[*dialog]
+	life                      context.Context
+	cancel                    context.CancelFunc
+
 	target                           target
-	link                             context.Context
-	closeLink                        context.CancelFunc
-	ready, remote, sending, checking *ui.Signal[bool]
-	journal                          client.Journal
-	receipts                         *ui.Signal[[]client.Receipt]
-	draftKey                         string
-	retry                            map[string]submission
-	drafts                           map[string]draft
-	subscription                     *client.Subscription
-	stream                           *answer
-	ui                               *ui.Context
-	bundle                           platform.Bundle
-	version, initial                 string
-	life                             context.Context
-	cancel                           context.CancelFunc
+	scope                            string
+	remoteProfiles                   platform.Profiles
+	credentials                      map[string]string
+	remotes                          []platform.Remote
+	credentialWarning                *ui.Signal[string]
 	workspace                        context.Context
 	disconnect                       context.CancelFunc
+	link                             context.Context
+	closeLink                        context.CancelFunc
 	session                          context.Context
 	detach                           context.CancelFunc
 	peer                             *client.Client
+	subscription                     *client.Subscription
+	ready, remote, sending, checking *ui.Signal[bool]
 	dir, notice, status, selected    *ui.Signal[string]
 	sessions                         *ui.Signal[[]client.Session]
 	view                             *ui.Signal[*client.View]
-	rows                             *ui.Signal[[]*message]
-	input                            *ui.Signal[string]
-	sidebar                          *ui.Signal[bool]
-	panel                            *ui.Signal[string]
-	width                            *ui.Signal[float32]
-	changes                          *ui.Signal[*client.Changes]
-	file                             *ui.Signal[int]
+	selection                        selection
+	task                             taskControls
+
+	journal       client.Journal
+	receipts      *ui.Signal[[]client.Receipt]
+	retry         map[string]submission
+	draftKey      string
+	drafts        map[string]draft
+	composerInput *ui.TextAreaElement
+	input         *ui.Signal[string]
+	files         *ui.Signal[[]attachment]
+	suggestions   *ui.Signal[[]action]
+	suggestIndex  *ui.Signal[int]
+
+	reading reading
+	byCall  map[string]*message
+	stream  *answer
+	rows    *ui.Signal[[]*message]
+
+	nav             navigation
+	sidebar         *ui.Signal[bool]
+	panel           *ui.Signal[string]
+	width           *ui.Signal[float32]
+	tree            *fileTree
+	processes       processes
+	changeExecution string
+	diffSeq         uint64
+	unified         *ui.Signal[bool]
+	changes         *ui.Signal[*client.Changes]
+	file            *ui.Signal[int]
+	shells          *ui.Signal[[]*console]
+	activeShell     *ui.Signal[*console]
+	termCount       int
 }
 
 func New(bundle platform.Bundle, version, dir string) *Window {
 	life, cancel := context.WithCancel(context.Background())
-	return &Window{tree: newFileTree(), processes: newProcesses(), unified: ui.NewSignal(true), shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil), task: newTaskControls(), reading: newReading(), files: ui.NewSignalFunc[[]attachment](nil, nil), nav: newNavigation(), dialog: ui.NewSignal[*dialog](nil), profile: platform.Directory(), ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
-		receipts: ui.NewSignalFunc[[]client.Receipt](nil, nil), drafts: map[string]draft{}, retry: map[string]submission{}, bundle: bundle, version: version, initial: dir, life: life, cancel: cancel,
+	return &Window{
+		bundle: bundle, version: version, initial: dir, profile: platform.Directory(),
+		desktop: newDesktop(), dialog: ui.NewSignal[*dialog](nil), life: life, cancel: cancel,
+		credentials: map[string]string{}, credentialWarning: ui.NewSignal(""),
+		ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
 		dir: ui.NewSignal(""), notice: ui.NewSignal(""), status: ui.NewSignal(""), selected: ui.NewSignal(""),
 		sessions: ui.NewSignalFunc[[]client.Session](nil, nil), view: ui.NewSignal[*client.View](nil),
-		rows: ui.NewSignalFunc[[]*message](nil, nil), input: ui.NewSignal(""),
-		sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(float32(500)),
+		selection: newSelection(), task: newTaskControls(),
+		receipts: ui.NewSignalFunc[[]client.Receipt](nil, nil),
+		retry:    map[string]submission{}, drafts: map[string]draft{}, input: ui.NewSignal(""),
+		files:       ui.NewSignalFunc[[]attachment](nil, nil),
+		suggestions: ui.NewSignalFunc[[]action](nil, slices.Equal), suggestIndex: ui.NewSignal(0),
+		reading: newReading(), rows: ui.NewSignalFunc[[]*message](nil, slices.Equal),
+		nav: newNavigation(), sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(float32(500)),
+		tree: newFileTree(), processes: newProcesses(), unified: ui.NewSignal(true),
 		changes: ui.NewSignal[*client.Changes](nil), file: ui.NewSignal(0),
+		shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil),
 	}
 }
 
@@ -84,7 +107,7 @@ func (w *Window) Close() {
 }
 
 func (w *Window) choose() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Directory: true, Title: "Open workspace"})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Directory: true, Title: tr("Open workspace")})
 	if err != nil {
 		w.notice.Set(err.Error())
 		return

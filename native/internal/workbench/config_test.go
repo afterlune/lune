@@ -1,0 +1,108 @@
+package workbench
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+
+	"github.com/afterlune/lune/native/internal/client"
+	"github.com/afterlune/lune/native/internal/testservice"
+)
+
+func TestLocalSettingsRoundTrip(t *testing.T) {
+	key := rand.Text()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"fixture"}]}`)
+	}))
+	t.Cleanup(provider.Close)
+	svc := testservice.Start(t, provider.URL)
+	if runtime.GOOS != "linux" {
+		t.Skip("encrypted local credential test uses isolated Linux file storage")
+	}
+	ctx, core := svc.Context, svc.Core
+	doc := client.Params{
+		"models": client.Params{
+			"providers":      client.Params{"catalog": client.Params{"protocol": "responses", "baseURL": provider.URL, "apiKey": key}},
+			"profiles":       client.Params{"test": client.Params{"provider": "catalog", "model": "fixture"}},
+			"defaultProfile": "test",
+		},
+		"runtime": client.Params{"recovery": "auto"},
+	}
+	path := filepath.Join(svc.Home, "input.json")
+	b, _ := json.Marshal(doc)
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := client.Import(ctx, core, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(imported)
+	if bytes.Contains(b, []byte(key)) || imported.ID == "" {
+		t.Fatal("credentials reached import preview")
+	}
+	if err = client.Local(ctx, core, "config/save", client.Params{"scope": "", "document": imported.Document, "importId": imported.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var v client.Config
+	if err = client.Local(ctx, core, "config/get", client.Params{"scope": ""}, &v); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(v)
+	if bytes.Contains(b, []byte(key)) || !slices.Contains(v.SavedKeys, "catalog") {
+		t.Fatal("expected credential reference only")
+	}
+	d := editorFor(nil, "", v)
+	section(d.doc, "runtime")["recovery"] = "safe"
+	if err = client.Local(ctx, core, "config/save", client.Params{"document": d.doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var models struct{ Models []client.ProviderModel }
+	if err = client.Local(ctx, core, "providers/models", client.Params{"provider": "catalog"}, &models); err != nil || len(models.Models) != 1 || models.Models[0].ID != "fixture" {
+		t.Fatal("provider discovery after settings change", err)
+	}
+	var test client.TestResult
+	if err = client.Local(ctx, core, "providers/test", client.Params{"provider": "catalog", "protocol": "responses", "baseURL": provider.URL}, &test); err != nil || !test.OK {
+		t.Fatal("provider test", err)
+	}
+	if err = client.Local(ctx, core, "config/save", client.Params{"scope": svc.Workspace, "document": client.Params{"runtime": client.Params{"recovery": "off"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var workspace client.Config
+	if err = client.Local(ctx, core, "config/get", client.Params{"scope": svc.Workspace}, &workspace); err != nil || value(object(workspace.Document, "runtime"), "recovery") != "off" {
+		t.Fatal("workspace recovery", err)
+	}
+	if err = client.Local(ctx, core, "config/reset", client.Params{"scope": svc.Workspace}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProfileChoiceDoesNotChangePermissionDefaults(t *testing.T) {
+	local := settingsRequest("s", client.Params{"modelProfile": "a", "reasoningEffort": "medium"}, true)
+	if local["rememberModel"] != true || local["rememberEffort"] != true {
+		t.Fatal("local choice was not remembered")
+	}
+	for _, r := range []client.Params{settingsRequest("s", client.Params{"permissionMode": "workspace"}, true), settingsRequest("s", client.Params{"modelProfile": "a"}, false)} {
+		if r["rememberModel"] != false || r["rememberEffort"] != false {
+			t.Fatal("unexpected default mutation")
+		}
+	}
+	for _, n := range []string{"-1", "2.1", "9223372036854775807m"} {
+		if _, err := parseLimit(n); err == nil {
+			t.Fatal(n)
+		}
+	}
+}

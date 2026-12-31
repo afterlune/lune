@@ -3,26 +3,14 @@ package client
 import (
 	"context"
 	"errors"
+	"github.com/afterlune/lune/native/internal/platform"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 )
-
-func Address(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
-		return "", errors.New("use a wss:// address without credentials, query or fragment")
-	}
-	u.Host = strings.ToLower(u.Host)
-	if u.Path == "" || u.Path == "/" {
-		u.Path = "/v1/runtime"
-	}
-	return u.String(), nil
-}
 
 type socket struct{ conn *websocket.Conn }
 
@@ -45,7 +33,7 @@ func DialRemote(ctx context.Context, endpoint, token, version string) (*Client, 
 }
 
 func dialRemote(ctx context.Context, transport http.RoundTripper, endpoint, token, version string) (*Client, error) {
-	addr, err := Address(endpoint)
+	addr, err := platform.Address(endpoint)
 	if err != nil {
 		return nil, err
 	}

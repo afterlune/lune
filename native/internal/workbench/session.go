@@ -15,32 +15,36 @@ func (w *Window) sessionMenu(m *ui.Menu, item client.Session) {
 	active := id == w.selected.Peek()
 	disabled := w.peer == nil || active && !w.ready.Peek()
 	busy := disabled || active && w.busy()
-	m.Item("Rename…").Disabled(disabled).OnClick(func() { w.rename(item) })
+	m.Item(tr("Rename…")).Disabled(disabled).OnClick(func() { w.rename(item) })
 	if item.RequiresRebind {
-		m.Item("Rebind…").Disabled(disabled).OnClick(func() {
-			w.confirm("Rebind session", "Use this workspace for future turns in “"+sessionTitle(item)+"”?", "Rebind", func() { w.manage(id, "session.rebind", nil) })
+		m.Item(tr("Rebind…")).Disabled(disabled).OnClick(func() {
+			w.confirm(tr("Rebind session"), tr("Use this workspace for future turns in “")+sessionTitle(item)+tr("”?"), tr("Rebind"), func() { w.manage(id, "session.rebind", nil) })
 		})
 	}
-	m.Item("Export Markdown…").Disabled(disabled).OnClick(func() { w.export(id) })
-	m.Item("Fork session").Disabled(busy).OnClick(func() { w.fork(id) })
+	m.Item(tr("Export Markdown…")).Disabled(disabled).OnClick(func() { w.export(id) })
+	m.Item(tr("Fork session")).Disabled(busy).OnClick(func() { w.fork(id) })
 	if active {
-		m.Item("Activity").OnClick(func() { w.agents("") })
-		m.Item("Compact context").Disabled(busy).OnClick(w.compact)
-		m.Item("Rewind…").Disabled(busy).OnClick(w.rewind)
+		m.Item(tr("Activity")).OnClick(func() { w.agents("") })
+		m.Item(tr("Compact context")).Disabled(busy).OnClick(w.compact)
+		m.Item(tr("Rewind…")).Disabled(busy).OnClick(w.rewind)
 	}
 	m.Separator()
-	action := "Archive"
+	action := tr("Archive")
 	if item.Archived {
-		action = "Restore"
+		action = tr("Restore")
 	}
 	m.Item(action).Disabled(disabled).OnClick(func() { w.manage(id, "session.setArchived", client.Params{"archived": !item.Archived}) })
-	m.Item("Delete…").Danger().Disabled(busy).OnClick(func() {
-		w.confirm("Delete session", "Permanently delete “"+sessionTitle(item)+"” and its history? Files stay unchanged.", "Delete", func() { w.manage(id, "session.delete", nil) })
+	m.Item(tr("Delete…")).Danger().Disabled(busy).OnClick(func() {
+		w.deleteSession(item)
 	})
+}
+func (w *Window) deleteSession(item client.Session) {
+	id := item.ID
+	w.confirm(tr("Delete session"), tr("Permanently delete “")+sessionTitle(item)+tr("” and its history? Files stay unchanged."), tr("Delete"), func() { w.manage(id, "session.delete", nil) })
 }
 
 func (w *Window) rename(item client.Session) {
-	w.prompt("Rename session", "", item.Title, "Rename", func(title string) { w.manage(item.ID, "session.setTitle", client.Params{"title": title}) })
+	w.prompt(tr("Rename session"), "", item.Title, tr("Rename"), func(title string) { w.manage(item.ID, "session.setTitle", client.Params{"title": title}) })
 }
 
 func (w *Window) manage(id, method string, p client.Params) {
@@ -88,16 +92,16 @@ func (w *Window) compact() {
 	if id == "" || w.busy() || !w.ready.Peek() {
 		return
 	}
-	w.notice.Set("Compacting context…")
+	w.notice.Set(tr("Compacting context…"))
 	request(w, w.session, func(ctx context.Context, c *client.Client) (compactResult, error) {
 		var result compactResult
 		err := c.Call(ctx, "session.compact", client.Params{"sessionId": id}, &result)
 		return result, err
 	}, func(v compactResult) {
 		if v.Compacted {
-			w.notice.Set(fmt.Sprintf("Compacted · %d → %d · %s", v.Before, v.After, v.Backend))
+			w.notice.Set(fmt.Sprintf(tr("Compacted · %d → %d · %s"), v.Before, v.After, v.Backend))
 		} else {
-			w.notice.Set("No compaction needed")
+			w.notice.Set(tr("No compaction needed"))
 		}
 		w.subscription.Refresh()
 	})
@@ -110,17 +114,18 @@ type preview struct {
 }
 
 func (w *Window) rewind() {
-	w.prompt("Rewind session", "How many recent user turns should be removed? Files stay unchanged.", "1", "Preview", func(text string) {
-		turns, err := strconv.Atoi(text)
-		if err != nil || turns <= 0 {
-			w.notice.Set("Enter a positive number of turns")
-			return
-		}
-		w.preview(turns, func(result preview) {
-			desc := fmt.Sprintf("Remove %d turns? Files stay unchanged.\n\n%s", result.Removed, strings.Join(result.Excerpts, "\n"))
-			w.confirm("Rewind session", desc, "Rewind", func() {
-				w.manage(w.selected.Peek(), "session.rewind", client.Params{"turns": turns, "digest": result.Digest})
-			})
+	w.prompt(tr("Rewind session"), tr("How many recent user turns should be removed? Files stay unchanged."), "1", tr("Preview"), w.previewRewind)
+}
+func (w *Window) previewRewind(text string) {
+	turns, err := strconv.Atoi(text)
+	if err != nil || turns <= 0 {
+		w.notice.Set(tr("Enter a positive number of turns"))
+		return
+	}
+	w.preview(turns, func(result preview) {
+		desc := fmt.Sprintf(tr("Remove %d turns? Files stay unchanged.\n\n%s"), result.Removed, strings.Join(result.Excerpts, "\n"))
+		w.confirm(tr("Rewind session"), desc, tr("Rewind"), func() {
+			w.manage(w.selected.Peek(), "session.rewind", client.Params{"turns": turns, "digest": result.Digest})
 		})
 	})
 }

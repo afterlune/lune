@@ -67,7 +67,7 @@ func (w *Window) act(method string, p client.Params, done func()) {
 			}
 			for _, flag := range []*bool{reply.Requested, reply.Interrupted, reply.Discarded} {
 				if flag != nil && !*flag {
-					w.notice.Set("The task changed before the operation was accepted.")
+					w.notice.Set(tr("The task changed before the operation was accepted."))
 					return
 				}
 			}
@@ -104,6 +104,12 @@ func (w *Window) taskBar() {
 			return
 		}
 		task := v.State.Task
+		if task.Status == "idle" && v.LastResult.Status == "failed" {
+			ui.Row().Style(s.Padding(4, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(tr("Last task failed")).Style(muted, s.Grow(1))
+				ui.Button(tr("Diagnose")).Disabled(w.blocked).OnClick(func() { w.analyze("diagnosis", "") })
+			})
+		}
 		if v.Goal != nil {
 			w.goalBanner(v.Goal)
 		}
@@ -114,7 +120,7 @@ func (w *Window) taskBar() {
 				if len(pending) > 1 {
 					ui.Textf("+%d", len(pending)-1).Style(muted)
 				}
-				ui.Button("Respond").Disabled(w.blocked).OnClick(func() { w.requests(pending) })
+				ui.Button(tr("Respond")).Disabled(w.blocked).OnClick(func() { w.requests(pending) })
 			})
 		}
 		if r := v.Recovery(); r != nil {
@@ -122,9 +128,9 @@ func (w *Window) taskBar() {
 		}
 		if task.Status == "paused" && len(pending) == 0 && v.Recovery() == nil {
 			ui.Row().Style(bar).Children(func() {
-				ui.Text("Paused at a checkpoint").Style(ellipsis, s.Grow(1))
-				ui.Button("Discard").Disabled(w.blocked).OnClick(w.discard)
-				ui.PrimaryButton("Resume").Disabled(w.blocked).OnClick(func() { w.control("turn.recover", nil) })
+				ui.Text(tr("Paused at a checkpoint")).Style(ellipsis, s.Grow(1))
+				ui.Button(tr("Discard")).Disabled(w.blocked).OnClick(w.discard)
+				ui.PrimaryButton(tr("Resume")).Disabled(w.blocked).OnClick(func() { w.control("turn.recover", nil) })
 			})
 		}
 		if task.Status == "running" || len(v.State.Queue) > 0 || task.Status == "queued" || task.Status == "paused" && len(pending) > 0 {
@@ -133,22 +139,22 @@ func (w *Window) taskBar() {
 					if s := w.task.status.Get(); s != "" && task.Status == "running" {
 						return s
 					}
-					return task.Status
+					return tr(task.Status)
 				}).Style(muted, ellipsis, s.Grow(1))
 				if task.Status == "running" {
 					w.elapsed()
 				}
-				ui.Button("Activity").Style(flat).OnClick(func() { w.agents("") })
+				ui.Button(tr("Activity")).Style(flat).OnClick(func() { w.agents("") })
 				if len(v.Waiting()) > 0 {
-					ui.Button(fmt.Sprintf("Queue · %d", len(v.Waiting()))).Style(flat).OnClick(w.queue)
+					ui.Button(fmt.Sprintf(tr("Queue · %d"), len(v.Waiting()))).Style(flat).OnClick(w.queue)
 				}
 				switch task.Status {
 				case "running":
-					ui.Button("Pause").Disabled(w.blocked).OnClick(func() { w.control("turn.pause", client.Params{"executionId": task.ExecutionID}) })
-					ui.Button("Stop").Disabled(w.task.busy).OnClick(w.stop)
+					ui.Button(tr("Pause")).Disabled(w.blocked).OnClick(func() { w.control("turn.pause", client.Params{"executionId": task.ExecutionID}) })
+					ui.Button(tr("Stop")).Disabled(w.task.busy).OnClick(w.stop)
 				case "paused":
 					if v.Recovery() == nil {
-						ui.Button("Discard").Disabled(w.blocked).OnClick(w.discard)
+						ui.Button(tr("Discard")).Disabled(w.blocked).OnClick(w.discard)
 					}
 				}
 			})
@@ -162,7 +168,7 @@ func (w *Window) stop() {
 		return
 	}
 	if w.peer == nil {
-		w.notice.Set("Connection lost · reconnect to stop this task")
+		w.notice.Set(tr("Connection lost · reconnect to stop this task"))
 		return
 	}
 	switch task := v.State.Task; task.Status {
@@ -182,7 +188,7 @@ func (w *Window) discard() {
 		return
 	}
 	id := v.State.Task.ExecutionID
-	w.confirm("Discard paused task", "This ends the suspended turn. Changes already made to files will remain.", "Discard", func() {
+	w.confirm(tr("Discard paused task"), tr("This ends the suspended turn. Changes already made to files will remain."), tr("Discard"), func() {
 		if current := w.view.Peek(); current != nil && current.State.Task.Status == "paused" && current.State.Task.ExecutionID == id {
 			w.control("turn.discardPaused", nil)
 		}
@@ -208,30 +214,30 @@ func (w *Window) modelFailure(r *client.Recovery) {
 	ui.Column().Style(s.Background(side), s.Padding(12, 20), s.Gap(6)).Children(func() {
 		ui.Text(func() string {
 			reason := strings.ReplaceAll(f.Category, "_", " ")
-			state := "Recovery paused"
+			state := tr("Recovery paused")
 			if f.Automatic {
 				d := f.RetryNotBefore.Sub(now.Get())
 				if d > 0 {
-					state = fmt.Sprintf("Retry in %ds", (d+time.Second-1)/time.Second)
+					state = fmt.Sprintf(tr("Retry in %ds"), (d+time.Second-1)/time.Second)
 				} else {
-					state = "Waiting to retry"
+					state = tr("Waiting to retry")
 				}
 			}
-			return fmt.Sprintf("%s · %s · %s · attempt %d", state, reason, f.Mode, f.Attempts)
+			return fmt.Sprintf(tr("%s · %s · %s · attempt %d"), state, reason, f.Mode, f.Attempts)
 		}).Style(strong)
 		if f.Uncertain > 0 {
-			ui.Text("The provider may have billed the interrupted request.").Style(muted)
+			ui.Text(tr("The provider may have billed the interrupted request.")).Style(muted)
 		}
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Button("Stop").Disabled(w.blocked).OnClick(w.discard)
+			ui.Button(tr("Stop")).Disabled(w.blocked).OnClick(w.discard)
 			if f.Automatic {
-				ui.Button("Pause recovery").Disabled(w.blocked).OnClick(func() { w.control("turn.pauseRecovery", client.Params{"executionId": r.ExecutionID}) })
+				ui.Button(tr("Pause recovery")).Disabled(w.blocked).OnClick(func() { w.control("turn.pauseRecovery", client.Params{"executionId": r.ExecutionID}) })
 			}
 			ui.Spacer()
-			ui.Button("Retry").Disabled(func() bool { return w.blocked() || now.Get().Before(f.ServerUntil) }).OnClick(func() { w.retryModel(r, "") })
-			menuIcon("Retry policy", moreIcon, func(m *ui.Menu) {
+			ui.Button(tr("Retry")).Disabled(func() bool { return w.blocked() || now.Get().Before(f.ServerUntil) }).OnClick(func() { w.retryModel(r, "") })
+			menuIcon(tr("Retry policy"), moreIcon, func(m *ui.Menu) {
 				for _, mode := range []string{"safe", "auto", "persistent", "off"} {
-					m.Item(mode).Checked(f.Mode == mode).Disabled(w.blocked() || now.Peek().Before(f.ServerUntil)).OnClick(func() { w.retryModel(r, mode) })
+					m.Item(tr(mode)).Checked(f.Mode == mode).Disabled(w.blocked() || now.Peek().Before(f.ServerUntil)).OnClick(func() { w.retryModel(r, mode) })
 				}
 			})
 		})
@@ -248,7 +254,7 @@ func (w *Window) retryModel(r *client.Recovery, mode string) {
 	}
 	retry := func() { w.control("turn.recover", p) }
 	if mode == "persistent" {
-		w.confirm("Persistent recovery", "Repeated requests can be billed more than once. Apply to this task?", "Retry", retry)
+		w.confirm(tr("Persistent recovery"), tr("Repeated requests can be billed more than once. Apply to this task?"), tr("Retry"), retry)
 	} else {
 		retry()
 	}

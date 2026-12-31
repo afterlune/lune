@@ -154,12 +154,12 @@ func (w *Window) stopMatching(target string) {
 		w.openPanel("commands")
 		return
 	}
-	w.confirm("Stop commands", "Stop matching commands in this session?  "+target, "Stop", func() {
+	w.confirm(tr("Stop commands"), tr("Stop matching commands in this session?  ")+target, tr("Stop"), func() {
 		session := w.selected.Peek()
 		request(w, w.session, func(ctx context.Context, c *client.Client) (string, error) {
 			var reply struct{ Stopped, Failures []string }
 			err := c.Call(ctx, "command.stopMatching", client.Params{"sessionId": session, "target": target}, &reply)
-			return fmt.Sprintf("Stopped %d  %s", len(reply.Stopped), strings.Join(reply.Failures, "\n")), err
+			return fmt.Sprintf(tr("Stopped %d  %s"), len(reply.Stopped), strings.Join(reply.Failures, "\n")), err
 		}, func(text string) { w.notice.Set(text); w.loadCommands() })
 	})
 }
@@ -167,17 +167,17 @@ func (w *Window) stopMatching(target string) {
 func (w *Window) commands() {
 	p := &w.processes
 	ui.Row().Style(s.Padding(6, 12), s.Align(s.Center)).Children(func() {
-		ui.Text("Session commands").Style(strong, s.Grow(1))
-		iconButton("Refresh commands", refreshIcon, w.loadCommands)
-		ui.Button("Stop all").Disabled(func() bool { return !slices.ContainsFunc(p.items.Get(), client.Command.Active) }).OnClick(func() { w.stopMatching("all") })
+		ui.Text(tr("Session commands")).Style(strong, s.Grow(1))
+		iconButton(tr("Refresh commands"), refreshIcon, w.loadCommands)
+		ui.Button(tr("Stop all")).Disabled(func() bool { return !slices.ContainsFunc(p.items.Get(), client.Command.Active) }).OnClick(func() { w.stopMatching("all") })
 	})
-	ui.Show(func() bool { return len(p.items.Get()) == 0 }, func() { ui.Text("No commands").Style(muted, s.Padding(12)) })
+	ui.Show(func() bool { return len(p.items.Get()) == 0 }, func() { ui.Text(tr("No commands")).Style(muted, s.Padding(12)) })
 	ui.List(p.items, func(c client.Command) string { return c.ID }, func(c client.Command, _ ui.ListRow) {
 		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.MinWidth(0), s.Gap(5), s.When(func() bool { return p.selected.Get() == c.ID }, s.Background(tint))).Children(func() {
 			ui.Button("").Label(c.ID).Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start)).OnClick(func() { w.readLog(client.LogTarget{ID: c.ID}) }).Children(func() {
 				ui.Column().Style(s.MinWidth(0), s.Grow(1), s.Gap(2)).Children(func() {
 					ui.Text(c.Text).Style(ellipsis).Tooltip(c.Text)
-					status := c.Status
+					status := tr(c.Status)
 					if c.ExitCode != nil {
 						status += fmt.Sprintf(" · exit %d", *c.ExitCode)
 					}
@@ -185,7 +185,7 @@ func (w *Window) commands() {
 				})
 			})
 			if c.Active() {
-				ui.Button("Stop").OnClick(func() { w.stopProcess(c.ID) })
+				ui.Button(tr("Stop")).OnClick(func() { w.stopProcess(c.ID) })
 			}
 		})
 	}).RowStyle(s.Padding(1, 10)).Style(s.Height(163))
@@ -205,12 +205,12 @@ func (w *Window) commands() {
 		}
 		ui.Row().Style(s.Padding(6, 10), s.Gap(4), s.Align(s.Center)).Children(func() {
 			ui.Textf("%d–%d / %d B", page.Cursor, page.Next, page.End).Style(muted, ellipsis, s.Grow(1))
-			ui.Button("Start").Disabled(page.Cursor == 0).OnClick(func() { w.readLog(client.LogTarget{ID: id, Cursor: new(int64)}) })
-			ui.Button("Next").Disabled(page.Next >= page.End).OnClick(func() { w.readLog(client.LogTarget{ID: id, Cursor: &page.Next}) })
-			ui.Button("Tail").OnClick(func() { w.readLog(client.LogTarget{ID: id}) })
+			ui.Button(tr("Start")).Disabled(page.Cursor == 0).OnClick(func() { w.readLog(client.LogTarget{ID: id, Cursor: new(int64)}) })
+			ui.Button(tr("Next")).Disabled(page.Next >= page.End).OnClick(func() { w.readLog(client.LogTarget{ID: id, Cursor: &page.Next}) })
+			ui.Button(tr("Tail")).OnClick(func() { w.readLog(client.LogTarget{ID: id}) })
 		})
 		if gap := page.Gap; gap != nil {
-			ui.Textf("Output unavailable · %d–%d", gap.From, gap.To).Style(muted)
+			ui.Textf(tr("Output unavailable · %d–%d"), gap.From, gap.To).Style(muted)
 		}
 		if page.Error != "" {
 			ui.Text(page.Error).Style(muted)

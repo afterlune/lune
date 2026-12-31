@@ -42,9 +42,12 @@ func iconButton(name string, icon *ui.SVG, click func()) ui.Element {
 }
 
 func (w *Window) View() {
-	w.ui = ui.Current()
+	if w.ui == nil {
+		w.ui = ui.Current()
+	}
 	w.ui.SetMenuPresentation(ui.PopoverMenus)
 	ui.Shortcut(ui.Cmd, ui.KeyB, w.toggleSidebar)
+	ui.Shortcut(ui.Cmd, ui.KeyK, w.palette)
 	ui.Shortcut(ui.Cmd, ui.KeyN, w.newSession)
 	ui.Shortcut(ui.Cmd, ui.KeyO, w.choose)
 	ui.Shortcut(ui.Cmd, ui.KeyBackquote, func() {
@@ -52,16 +55,25 @@ func (w *Window) View() {
 			w.toggle("terminal")
 		}
 	})
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.FontSize(14))
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.FontSize(func() float32 { return float32(w.desktop.prefs.Get().BodySize) }))
 	w.size = root.Size()
 	root.Children(func() {
-		ui.Split(ui.NewSignal(float32(248)), w.navigation, func() {
+		ui.Split(w.desktop.sidebarWidth, w.navigation, func() {
 			ui.Split(w.width, w.conversation, w.inspector).Second().Collapsed(func() bool { return w.panel.Get() == "" }).
 				Limits(ui.SplitLimits{FirstMin: 402, SecondMin: 320}).Reset(500).Style(fill)
 		}).Limits(ui.SplitLimits{FirstMin: 192, FirstMax: 380, SecondMin: 480}).Reset(248).
-			Collapsed(func() bool { return !w.sidebar.Get() || w.hideSidebar() }).Style(fill)
+			Collapsed(func() bool { return w.desktop.quick.Get() || !w.sidebar.Get() || w.hideSidebar() }).Style(fill)
 	})
 	w.dialogs()
+	if w.desktop.mounted {
+		return
+	}
+	w.desktop.mounted = true
+	w.ui.Post(func() {
+		if w.desktop.startupError != "" {
+			w.notice.Set(w.desktop.startupError)
+		}
+	})
 	if w.initial == "" {
 		w.loadSpaces(true)
 	} else {
@@ -75,6 +87,10 @@ func (w *Window) View() {
 
 func (w *Window) hideSidebar() bool { return w.panel.Get() != "" && w.size.Get().Width < 1130 }
 func (w *Window) toggleSidebar() {
+	if w.desktop.quick.Peek() {
+		w.toggleQuick()
+		return
+	}
 	if w.hideSidebar() {
 		w.panel.Set("")
 		w.sidebar.Set(true)
@@ -84,11 +100,11 @@ func (w *Window) toggleSidebar() {
 }
 
 func (w *Window) panelMenu(m *ui.Menu) {
-	m.Item("Files").OnClick(func() { w.openPanel("files") })
-	m.Item("Changes").OnClick(func() { w.openPanel("changes") })
-	m.Item("Commands").OnClick(func() { w.openPanel("commands") })
+	m.Item(tr("Files")).OnClick(func() { w.openPanel("files") })
+	m.Item(tr("Changes")).OnClick(func() { w.openPanel("changes") })
+	m.Item(tr("Commands")).OnClick(func() { w.openPanel("commands") })
 	if !w.remote.Peek() {
-		m.Item("Terminal").OnClick(func() { w.openPanel("terminal") })
+		m.Item(tr("Terminal")).OnClick(func() { w.openPanel("terminal") })
 	}
 }
 
@@ -97,11 +113,14 @@ func (w *Window) conversation() {
 	size := area.Size()
 	area.Children(func() {
 		ui.Row().Style(bar).Children(func() {
-			iconButton("Sessions", sidebarIcon, w.toggleSidebar)
+			iconButton(tr("Sessions"), sidebarIcon, w.toggleSidebar)
 			ui.Text(func() string {
 				v := w.view.Get()
 				if v != nil && v.Session.Title != "" {
 					return v.Session.Title
+				}
+				if w.remote.Get() {
+					return w.dir.Get()
 				}
 				if w.dir.Get() != "" {
 					return filepath.Base(w.dir.Get())
@@ -109,22 +128,24 @@ func (w *Window) conversation() {
 				return ""
 			}).Style(strong, ellipsis, s.Grow(1))
 			ui.Show(func() bool { return w.dir.Get() != "" }, func() {
-				menuIcon("Conversation actions", moreIcon, func(m *ui.Menu) {
+				menuIcon(tr("Conversation actions"), moreIcon, func(m *ui.Menu) {
 					if v := w.view.Peek(); v != nil {
 						w.sessionMenu(m, v.Session)
 						m.Separator()
 					}
-					m.Item("Session goal").Disabled(w.blocked()).OnClick(w.goal)
-					m.Submenu("Analysis", w.analysisMenu)
+					w.sessionOptions(m)
+					m.Separator()
+					m.Item(tr("Session goal")).Disabled(w.blocked()).OnClick(w.goal)
+					m.Submenu(tr("Analysis"), w.analysisMenu)
 				})
-				ui.Show(func() bool { return size.Get().Width >= 630 }, func() {
-					menuIcon("Review and diagnosis", reviewIcon, w.analysisMenu)
-					iconButton("Goal", goalIcon, w.goal).Disabled(w.blocked)
-					iconButton("Workspace files", folderIcon, func() { w.toggle("files") })
-					iconButton("Processes", processIcon, func() { w.toggle("commands") })
-					iconButton("Changes", changesIcon, func() { w.toggle("changes") })
-					ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
-				}, func() { menuIcon("Panels", sidebarIcon, w.panelMenu) })
+				ui.Show(func() bool { return size.Get().Width >= 700 && !w.desktop.quick.Get() }, func() {
+					menuIcon(tr("Review and diagnosis"), reviewIcon, w.analysisMenu)
+					iconButton(tr("Goal"), goalIcon, w.goal).Disabled(w.blocked)
+					iconButton(tr("Workspace files"), folderIcon, func() { w.toggle("files") })
+					iconButton(tr("Processes"), processIcon, func() { w.toggle("commands") })
+					iconButton(tr("Changes"), changesIcon, func() { w.toggle("changes") })
+					ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton(tr("Terminal"), terminalIcon, func() { w.toggle("terminal") }) })
+				}, func() { menuIcon(tr("Panels"), sidebarIcon, w.panelMenu) })
 
 			})
 		})
@@ -133,10 +154,11 @@ func (w *Window) conversation() {
 		w.findBar()
 		w.history()
 		w.taskBar()
+		ui.Show(func() bool { return w.credentialWarning.Get() != "" }, func() { ui.Text(w.credentialWarning).Style(muted, s.Padding(8, 18)) })
 		ui.Show(func() bool { return w.notice.Get() != "" }, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Background(side), s.Padding(8, 16)).Children(func() {
 				ui.Text(w.notice).Selectable().Style(s.Grow(1), s.MaxLines(4))
-				iconButton("Dismiss", closeIcon, func() { w.notice.Set("") })
+				iconButton(tr("Dismiss"), closeIcon, func() { w.notice.Set("") })
 			})
 		})
 		ui.Show(func() bool { return w.dir.Get() != "" }, func() {

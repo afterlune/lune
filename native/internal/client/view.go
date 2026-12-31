@@ -13,10 +13,13 @@ type Session struct {
 	RecoveryDefault, RecoverySource string
 	ID, Title, UpdatedAt            string
 	Archived, RequiresRebind        bool
-	Settings                        struct {
-		ModelProfile, ReasoningEffort, PermissionMode, Recovery string
-		MaxOutputTokens, ReserveOutputTokens, ContextWindow     int
-	}
+	Settings                        SessionSettings
+	Roles                           *Roles
+	ContextEstimate                 int64
+	SessionUsage, TaskUsage         Usage
+	AgentUsage                      map[string]Usage
+	UsageRequests                   []UsageRecord
+	Notice                          string
 }
 type Task struct {
 	ContextWindow, MaxOutputTokens, ReserveOutputTokens int

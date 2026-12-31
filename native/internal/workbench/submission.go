@@ -19,13 +19,14 @@ type submission struct {
 
 func (w *Window) saveDraft() {
 	w.bookmark()
+	w.suggestions.Set(nil)
 	if w.draftKey == "" {
 		return
 	}
-	if w.input.Peek() == "" && len(w.files.Peek()) == 0 && !w.task.plan.Peek() {
+	if w.input.Peek() == "" && len(w.files.Peek()) == 0 && !w.task.plan.Peek() && len(w.selection.draft.Peek()) == 0 {
 		delete(w.drafts, w.draftKey)
 	} else {
-		w.drafts[w.draftKey] = draft{text: w.input.Peek(), files: w.files.Peek(), plan: w.task.plan.Peek()}
+		w.drafts[w.draftKey] = draft{text: w.input.Peek(), files: w.files.Peek(), plan: w.task.plan.Peek(), settings: w.selection.draft.Peek()}
 	}
 }
 func (w *Window) restoreDraft() {
@@ -34,6 +35,7 @@ func (w *Window) restoreDraft() {
 	w.input.Set(w.drafts[w.draftKey].text)
 	w.files.Set(w.drafts[w.draftKey].files)
 	w.task.plan.Set(w.drafts[w.draftKey].plan)
+	w.selection.draft.Set(w.drafts[w.draftKey].settings)
 }
 
 func (w *Window) busy() bool {
@@ -56,6 +58,15 @@ func (w *Window) canSubmit() bool {
 
 func (w *Window) send() { w.sendMode(false) }
 func (w *Window) sendMode(steer bool) {
+	if name, arg := w.actionName(w.input.Peek()); name != "" {
+		w.suggestions.Set(nil)
+		w.input.Set("")
+		w.run(name, arg)
+		return
+	}
+	w.sendText(steer)
+}
+func (w *Window) sendText(steer bool) {
 	if !w.canSubmit() || w.peer == nil {
 		return
 	}
@@ -85,7 +96,7 @@ func (w *Window) sendMode(steer bool) {
 			return
 		}
 		if len(text) > 128<<10 {
-			w.notice.Set("Messages with attachments are limited to 128 KiB")
+			w.notice.Set(tr("Messages with attachments are limited to 128 KiB"))
 			return
 		}
 		params["attachments"] = files
@@ -105,10 +116,16 @@ func (w *Window) withSession(run func()) {
 	// Allocate the session on first send. Keep the draft until the service
 	// acknowledges the turn, including across any transport failure.
 	ctx, c, active := w.link, w.peer, w.session
+	changes, local := w.selection.draft.Peek(), !w.remote.Peek()
 	w.sending.Set(true)
 	go func() {
 		var created client.Session
 		err := c.Call(ctx, "session.create", client.Params{"interactive": true}, &created)
+		var settingsErr error
+		var reply struct{ Notice string }
+		if err == nil && active.Err() == nil && len(changes) > 0 {
+			settingsErr = c.Call(active, "session.setSettings", settingsRequest(created.ID, changes, local), &reply)
+		}
 		w.post(ctx, func() {
 			w.sending.Set(false)
 			if err != nil {
@@ -122,7 +139,15 @@ func (w *Window) withSession(run func()) {
 			w.selected.Set(created.ID)
 			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
+			w.selection.draft.Set(nil)
 			w.resumeSelection()
+			if settingsErr != nil {
+				w.notice.Set(tr("Message not sent · ") + settingsErr.Error())
+				return
+			}
+			if reply.Notice != "" {
+				w.notice.Set(reply.Notice)
+			}
 			w.task.afterJoin = run
 		})
 	}()
@@ -155,11 +180,16 @@ func (w *Window) transmit(ticket submission) {
 	w.retry[ref.ID] = ticket
 	view := w.view.Peek()
 	name := ""
-	if ref.Action == "turn.submit" && ref.Source == w.selected.Peek() && (view == nil || (view.Session.Title == "" && len(view.Entries) == 0)) {
+	if ref.Action == "turn.submit" && ticket.params["mode"] == "start_if_idle" && ref.Source == w.selected.Peek() && (view == nil || (view.Session.Title == "" && len(view.Entries) == 0)) {
 		title := []rune(strings.Join(strings.Fields(ticket.text), " "))
 		name = string(title[:min(64, len(title))])
 	}
 	go func() {
+		// Updating the title advances the session version. Complete that
+		// write before admission so it cannot invalidate task preparation.
+		if name != "" {
+			_ = c.Call(ctx, "session.setTitle", client.Params{"sessionId": ref.Source, "title": name}, nil)
+		}
 		rec, err := j.Submit(ctx, c, ref, ticket.params)
 		w.post(ctx, func() {
 			w.sending.Set(false)
@@ -173,7 +203,7 @@ func (w *Window) transmit(ticket submission) {
 			if rec.Status == "unchanged" {
 				w.accept(rec)
 				w.removeReceipt(rec.ID)
-				w.notice.Set("No reviewable text changes")
+				w.notice.Set(tr("No reviewable text changes"))
 				if err := j.Forget(ref); err != nil {
 					w.notice.Set(err.Error())
 				}
@@ -188,7 +218,7 @@ func (w *Window) transmit(ticket submission) {
 				w.task.plan.Set(false)
 			}
 			if ticket.params["mode"] == "steer_input" && rec.Mode == "queue_input" {
-				w.notice.Set("Queued separately · the current turn will not receive this message")
+				w.notice.Set(tr("Queued separately · the current turn will not receive this message"))
 			}
 			if err := j.Forget(rec.Reference); err != nil {
 				w.notice.Set(err.Error())
@@ -203,16 +233,7 @@ func (w *Window) transmit(ticket submission) {
 			}
 			w.list(false)
 		})
-		if name != "" && rec.Status == "accepted" {
-			if c.Call(ctx, "session.setTitle", client.Params{"sessionId": ref.Source, "title": name}, nil) == nil {
-				w.post(ctx, func() {
-					w.list(false)
-					if active.Err() == nil {
-						w.subscription.Refresh()
-					}
-				})
-			}
-		}
+
 	}()
 }
 
@@ -282,23 +303,23 @@ func (w *Window) receiptBar() {
 		}
 		r := items[0]
 		ui.Row().Style(s.Padding(6, 14), s.Align(s.Center), s.Gap(8), s.Background(side)).Children(func() {
-			label := "Unconfirmed · nothing resent"
+			label := tr("Unconfirmed · nothing resent")
 			switch r.Status {
 			case "accepted":
-				label = "Submission accepted"
+				label = tr("Submission accepted")
 			case "unavailable":
-				label = "Original session unavailable"
+				label = tr("Original session unavailable")
 			}
 			ui.Text(label+" · "+r.Action).Style(ellipsis, s.Grow(1)).Tooltip(r.Source)
 			if r.Status == "accepted" {
-				ui.Button("Open").OnClick(func() { w.removeReceipt(r.ID); w.selectSession(r.SessionID) })
+				ui.Button(tr("Open")).OnClick(func() { w.removeReceipt(r.ID); w.selectSession(r.SessionID) })
 			} else {
-				ui.Button("Check").Disabled(func() bool { return w.checking.Get() || w.sending.Get() }).OnClick(w.scanReceipts)
+				ui.Button(tr("Check")).Disabled(func() bool { return w.checking.Get() || w.sending.Get() }).OnClick(w.scanReceipts)
 				if t, ok := w.retry[r.ID]; ok && r.Status == "unknown" {
-					ui.Button("Retry").Disabled(func() bool { return !w.ready.Get() || w.sending.Get() || w.checking.Get() }).OnClick(func() { w.transmit(t) })
+					ui.Button(tr("Retry")).Disabled(func() bool { return !w.ready.Get() || w.sending.Get() || w.checking.Get() }).OnClick(func() { w.transmit(t) })
 				}
 			}
-			iconButton("Dismiss receipt", closeIcon, func() {
+			iconButton(tr("Dismiss receipt"), closeIcon, func() {
 				if err := w.journal.Forget(r.Reference); err != nil {
 					w.notice.Set(err.Error())
 					return
@@ -314,36 +335,36 @@ func (w *Window) composer() {
 	w.receiptBar()
 	ui.Row().Style(s.Justify(s.Center), s.Padding(18, 26)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MaxWidth(820), s.MinWidth(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Padding(10, 12), s.Gap(6)).OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.FileList, transfer.PNG}}, func(d transfer.Drop) { w.importData(d.Data) }).Children(func() {
+			w.slashList()
 			w.mentions()
 			ui.Dynamic(func() { w.attachmentRow(w.files.Get(), true) })
-			w.composerInput = ui.TextAreaBase(w.input).Lines(2, 8).Placeholder("Message Lune").OnChange(w.candidates).OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
-				if w.mentionKey(k) {
+			w.composerInput = ui.TextAreaBase(w.input).Lines(2, 8).Placeholder(tr("Message Lune")).OnChange(w.inputChanged).OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
+				if w.slashKey(k) || w.mentionKey(k) {
 					return true
 				}
 				if k.Key == ui.KeyV && k.Mods == ui.Cmd && w.importData(w.ui.Clipboard().Data(transfer.FileList, transfer.PNG)) {
 					return true
 				}
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					w.send()
+					if v := w.view.Peek(); w.desktop.prefs.Peek().Steer && v != nil && v.State.Task.Status == "running" && !w.task.plan.Peek() {
+						w.sendMode(true)
+					} else {
+						w.send()
+					}
 					return true
 				}
 				return false
 			})
-			w.composerInput.Label("Message").Style(s.MinHeight(40), s.Padding(4, 6), s.Width(s.Fill))
+			w.composerInput.Label(tr("Message")).Style(s.MinHeight(40), s.Padding(4, 6), s.Width(s.Fill))
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				iconButton("Add attachments", clipIcon, w.chooseFiles)
-				ui.Button("Plan").Style(flat, s.When(w.task.plan, s.Background(tint), s.TextColor(accent))).OnClick(func() { w.task.plan.Set(!w.task.plan.Peek()) })
-				ui.Text(func() string {
-					if v := w.view.Get(); v != nil {
-						if v.State.Task.Model != "" {
-							return v.State.Task.Model
-						}
-						return v.Session.Settings.ModelProfile
-					}
-					return ""
-				}).Style(muted, ellipsis, s.Grow(1))
+				iconButton(tr("Add attachments"), clipIcon, w.chooseFiles)
+				iconButton(tr("Attach screenshot"), cameraIcon, w.screenshot)
+				ui.Button(tr("Plan")).Style(flat, s.When(w.task.plan, s.Background(tint), s.TextColor(accent))).OnClick(func() { w.task.plan.Set(!w.task.plan.Peek()) })
+				ui.Button("").Label(tr("Model and permissions")).Menu(w.sessionOptions).Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Padding(5, 3)).Children(func() {
+					ui.Text(w.modelLabel).Style(muted, ellipsis).Tooltip(w.modelLabel)
+				})
 				ui.Show(func() bool { return w.status.Get() == "Disconnected" }, func() {
-					ui.Button("Reconnect").OnClick(func() {
+					ui.Button(tr("Reconnect")).OnClick(func() {
 						if w.peer != nil {
 							w.resumeSelection()
 						} else {
@@ -355,18 +376,18 @@ func (w *Window) composer() {
 					v := w.view.Get()
 					return v != nil && v.State.Task.Status == "running" && !w.task.plan.Get()
 				}, func() {
-					ui.Button("Steer").Disabled(func() bool {
+					ui.Button(tr("Steer")).Disabled(func() bool {
 						return !w.canSubmit() || strings.TrimSpace(w.input.Get()) == "" && len(w.files.Get()) == 0
 					}).OnClick(func() { w.sendMode(true) })
 				})
 				ui.PrimaryButton(func() string {
 					if w.sending.Get() {
-						return "Sending…"
+						return tr("Sending…")
 					}
 					if w.busy() {
-						return "Queue"
+						return tr("Queue")
 					}
-					return "Send"
+					return tr("Send")
 				}).
 					Disabled(func() bool {
 						return !w.canSubmit() || strings.TrimSpace(w.input.Get()) == "" && len(w.files.Get()) == 0

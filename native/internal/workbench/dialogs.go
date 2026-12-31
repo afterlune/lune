@@ -25,7 +25,7 @@ func (w *Window) dialogs() {
 		panel.Label(d.title).Style(s.Width(d.width), s.MaxWidth(s.Fill), s.MaxHeight(s.Fill), s.Padding(20), s.Gap(14), s.Background(canvas), s.Radius(16))
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Text(d.title).Style(strong, s.FontSize(17), s.Grow(1), ellipsis)
-			iconButton("Close", closeIcon, w.dismiss)
+			iconButton(tr("Close"), closeIcon, w.dismiss)
 		})
 		d.body()
 		ui.Show(func() bool { return w.task.errorText.Get() != "" }, func() { ui.Text(w.task.errorText).Selectable().Style(muted, s.MaxLines(4)) })
@@ -36,7 +36,7 @@ func (w *Window) confirm(title, detail, action string, run func()) {
 	w.show(title, 470, func() {
 		ui.Text(detail).Selectable().Style(s.MaxLines(12))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("Cancel").OnClick(w.dismiss).Focus()
+			ui.Button(tr("Cancel")).OnClick(w.dismiss).Focus()
 			ui.PrimaryButton(action).OnClick(func() { w.dismiss(); run() })
 		})
 	})
@@ -59,7 +59,7 @@ func (w *Window) prompt(title, description, value, action string, run func(strin
 		field.Label(title).Focus()
 		field.SetTextSelection(0, len([]rune(value)))
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("Cancel").OnClick(w.dismiss)
+			ui.Button(tr("Cancel")).OnClick(w.dismiss)
 			ui.PrimaryButton(action).Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(save)
 		})
 	})

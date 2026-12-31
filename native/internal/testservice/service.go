@@ -39,6 +39,9 @@ func Start(t *testing.T, url string) Service {
 	for _, env := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "LOCALAPPDATA"} {
 		t.Setenv(env, home)
 	}
+	if runtime.GOOS == "linux" {
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(home, "offline"))
+	}
 	workspace := filepath.Join(home, "test project")
 	for _, p := range []string{workspace, filepath.Join(home, ".lune")} {
 		if err := os.MkdirAll(p, 0700); err != nil {

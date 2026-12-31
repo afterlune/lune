@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/native/internal/platform"
 	"github.com/coder/websocket"
 )
 
@@ -82,7 +83,7 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 	for _, raw := range []string{"ws://example.org", "https://example.org", "wss://user@example.org", "wss://host?q", "wss://host/#x", "wss://"} {
-		if _, err := Address(raw); err == nil {
+		if _, err := platform.Address(raw); err == nil {
 			t.Error(raw)
 		}
 	}

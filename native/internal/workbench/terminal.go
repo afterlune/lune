@@ -24,7 +24,7 @@ func (w *Window) closeShells() {
 
 func (w *Window) newShell(replace *console) {
 	if w.target.dir == "" || w.target.endpoint != "" {
-		w.notice.Set("Terminals require a local workspace")
+		w.notice.Set(tr("Terminals require a local workspace"))
 		return
 	}
 	if err := terminal.Load(); err != nil {
@@ -88,26 +88,26 @@ func (w *Window) terminals() {
 			ui.Dynamic(func() {
 				for _, tab := range w.shells.Get() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Radius(7), s.When(func() bool { return w.activeShell.Get() == tab }, s.Background(tint))).Children(func() {
-						ui.Button(fmt.Sprintf("Shell %d", tab.number)).Style(flat).OnClick(func() { w.activeShell.Set(tab) })
-						iconButton(fmt.Sprintf("Close shell %d", tab.number), closeIcon, func() { w.removeShell(tab) }).Style(s.Width(20), s.Height(20))
+						ui.Button(fmt.Sprintf(tr("Shell %d"), tab.number)).Style(flat).OnClick(func() { w.activeShell.Set(tab) })
+						iconButton(fmt.Sprintf(tr("Close shell %d"), tab.number), closeIcon, func() { w.removeShell(tab) }).Style(s.Width(20), s.Height(20))
 					})
 				}
 			})
 		})
-		iconButton("New terminal", plusIcon, func() { w.newShell(nil) })
-		menuIcon("Terminal actions", moreIcon, func(m *ui.Menu) {
+		iconButton(tr("New terminal"), plusIcon, func() { w.newShell(nil) })
+		menuIcon(tr("Terminal actions"), moreIcon, func(m *ui.Menu) {
 			tab := w.activeShell.Peek()
 			if tab == nil {
 				return
 			}
-			m.Item("Clear screen").OnClick(func() { tab.term.ClearScreen() })
-			m.Item("Copy screen").OnClick(func() { w.ui.Clipboard().SetText(tab.term.Text()) })
-			m.Item("Restart…").OnClick(func() {
+			m.Item(tr("Clear screen")).OnClick(func() { tab.term.ClearScreen() })
+			m.Item(tr("Copy screen")).OnClick(func() { w.ui.Clipboard().SetText(tab.term.Text()) })
+			m.Item(tr("Restart…")).OnClick(func() {
 				if tab.exited.Peek() {
 					w.newShell(tab)
 					return
 				}
-				w.confirm("Restart terminal", "End the current shell and its processes?", "Restart", func() { w.newShell(tab) })
+				w.confirm(tr("Restart terminal"), tr("End the current shell and its processes?"), tr("Restart"), func() { w.newShell(tab) })
 			})
 		})
 	})
@@ -117,8 +117,8 @@ func (w *Window) terminals() {
 		}
 		ui.Show(tab.exited, func() {
 			ui.Row().Style(s.Align(s.Center), s.Padding(4, 10), s.Gap(8)).Children(func() {
-				ui.Text("Shell exited").Style(muted)
-				ui.Button("Restart").OnClick(func() { w.newShell(tab) })
+				ui.Text(tr("Shell exited")).Style(muted)
+				ui.Button(tr("Restart")).OnClick(func() { w.newShell(tab) })
 			})
 		})
 		terminal.View(tab.term).Style(fill).Focus()

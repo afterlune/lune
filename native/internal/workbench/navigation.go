@@ -63,7 +63,14 @@ func (w *Window) loadSpaces(start bool) {
 // filesystem from restoring the penultimate selection on the next launch.
 func (w *Window) remember(id string) {
 	n := &w.nav
-	if w.target.endpoint != "" || id == "" {
+	if id == "" {
+		return
+	}
+	if w.target.endpoint != "" {
+		if err := w.remoteProfiles.Last(w.target.endpoint, id); err != nil {
+			w.notice.Set(err.Error())
+		}
+		w.reloadProfiles()
 		return
 	}
 	n.rememberPath, n.rememberID = w.target.dir, id
@@ -145,6 +152,12 @@ func (w *Window) listPage(initial bool, offset int) {
 						break
 					}
 				}
+				if w.target.endpoint != "" {
+					last := w.profileFor(w.target.endpoint).LastSession
+					if last != "" && slices.ContainsFunc(items, func(s client.Session) bool { return s.ID == last }) {
+						id = last
+					}
+				}
 				w.selectSession(id)
 			}
 		})
@@ -163,7 +176,9 @@ func (w *Window) search() {
 }
 
 func (w *Window) workspaceMenu(m *ui.Menu) {
-	m.Item("Open workspace…").OnClick(w.choose)
+	m.Item(tr("Open workspace…")).OnClick(w.choose)
+	m.Item(tr("Local settings…")).OnClick(func() { w.localSettings("") })
+	m.Submenu(tr("Remote services"), w.remoteMenu)
 	items := w.nav.spaces.Peek()
 	if len(items) > 0 {
 		m.Separator()
@@ -179,7 +194,7 @@ func (w *Window) workspaceMenu(m *ui.Menu) {
 		for _, item := range items {
 			if item.Path == w.target.dir {
 				m.Separator()
-				m.Item("Close workspace").OnClick(func() { w.closeWorkspace(item) })
+				m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(item) })
 				break
 			}
 		}
@@ -187,7 +202,7 @@ func (w *Window) workspaceMenu(m *ui.Menu) {
 }
 
 func (w *Window) closeWorkspace(item client.Workspace) {
-	w.confirm("Close workspace", item.Path+"\n\nSessions and files will be kept. The service checks for active work.", "Close workspace", func() {
+	w.confirm(tr("Close workspace"), item.Path+tr("\n\nSessions and files will be kept. The service checks for active work."), tr("Close workspace"), func() {
 		ctx := w.workspace
 		go func() {
 			err := client.Local(ctx, w.bundle.Core, "close-workspace", client.Params{"id": item.ID}, nil)
@@ -218,15 +233,15 @@ func (w *Window) navigation() {
 		ui.Row().Style(bar).Children(func() {
 			ui.Text("Lune").Style(s.FontSize(18), strong)
 			ui.Spacer()
-			iconButton("New session", plusIcon, w.newSession)
-			menuIcon("Workspaces", folderIcon, w.workspaceMenu)
+			iconButton(tr("New session"), plusIcon, w.newSession)
+			menuIcon(tr("Workspaces"), folderIcon, w.workspaceMenu)
 		})
 		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
 			ui.Row().Style(s.Padding(4, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.SearchField(w.nav.query).Placeholder("Find sessions").OnChange(w.search).OnSubmit(func() { w.list(false) }).Label("Find sessions").Style(s.Grow(1), s.MinWidth(0))
-				iconButton("Include archived", archiveIcon, func() { w.nav.archived.Set(!w.nav.archived.Peek()); w.list(false) }).Style(s.When(w.nav.archived, s.Background(tint), s.TextColor(accent)))
+				ui.SearchField(w.nav.query).Placeholder(tr("Find sessions")).OnChange(w.search).OnSubmit(func() { w.list(false) }).Label(tr("Find sessions")).Style(s.Grow(1), s.MinWidth(0))
+				iconButton(tr("Include archived"), archiveIcon, func() { w.nav.archived.Set(!w.nav.archived.Peek()); w.list(false) }).Style(s.When(w.nav.archived, s.Background(tint), s.TextColor(accent)))
 			})
-			ui.Button("").Menu(w.workspaceMenu).Label("Switch workspace").Style(flat, s.Justify(s.Start), s.Padding(10, 16)).Children(func() {
+			ui.Button("").Menu(w.workspaceMenu).Label(tr("Switch workspace")).Style(flat, s.Justify(s.Start), s.Padding(10, 16)).Children(func() {
 				ui.Text(func() string {
 					if w.remote.Get() {
 						return w.dir.Get()
@@ -245,20 +260,24 @@ func (w *Window) navigation() {
 						}
 						ui.Text(title).Style(ellipsis).TooltipTruncated()
 					})
-					menuIcon("Session actions", moreIcon, actions)
+					menuIcon(tr("Session actions"), moreIcon, actions)
 				})
 			}).RowStyle(s.Padding(1, 8)).Style(fill)
 			ui.Show(w.nav.more, func() {
-				ui.Button("Load more").Style(flat).OnClick(func() { w.listPage(false, len(w.sessions.Peek())) })
+				ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, len(w.sessions.Peek())) })
 			})
 		}, func() { ui.Spacer() })
-		ui.Text(w.status).Style(muted, s.Padding(14, 18))
+		ui.Row().Style(s.Align(s.Center), s.Padding(10, 14), s.Gap(6)).Children(func() {
+			menuIcon(tr("Settings"), settingsIcon, w.settingsMenu)
+			ui.Text(func() string { return tr(w.status.Get()) }).Style(muted, ellipsis, s.Grow(1))
+			iconButton(tr("Quick window"), quickIcon, w.toggleQuick)
+		})
 	})
 }
 
 func sessionTitle(item client.Session) string {
 	if item.Title == "" {
-		return "New session"
+		return tr("New session")
 	}
 	return item.Title
 }
