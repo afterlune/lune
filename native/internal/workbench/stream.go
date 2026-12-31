@@ -23,10 +23,14 @@ func (w *Window) install(v *client.View) {
 	}
 	prev := w.stream
 	w.stream = nil
-	if d := v.Draft; d != nil && d.ID != "" {
-		if prev != nil && prev.id == d.ID && prev.execution == d.ExecutionID && d.Sequence >= prev.sequence {
-			prev.row.text.Set(d.Text)
-			prev.sequence = d.Sequence
+	if d := v.Draft; d != nil && d.ID != "" && !committed(v, d.ID) {
+		if prev != nil && prev.id == d.ID && prev.execution == d.ExecutionID {
+			// An in-flight snapshot may trail live deltas, or abbreviate
+			// an answer we already received in full.
+			if d.Sequence > prev.sequence {
+				prev.row.text.Set(d.Text)
+				prev.sequence = d.Sequence
+			}
 			w.stream = prev
 		} else {
 			w.stream = newAnswer(d)
@@ -35,6 +39,10 @@ func (w *Window) install(v *client.View) {
 		w.reading.answer(w.stream.row.key)
 	}
 	w.rows.Set(rows)
+}
+
+func committed(v *client.View, id string) bool {
+	return slices.ContainsFunc(v.Entries, func(entry client.Entry) bool { return entry.StreamID == id })
 }
 
 func newAnswer(d *client.Draft) *answer {
@@ -54,7 +62,7 @@ func (w *Window) delta(e client.Event) {
 	}
 	a := w.stream
 	if a == nil {
-		if slices.ContainsFunc(v.Entries, func(entry client.Entry) bool { return entry.StreamID == s.StreamID }) {
+		if committed(v, s.StreamID) {
 			return
 		}
 		if s.Sequence != 1 {

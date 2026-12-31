@@ -132,7 +132,7 @@ func (w *Window) report() {
 					ui.Button(tr("Return only")).OnClick(func() { w.returnSource(a.SourceSessionID) })
 				}
 				if status == "" {
-					ui.PrimaryButton(tr("Apply in source")).Disabled(func() bool { return !w.canSubmit() }).OnClick(func() {
+					ui.PrimaryButton(tr("Apply in source")).Disabled(func() bool { return !w.canSubmitTo(a.SourceSessionID) }).OnClick(func() {
 						w.dismiss()
 						// The server rechecks both the report and source in the admission
 						// transaction. Never send the displayed text as a new prompt.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/afterlune/lune/native/internal/client"
 	"github.com/egoist/mygo"
@@ -11,46 +12,78 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type action struct{ name, description string }
+type action struct{ name, description, shortcut, capability string }
 
 var actions = []action{
-	{"/new", "New session"}, {"/plan", "Plan mode"}, {"/files", "Open workspace files"}, {"/review", "Review changes"},
-	{"/task-diff", "Task changes"}, {"/diagnose", "Diagnose task"}, {"/back", "Return to source"}, {"/apply", "Review report for handoff"},
-	{"/agents", "Activity"}, {"/goal", "Session goal"}, {"/ps", "Commands"}, {"/terminal", "Terminal"}, {"/logs", "Command output"}, {"/stop-cmd", "Stop command"},
-	{"/mcp", "MCP servers"}, {"/model", "Choose model"}, {"/effort", "Reasoning effort"}, {"/permissions", "Permissions"},
-	{"/recovery", "Recovery"}, {"/compact", "Compact context"}, {"/rewind", "Rewind session"}, {"/fork", "Fork session"}, {"/title", "Rename session"},
-	{"/archive", "Archive session"}, {"/drop", "Delete session"}, {"/export", "Export Markdown"}, {"/stop", "Stop task"}, {"/cancel-queue", "Cancel waiting inputs"},
-	{"/status", "Usage and status"}, {"/context", "Context limits"}, {"/theme", "Theme"}, {"/lang", "Language"}, {"/help", "All commands"},
-	{"/settings", "Local settings"}, {"/quick", "Quick window"},
+	{"/new", "New session", "", ""},
+	{"/plan", "Plan mode", "", "turn.plan"},
+	{"/files", "Open workspace files", "", "workspace.files"},
+	{"/review", "Review changes", "", "review.workspace"},
+	{"/task-diff", "Task changes", "", "turn.changes"},
+	{"/diagnose", "Diagnose task", "", "task.diagnose"},
+	{"/back", "Return to source", "", ""},
+	{"/apply", "Review report for handoff", "", ""},
+	{"/agents", "Activity", "/agent", ""},
+	{"/goal", "Session goal", "", "goal.manage"},
+	{"/ps", "Commands", "", "command.control"},
+	{"/terminal", "Terminal", "/term", ""},
+	{"/logs", "Command output", "", "command.resolve"},
+	{"/stop-cmd", "Stop command", "", "command.stopMatching"},
+	{"/mcp", "MCP servers", "", "mcp.inspect"},
+	{"/model", "Choose model", "", ""},
+	{"/effort", "Reasoning effort", "", ""},
+	{"/permissions", "Permissions", "/perm", "permission.manage"},
+	{"/recovery", "Recovery", "", ""},
+	{"/compact", "Compact context", "", "session.compact"},
+	{"/rewind", "Rewind session", "", "session.rewind"},
+	{"/fork", "Fork session", "", "session.fork"},
+	{"/title", "Rename session", "/rename", ""},
+	{"/archive", "Archive session", "", ""},
+	{"/drop", "Delete session", "/delete", ""},
+	{"/export", "Export Markdown", "", ""},
+	{"/stop", "Stop task", "", "turn.pause"},
+	{"/cancel-queue", "Cancel waiting inputs", "", "turn.cancelWaiting"},
+	{"/status", "Usage and status", "", ""},
+	{"/context", "Context limits", "", ""},
+	{"/theme", "Theme", "", ""},
+	{"/lang", "Language", "", ""},
+	{"/help", "All commands", "", ""},
+	{"/settings", "Local settings", "", ""},
+	{"/quick", "Quick window", "", ""},
+}
+
+func (w *Window) available(a action) bool {
+	if a.name == "/terminal" {
+		return !w.remote.Get()
+	}
+	return a.capability == "" || w.peer == nil || slices.Contains(w.peer.Hello.Capabilities, a.capability)
 }
 
 func (w *Window) actions(query string) []action {
 	query = strings.TrimPrefix(strings.ToLower(query), "/")
 	var out []action
 	for _, a := range actions {
-		if a.name == "/terminal" && w.remote.Get() {
-			continue
-		}
-		if strings.Contains(a.name, query) || strings.Contains(strings.ToLower(tr(a.description)), query) {
+		if w.available(a) && (strings.Contains(a.name, query) || strings.Contains(a.shortcut, query) || strings.Contains(strings.ToLower(tr(a.description)), query)) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
-func (w *Window) actionName(text string) (string, string) {
-	if !strings.HasPrefix(text, "/") {
-		return "", ""
+func parseAction(text string) (action, string) {
+	if strings.HasPrefix(text, "/") {
+		token, rest := text, ""
+		if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+			token, rest = text[:i], strings.TrimSpace(text[i:])
+		}
+		token = strings.ToLower(token)
+		for _, a := range actions {
+			if token == a.name || token == a.shortcut {
+				return a, rest
+			}
+		}
 	}
-	token, rest, _ := strings.Cut(strings.TrimSpace(text), " ")
-	token = strings.ToLower(token)
-	if token == "/agent" {
-		token = "/agents"
-	}
-	if !slices.ContainsFunc(actions, func(a action) bool { return a.name == token }) {
-		return "", ""
-	}
-	return token, strings.TrimSpace(rest)
+	return action{}, ""
 }
 
 func (w *Window) palette() {
@@ -147,7 +180,7 @@ func (w *Window) slashKey(k ui.TextKey) bool {
 	case ui.KeyEscape:
 		w.suggestions.Set(nil)
 	case ui.KeyEnter:
-		if i == 0 && w.input.Peek() == list[0].name {
+		if a, _ := parseAction(w.input.Peek()); i == 0 && a.name != "" {
 			return false
 		}
 		if i >= len(list) {
@@ -174,6 +207,10 @@ func (w *Window) run(command, arg string) {
 	v := w.view.Peek()
 	id := w.selected.Peek()
 	invalid := func() { w.notice.Set(tr("Invalid argument for ") + command) }
+	if arg != "" && (command == "/stop" || command == "/ps" || (command == "/stop-cmd" || command == "/task-diff") && strings.IndexFunc(arg, unicode.IsSpace) >= 0) {
+		invalid()
+		return
+	}
 	switch command {
 	case "/help":
 		w.palette()

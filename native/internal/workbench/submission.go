@@ -43,11 +43,13 @@ func (w *Window) busy() bool {
 	return v != nil && (v.State.Task.Status == "running" || v.State.Task.Status == "queued" || v.State.Task.Status == "paused" || len(v.State.Queue) > 0)
 }
 
-func (w *Window) canSubmit() bool {
+func (w *Window) canSubmit() bool { return w.canSubmitTo(w.selected.Get()) }
+
+// Applying a report submits work to the source, not to the open review.
+func (w *Window) canSubmitTo(id string) bool {
 	if !w.ready.Get() || w.sending.Get() || w.checking.Get() || w.task.busy.Get() {
 		return false
 	}
-	id := w.selected.Get()
 	for _, r := range w.receipts.Get() {
 		if r.Source == id && r.Status != "accepted" {
 			return false
@@ -58,10 +60,14 @@ func (w *Window) canSubmit() bool {
 
 func (w *Window) send() { w.sendMode(false) }
 func (w *Window) sendMode(steer bool) {
-	if name, arg := w.actionName(w.input.Peek()); name != "" {
+	if a, arg := parseAction(w.input.Peek()); a.name != "" {
+		if !w.available(a) {
+			w.notice.Set(tr("Command unavailable · ") + a.name)
+			return
+		}
 		w.suggestions.Set(nil)
 		w.input.Set("")
-		w.run(name, arg)
+		w.run(a.name, arg)
 		return
 	}
 	w.sendText(steer)
@@ -154,7 +160,7 @@ func (w *Window) withSession(run func()) {
 }
 
 func (w *Window) submit(action, source string, p client.Params) {
-	if w.peer == nil || w.sending.Peek() || source == "" && action != "review.start" {
+	if w.peer == nil || !w.canSubmitTo(source) || source == "" && action != "review.start" {
 		return
 	}
 	if action == "turn.submit" || action == "turn.replaceHistory" {
@@ -243,7 +249,6 @@ func (w *Window) accept(rec client.Receipt) {
 			if w.draftKey == t.draftKey && w.input.Peek() == t.text && sameFiles(w.files.Peek(), t.files) {
 				w.files.Set(nil)
 				w.input.Set("")
-
 			}
 			if d := w.drafts[t.draftKey]; d.text == t.text && sameFiles(d.files, t.files) {
 				delete(w.drafts, t.draftKey)

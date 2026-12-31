@@ -18,6 +18,7 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Command unavailable · ":         "命令不可用 · ",
 	"Draft saved":                    "草稿已保存",
 	"Core capabilities":              "服务能力",
 	"Unexpected command response":    "命令回执不匹配",

@@ -84,6 +84,20 @@ func TestReviewDraftAndHandoff(t *testing.T) {
 	source := w.selected.Peek()
 	original := w.view.Peek().LastResult.ExecutionID
 	review()
+	// After a dropped reply, the receipt belongs to the destination.
+	// The report itself is a different session.
+	pending := client.Reference{Source: source, ID: client.ID(), Action: "analysis.apply"}
+	w.record(client.Receipt{Reference: pending, Status: "unknown"})
+	tt.Frame()
+	if b, ok := tt.AccessByRole(ui.RoleButton, "Apply in source"); !ok || !b.Disabled || !w.canSubmit() {
+		t.Fatal("unsettled source must block applying the report only")
+	}
+	w.submit("analysis.apply", source, client.Params{"sessionId": w.selected.Peek()})
+	if w.sending.Peek() {
+		t.Fatal("created a new submission with an outstanding handoff")
+	}
+	w.removeReceipt(pending.ID)
+	tt.Frame()
 	if err := tt.Click("Apply in source"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}

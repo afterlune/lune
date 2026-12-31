@@ -63,15 +63,15 @@ func TestActionSearchClipboardAndDialogs(t *testing.T) {
 		t.Fatal("normal clipboard paste was consumed")
 	}
 	for _, a := range actions {
-		cmd, arg := w.actionName(a.name + " value")
-		if cmd != a.name || arg != "value" {
+		cmd, arg := parseAction(a.name + " value")
+		if cmd.name != a.name || arg != "value" {
 			t.Fatal(a.name)
 		}
 		if chinese[a.description] == "" {
 			t.Error("missing command translation", a.description)
 		}
 	}
-	if cmd, _ := w.actionName("/home/user/file.txt"); cmd != "" {
+	if cmd, _ := parseAction("/home/user/file.txt"); cmd.name != "" {
 		t.Fatal("file path mistaken for action")
 	}
 	w.remote.Set(true)
@@ -86,6 +86,37 @@ func TestActionSearchClipboardAndDialogs(t *testing.T) {
 	w.view.Set(&v)
 	if w.modelLabel() != "running" {
 		t.Fatal("active task model not shown")
+	}
+}
+
+func TestSlashShortcutsAndUnavailableCommands(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	for short, command := range map[string]string{
+		"/agent": "/agents", "/term": "/terminal", "/perm": "/permissions", "/rename": "/title", "/delete": "/drop",
+	} {
+		a, arg := parseAction(short + "\tinput with spaces ")
+		if a.name != command || arg != "input with spaces" {
+			t.Errorf("%q parsed as %q %q", short, a.name, arg)
+		}
+		if !slices.ContainsFunc(w.actions(short), func(a action) bool { return a.name == command }) {
+			t.Errorf("missing %q in command search", short)
+		}
+	}
+	w.peer = &client.Client{Hello: client.Hello{Capabilities: []string{"turn.plan"}}}
+	w.ready.Set(true)
+	if !slices.ContainsFunc(w.actions("/"), func(a action) bool { return a.name == "/plan" }) ||
+		slices.ContainsFunc(w.actions("/"), func(a action) bool { return a.name == "/permissions" }) {
+		t.Fatal("commands do not reflect the connected service")
+	}
+	w.input.Set("/perm read-only")
+	w.send()
+	if !strings.Contains(w.notice.Peek(), "/permissions") || w.sending.Peek() || w.input.Peek() != "/perm read-only" {
+		t.Fatal("unsupported command was sent or discarded")
+	}
+	w.run("/ps", "unexpected")
+	if !strings.Contains(w.notice.Peek(), "Invalid argument") {
+		t.Fatal("unvalidated command arguments")
 	}
 }
 

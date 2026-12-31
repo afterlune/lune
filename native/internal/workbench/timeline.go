@@ -76,7 +76,15 @@ func (w *Window) renderRow(m *message) {
 			return
 		}
 		ui.Column().Selectable().CopyData(markdown.CopyData).Children(func() {
-			ui.DynamicOn(func() [2]int { p := w.desktop.prefs.Get(); return [2]int{p.BodySize, p.CodeSize} }, func([2]int) { markdown.Stream(m.text, m.done, w.markdownOptions()) })
+			ui.DynamicOn(func() [2]int { p := w.desktop.prefs.Get(); return [2]int{p.BodySize, p.CodeSize} }, func([2]int) {
+				options := w.markdownOptions()
+				// Replaying text on remount would measure an empty row and
+				// immediately scroll past the saved reading position.
+				if w.reading.restore.key == m.key || w.reading.manual || w.reading.held {
+					options.Reveal = &markdown.Reveal{Unit: markdown.AtOnce}
+				}
+				markdown.Stream(m.text, m.done, options)
+			})
 		})
 		ui.Show(m.done, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {

@@ -3,12 +3,12 @@ package client
 import (
 	"context"
 	"errors"
-	"github.com/afterlune/lune/native/internal/platform"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune/native/internal/platform"
 	"github.com/coder/websocket"
 )
 

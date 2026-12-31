@@ -60,11 +60,32 @@ func TestDraftGapAndCommit(t *testing.T) {
 	if text := w.stream.row.text.Peek(); text != "AB" {
 		t.Fatal(text)
 	}
-	if err := json.Unmarshal([]byte(`{"entries":[{"id":"row","streamId":"a","item":{"type":"message","role":"assistant","content":"ABC"}}]}`), &v); err != nil {
+	// The same stream can be in a snapshot behind a delivered delta, or
+	// have an abbreviated live preview. Neither should discard local text.
+	live := w.stream
+	w.receive(client.Update{View: v})
+	preview := *v
+	preview.Draft = &client.Draft{ID: "a", ExecutionID: "exec", Text: "[Live preview truncated]", Sequence: 2}
+	w.receive(client.Update{View: &preview})
+	if w.stream != live || w.stream.row.text.Peek() != "AB" {
+		t.Fatal("late draft replaced newer stream text")
+	}
+	repaired := preview
+	repaired.Draft = &client.Draft{ID: "a", ExecutionID: "exec", Text: "ABCD", Sequence: 4}
+	w.receive(client.Update{View: &repaired})
+	if w.stream != live || w.stream.row.text.Peek() != "ABCD" {
+		t.Fatal("snapshot did not repair a missing delta")
+	}
+	// A snapshot might already include the committed message while the
+	// service is still clearing its live draft.
+	final := repaired
+	if err := json.Unmarshal([]byte(`{"entries":[{"id":"row","streamId":"a","item":{"type":"message","role":"assistant","content":"ABC"}}]}`), &final); err != nil {
 		t.Fatal(err)
 	}
-	v.Draft = nil
-	w.receive(client.Update{View: v})
+	w.receive(client.Update{View: &final})
+	if w.stream != nil {
+		t.Fatal("draft survived committed answer")
+	}
 	e.Stream.Sequence = 1
 	w.delta(e)
 	if rows := w.rows.Peek(); len(rows) != 1 || rows[0].text.Peek() != "ABC" || !rows[0].done.Peek() {
@@ -166,5 +187,14 @@ func TestAnswerHeldAtTopWhileMoreTextArrives(t *testing.T) {
 	render()
 	if !w.reading.list.AtEnd() {
 		t.Fatal("jump did not follow end")
+	}
+	w.rows.Set(nil)
+	w.reading.reset("project/B")
+	render()
+	w.reading.reset("project/A")
+	w.rows.Set([]*message{user, a.row})
+	render()
+	if d := top() - manual; d < -2 || d > 2 {
+		t.Fatalf("returning to a session changed the reading position by %.1f", d)
 	}
 }

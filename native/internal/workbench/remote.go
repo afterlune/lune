@@ -165,8 +165,6 @@ func (w *Window) settingsMenu(m *ui.Menu) {
 	}
 	if w.peer != nil {
 		m.Item(tr("MCP servers…")).OnClick(w.mcpServers)
-	}
-	if w.peer != nil {
 		m.Submenu(tr("Session settings"), w.sessionOptions)
 	}
 	m.Item(tr("Quick window")).Checked(w.desktop.quick.Peek()).OnClick(w.toggleQuick)
