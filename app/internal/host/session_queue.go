@@ -113,11 +113,12 @@ type SubmissionStatusView struct {
 }
 
 // InspectSubmission never opens a runtime. Absence of a receipt does not
-// prove that a request still in flight was rejected.
+// prove that a request still in flight was rejected. An empty source selects
+// the current workspace's draft reviews. The target must still be visible.
 func (c *Core) InspectSubmission(ctx context.Context, source, id string) (SubmissionStatusView, error) {
 	var out SubmissionStatusView
-	if c == nil || ctx == nil || strings.TrimSpace(source) == "" || strings.TrimSpace(id) == "" || len(id) > 128 {
-		return out, errors.New("source session and submission ID required")
+	if c == nil || ctx == nil || strings.TrimSpace(id) == "" || len(id) > 128 {
+		return out, errors.New("a valid submission ID is required")
 	}
 	visible := func(sessionID string) (bool, error) {
 		saved, err := c.sessionHeader(ctx, sessionID)
@@ -129,7 +130,10 @@ func (c *Core) InspectSubmission(ctx context.Context, source, id string) (Submis
 		}
 		return saved.Delegation == nil && !saved.RequiresRebind, nil
 	}
-	if ok, err := visible(source); err != nil || !ok {
+	draft := source == ""
+	if draft {
+		source = storage.DraftScope(c.workspace)
+	} else if ok, err := visible(source); err != nil || !ok {
 		return SubmissionStatusView{Status: "unavailable"}, err
 	}
 	rec, found, err := c.queue.store.SubmissionReceipt(ctx, source, id)
@@ -146,7 +150,7 @@ func (c *Core) InspectSubmission(ctx context.Context, source, id string) (Submis
 	if sub.SessionID == "" {
 		sub.SessionID = source
 	}
-	if sub.SessionID != source {
+	if draft || sub.SessionID != source {
 		if ok, err := visible(sub.SessionID); err != nil || !ok {
 			return SubmissionStatusView{Status: "unavailable"}, err
 		}

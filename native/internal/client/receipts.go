@@ -19,7 +19,7 @@ import (
 type Reference struct{ ID, Source, Action string }
 
 func (r Reference) valid() bool {
-	if r.Source == "" || len(r.ID) != 32 {
+	if r.Source == "" && r.Action != "review.start" || len(r.ID) != 32 {
 		return false
 	}
 	if _, err := hex.DecodeString(r.ID); err != nil {
@@ -101,7 +101,13 @@ func (j Journal) Pending() ([]Reference, error) {
 func Lookup(ctx context.Context, c Caller, r Reference) Receipt {
 	out := Receipt{Reference: r, Status: "unknown"}
 	var v struct{ Status, SessionID, ExecutionID string }
-	if err := c.Call(ctx, "turn.lookupSubmission", Params{"sourceSessionId": r.Source, "submissionId": r.ID}, &v); err == nil {
+	p := Params{"submissionId": r.ID}
+	if r.Source == "" && r.Action == "review.start" {
+		p["fromDraft"] = true
+	} else {
+		p["sourceSessionId"] = r.Source
+	}
+	if err := c.Call(ctx, "turn.lookupSubmission", p, &v); err == nil {
 		if v.Status == "accepted" && v.SessionID != "" && v.ExecutionID != "" {
 			out.Status, out.SessionID, out.ExecutionID = v.Status, v.SessionID, v.ExecutionID
 		} else if v.Status == "unavailable" {
@@ -123,6 +129,7 @@ func (j Journal) Submit(ctx context.Context, c Caller, r Reference, p Params) (R
 	}
 	args["submissionId"] = r.ID
 	var result struct {
+		Changed                                      *bool
 		SessionID, ExecutionID, Mode, PermissionMode string
 		Session                                      struct{ ID string }
 	}
@@ -141,5 +148,8 @@ func (j Journal) Submit(ctx context.Context, c Caller, r Reference, p Params) (R
 		result.SessionID = r.Source
 	}
 	rec := Receipt{Reference: r, Status: "accepted", SessionID: result.SessionID, ExecutionID: result.ExecutionID, Mode: result.Mode, PermissionMode: result.PermissionMode}
+	if r.Action == "review.start" && result.Changed != nil && !*result.Changed {
+		rec.Status = "unchanged"
+	}
 	return rec, nil
 }

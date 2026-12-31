@@ -8,13 +8,20 @@ import (
 
 	"github.com/afterlune/lune/native/internal/client"
 	"github.com/afterlune/lune/native/internal/platform"
-	shell "github.com/afterlune/lune/native/internal/terminal"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
 
 type Window struct {
+	size                             ui.Reader[ui.Size]
+	tree                             *fileTree
+	processes                        processes
+	changeExecution                  string
+	diffSeq                          uint64
+	unified                          *ui.Signal[bool]
+	shells                           *ui.Signal[[]*console]
+	activeShell                      *ui.Signal[*console]
+	termCount                        int
 	task                             taskControls
 	reading                          reading
 	byCall                           map[string]*message
@@ -54,18 +61,17 @@ type Window struct {
 	width                            *ui.Signal[float32]
 	changes                          *ui.Signal[*client.Changes]
 	file                             *ui.Signal[int]
-	term                             *ui.Signal[*terminal.Terminal]
 }
 
 func New(bundle platform.Bundle, version, dir string) *Window {
 	life, cancel := context.WithCancel(context.Background())
-	return &Window{task: newTaskControls(), reading: newReading(), files: ui.NewSignalFunc[[]attachment](nil, nil), nav: newNavigation(), dialog: ui.NewSignal[*dialog](nil), profile: platform.Directory(), ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
+	return &Window{tree: newFileTree(), processes: newProcesses(), unified: ui.NewSignal(true), shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil), task: newTaskControls(), reading: newReading(), files: ui.NewSignalFunc[[]attachment](nil, nil), nav: newNavigation(), dialog: ui.NewSignal[*dialog](nil), profile: platform.Directory(), ready: ui.NewSignal(false), remote: ui.NewSignal(false), sending: ui.NewSignal(false), checking: ui.NewSignal(false),
 		receipts: ui.NewSignalFunc[[]client.Receipt](nil, nil), drafts: map[string]draft{}, retry: map[string]submission{}, bundle: bundle, version: version, initial: dir, life: life, cancel: cancel,
 		dir: ui.NewSignal(""), notice: ui.NewSignal(""), status: ui.NewSignal(""), selected: ui.NewSignal(""),
 		sessions: ui.NewSignalFunc[[]client.Session](nil, nil), view: ui.NewSignal[*client.View](nil),
 		rows: ui.NewSignalFunc[[]*message](nil, nil), input: ui.NewSignal(""),
 		sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(float32(500)),
-		changes: ui.NewSignal[*client.Changes](nil), file: ui.NewSignal(0), term: ui.NewSignal[*terminal.Terminal](nil),
+		changes: ui.NewSignal[*client.Changes](nil), file: ui.NewSignal(0),
 	}
 }
 
@@ -74,9 +80,7 @@ func (w *Window) Close() {
 	if w.peer != nil {
 		w.peer.Close()
 	}
-	if term := w.term.Peek(); term != nil {
-		term.Close()
-	}
+	w.closeShells()
 }
 
 func (w *Window) choose() {
@@ -107,46 +111,4 @@ func request[T any](w *Window, ctx context.Context, read func(context.Context, *
 			apply(result)
 		})
 	}()
-}
-
-func (w *Window) loadChanges() {
-	id := w.selected.Peek()
-	if id == "" {
-		return
-	}
-	request(w, w.session, func(ctx context.Context, c *client.Client) (*client.Changes, error) {
-		var files client.Changes
-		err := c.Call(ctx, "turn.changes", client.Params{"sessionId": id, "limit": 8}, &files)
-		return &files, err
-	}, func(changes *client.Changes) { w.file.Set(0); w.changes.Set(changes) })
-}
-
-func (w *Window) toggle(panel string) {
-	if w.panel.Peek() == panel {
-		w.panel.Set("")
-		return
-	}
-	switch panel {
-	case "changes":
-		w.loadChanges()
-	case "terminal":
-		if w.target.endpoint != "" {
-			return
-		}
-		if w.term.Peek() == nil {
-			conn, err := shell.Open(w.bundle.PTY, w.dir.Peek())
-			if err != nil {
-				w.notice.Set(err.Error())
-				return
-			}
-			t, err := terminal.New(terminal.Options{Conn: conn, NoClipboardWrite: true})
-			if err != nil {
-				conn.Close()
-				w.notice.Set(err.Error())
-				return
-			}
-			w.term.Set(t)
-		}
-	}
-	w.panel.Set(panel)
 }

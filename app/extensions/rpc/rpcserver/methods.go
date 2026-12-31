@@ -142,14 +142,16 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.workspaceFiles(method, raw)
 	case "turn.lookupSubmission":
 		var p struct {
+			FromDraft       bool   `json:"fromDraft"`
 			SourceSessionID string `json:"sourceSessionId"`
 			SubmissionID    string `json:"submissionId"`
 		}
 		if err := c.readParams(raw, &p); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(p.SourceSessionID) == "" || strings.TrimSpace(p.SubmissionID) == "" || len(p.SubmissionID) > 128 {
-			return nil, &rpcError{Code: -32602, Message: "sourceSessionId and valid submissionId required"}
+		p.SourceSessionID = strings.TrimSpace(p.SourceSessionID)
+		if p.FromDraft == (p.SourceSessionID != "") || strings.TrimSpace(p.SubmissionID) == "" || len(p.SubmissionID) > 128 {
+			return nil, &rpcError{Code: -32602, Message: "choose sourceSessionId or fromDraft and supply a valid submissionId"}
 		}
 		out, err := c.server.core.InspectSubmission(c.ctx, p.SourceSessionID, p.SubmissionID)
 		if err != nil {
@@ -276,7 +278,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
 			"goal.manage", "question.draft", "command.control", "turn.pause", "command.resolve", "command.stopMatching", "mcp.inspect", "workspace.files",
 			"permission.manage", "session.permission",
-			"review.workspace",
+			"review.workspace", "review.draft",
 			"task.diagnose", "turn.changes", "session.draft",
 		}
 		if c.server.core.HasTurnScope(analysis.ApplyCapability) {
@@ -301,19 +303,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		draft := core.SessionSettings{ModelProfile: params.ModelProfile, ReasoningEffort: params.ReasoningEffort, PermissionMode: string(c.server.initialPermissionMode)}
-		var notice string
-		if p := c.server.preferences; params.Interactive && p != nil {
-			choice, note, err := p.Load()
-			if err != nil {
-				return nil, applicationError(err)
-			}
-			notice = note
-			draft.ModelProfile, draft.ReasoningEffort, draft.FastMode = choice.ModelProfile, choice.ReasoningEffort, choice.FastMode
-			if o, err := subagent.OrchestratorFromSession(choice); err != nil {
-				return nil, applicationError(err)
-			} else if err = subagent.SetOrchestratorOnSession(&draft, o); err != nil {
-				return nil, applicationError(err)
-			}
+		notice, err := c.applyPreferences(&draft, params.Interactive)
+		if err != nil {
+			return nil, applicationError(err)
 		}
 		session, err := c.server.core.CreateSessionWithSettings(c.ctx, params.History, draft)
 		if err != nil {
@@ -937,4 +929,22 @@ func (s *Server) allowedPermissionModes(maxMode core.PermissionMode) []string {
 		}
 	}
 	return modes
+}
+
+func (c *connection) applyPreferences(draft *core.SessionSettings, interactive bool) (string, error) {
+	var notice string
+	if p := c.server.preferences; interactive && p != nil {
+		choice, note, err := p.Load()
+		if err != nil {
+			return "", err
+		}
+		notice = note
+		draft.ModelProfile, draft.ReasoningEffort, draft.FastMode = choice.ModelProfile, choice.ReasoningEffort, choice.FastMode
+		if o, err := subagent.OrchestratorFromSession(choice); err != nil {
+			return "", err
+		} else if err = subagent.SetOrchestratorOnSession(draft, o); err != nil {
+			return "", err
+		}
+	}
+	return notice, nil
 }

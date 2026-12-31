@@ -1,13 +1,10 @@
 package workbench
 
 import (
-	"fmt"
 	"path/filepath"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 var (
@@ -47,7 +44,7 @@ func iconButton(name string, icon *ui.SVG, click func()) ui.Element {
 func (w *Window) View() {
 	w.ui = ui.Current()
 	w.ui.SetMenuPresentation(ui.PopoverMenus)
-	ui.Shortcut(ui.Cmd, ui.KeyB, func() { w.sidebar.Set(!w.sidebar.Peek()) })
+	ui.Shortcut(ui.Cmd, ui.KeyB, w.toggleSidebar)
 	ui.Shortcut(ui.Cmd, ui.KeyN, w.newSession)
 	ui.Shortcut(ui.Cmd, ui.KeyO, w.choose)
 	ui.Shortcut(ui.Cmd, ui.KeyBackquote, func() {
@@ -55,12 +52,14 @@ func (w *Window) View() {
 			w.toggle("terminal")
 		}
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.FontSize(14)).Children(func() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.FontSize(14))
+	w.size = root.Size()
+	root.Children(func() {
 		ui.Split(ui.NewSignal(float32(248)), w.navigation, func() {
 			ui.Split(w.width, w.conversation, w.inspector).Second().Collapsed(func() bool { return w.panel.Get() == "" }).
-				Limits(ui.SplitLimits{FirstMin: 360, SecondMin: 300}).Reset(500).Style(fill)
+				Limits(ui.SplitLimits{FirstMin: 402, SecondMin: 320}).Reset(500).Style(fill)
 		}).Limits(ui.SplitLimits{FirstMin: 192, FirstMax: 380, SecondMin: 480}).Reset(248).
-			Collapsed(func() bool { return !w.sidebar.Get() }).Style(fill)
+			Collapsed(func() bool { return !w.sidebar.Get() || w.hideSidebar() }).Style(fill)
 	})
 	w.dialogs()
 	if w.initial == "" {
@@ -74,10 +73,31 @@ func (w *Window) View() {
 	}
 }
 
+func (w *Window) hideSidebar() bool { return w.panel.Get() != "" && w.size.Get().Width < 1130 }
+func (w *Window) toggleSidebar() {
+	if w.hideSidebar() {
+		w.panel.Set("")
+		w.sidebar.Set(true)
+		return
+	}
+	w.sidebar.Set(!w.sidebar.Peek())
+}
+
+func (w *Window) panelMenu(m *ui.Menu) {
+	m.Item("Files").OnClick(func() { w.openPanel("files") })
+	m.Item("Changes").OnClick(func() { w.openPanel("changes") })
+	m.Item("Commands").OnClick(func() { w.openPanel("commands") })
+	if !w.remote.Peek() {
+		m.Item("Terminal").OnClick(func() { w.openPanel("terminal") })
+	}
+}
+
 func (w *Window) conversation() {
-	ui.Column().Style(fill).Children(func() {
+	area := ui.Column().Style(fill)
+	size := area.Size()
+	area.Children(func() {
 		ui.Row().Style(bar).Children(func() {
-			iconButton("Sessions", sidebarIcon, func() { w.sidebar.Set(!w.sidebar.Peek()) })
+			iconButton("Sessions", sidebarIcon, w.toggleSidebar)
 			ui.Text(func() string {
 				v := w.view.Get()
 				if v != nil && v.Session.Title != "" {
@@ -89,19 +109,27 @@ func (w *Window) conversation() {
 				return ""
 			}).Style(strong, ellipsis, s.Grow(1))
 			ui.Show(func() bool { return w.dir.Get() != "" }, func() {
-				ui.Show(func() bool { return w.view.Get() != nil }, func() {
-					menuIcon("Conversation actions", moreIcon, func(m *ui.Menu) {
-						if v := w.view.Peek(); v != nil {
-							w.sessionMenu(m, v.Session)
-						}
-					})
+				menuIcon("Conversation actions", moreIcon, func(m *ui.Menu) {
+					if v := w.view.Peek(); v != nil {
+						w.sessionMenu(m, v.Session)
+						m.Separator()
+					}
+					m.Item("Session goal").Disabled(w.blocked()).OnClick(w.goal)
+					m.Submenu("Analysis", w.analysisMenu)
 				})
-				iconButton("Goal", goalIcon, w.goal).Disabled(w.blocked)
-				iconButton("Changes", changesIcon, func() { w.toggle("changes") })
-				ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
+				ui.Show(func() bool { return size.Get().Width >= 630 }, func() {
+					menuIcon("Review and diagnosis", reviewIcon, w.analysisMenu)
+					iconButton("Goal", goalIcon, w.goal).Disabled(w.blocked)
+					iconButton("Workspace files", folderIcon, func() { w.toggle("files") })
+					iconButton("Processes", processIcon, func() { w.toggle("commands") })
+					iconButton("Changes", changesIcon, func() { w.toggle("changes") })
+					ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
+				}, func() { menuIcon("Panels", sidebarIcon, w.panelMenu) })
+
 			})
 		})
 		ui.Divider()
+		w.analysisBar()
 		w.findBar()
 		w.history()
 		w.taskBar()
@@ -113,68 +141,6 @@ func (w *Window) conversation() {
 		})
 		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
 			w.composer()
-		})
-	})
-}
-
-func (w *Window) inspector() {
-	ui.Column().Style(fill).Children(func() {
-		ui.Row().Style(bar).Children(func() {
-			ui.Text(func() string {
-				if w.panel.Get() == "terminal" {
-					return "Terminal"
-				}
-				return "Changes"
-			}).Style(strong)
-			ui.Spacer()
-			iconButton("Hide panel", closeIcon, func() { w.panel.Set("") })
-		})
-		ui.Divider()
-		ui.DynamicOn(w.panel.Get, func(panel string) {
-			switch panel {
-			case "changes":
-				w.diff()
-			case "terminal":
-				if t := w.term.Peek(); t != nil {
-					terminal.View(t).Style(fill).Focus()
-				}
-			}
-		})
-	})
-}
-
-func (w *Window) diff() {
-	ui.Dynamic(func() {
-		changes := w.changes.Get()
-		if changes == nil || len(changes.Files) == 0 {
-			ui.Text("No confirmed file changes").Style(s.Padding(20), muted)
-			return
-		}
-		if changes.Unverified {
-			ui.Text("Some changes cannot be attributed to this task.").Style(muted, s.Padding(8, 16))
-		}
-		for i, file := range changes.Files {
-			ui.Button("").Label(file.Path).Style(flat, s.Justify(s.Start), s.Gap(10), s.When(func() bool { return w.file.Get() == i }, s.Background(tint))).OnClick(func() { w.file.Set(i) }).Children(func() {
-				ui.Text(file.Path).Style(ellipsis, s.Grow(1))
-				ui.Text(fmt.Sprintf("+%d  −%d", file.Added, file.Removed)).Style(muted)
-			})
-		}
-		ui.DynamicOn(w.file.Get, func(i int) {
-			if i < 0 || i >= len(changes.Files) {
-				return
-			}
-			f := changes.Files[i]
-			p, ok := patch(f)
-			if !ok {
-				ui.Text("Preview unavailable · "+f.Omitted).Style(muted, s.Padding(16))
-				return
-			}
-			if f.Truncated {
-				ui.Text("Partial preview").Style(muted, s.Padding(8, 16))
-			}
-			state := &editor.DiffState{}
-			state.SetPatch(p)
-			editor.DiffView(state).Style(fill)
 		})
 	})
 }

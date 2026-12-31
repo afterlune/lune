@@ -9,6 +9,7 @@ import (
 )
 
 type Session struct {
+	Analysis                        *Analysis
 	RecoveryDefault, RecoverySource string
 	ID, Title, UpdatedAt            string
 	Archived, RequiresRebind        bool

@@ -129,7 +129,7 @@ func (w *Window) withSession(run func()) {
 }
 
 func (w *Window) submit(action, source string, p client.Params) {
-	if w.peer == nil || w.sending.Peek() || source == "" {
+	if w.peer == nil || w.sending.Peek() || source == "" && action != "review.start" {
 		return
 	}
 	if action == "turn.submit" || action == "turn.replaceHistory" {
@@ -168,6 +168,15 @@ func (w *Window) transmit(ticket submission) {
 			}
 			if rec.ID == "" {
 				delete(w.retry, ref.ID)
+				return
+			}
+			if rec.Status == "unchanged" {
+				w.accept(rec)
+				w.removeReceipt(rec.ID)
+				w.notice.Set("No reviewable text changes")
+				if err := j.Forget(ref); err != nil {
+					w.notice.Set(err.Error())
+				}
 				return
 			}
 			if rec.Status != "accepted" {
@@ -305,8 +314,12 @@ func (w *Window) composer() {
 	w.receiptBar()
 	ui.Row().Style(s.Justify(s.Center), s.Padding(18, 26)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MaxWidth(820), s.MinWidth(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Padding(10, 12), s.Gap(6)).OnDataDrop(transfer.DropOptions{Formats: []transfer.Format{transfer.FileList, transfer.PNG}}, func(d transfer.Drop) { w.importData(d.Data) }).Children(func() {
+			w.mentions()
 			ui.Dynamic(func() { w.attachmentRow(w.files.Get(), true) })
-			w.composerInput = ui.TextAreaBase(w.input).Lines(2, 8).Placeholder("Message Lune").OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
+			w.composerInput = ui.TextAreaBase(w.input).Lines(2, 8).Placeholder("Message Lune").OnChange(w.candidates).OnSubmit(w.send).OnTextKey(func(k ui.TextKey) bool {
+				if w.mentionKey(k) {
+					return true
+				}
 				if k.Key == ui.KeyV && k.Mods == ui.Cmd && w.importData(w.ui.Clipboard().Data(transfer.FileList, transfer.PNG)) {
 					return true
 				}

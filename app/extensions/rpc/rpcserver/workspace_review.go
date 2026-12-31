@@ -41,15 +41,24 @@ func (c *connection) analysisService() analysis.Service {
 	return analysis.Service{Default: c.server.initialPermissionMode, Core: c.server.core, Commands: c.server.commands, Limit: c.server.maxPermissionMode}
 }
 func (c *connection) startAnalysis(raw json.RawMessage, kind string) (any, *rpcError) {
-	var a analysis.Request
-	if err := c.readParams(raw, &a); err != nil {
+	var params struct {
+		analysis.Request
+		FromDraft bool `json:"fromDraft"`
+	}
+	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
 	}
+	a := params.Request
 	a.Kind = kind
 	a.SourceSessionID = strings.TrimSpace(a.SourceSessionID)
 	a.SourceExecutionID = strings.TrimSpace(a.SourceExecutionID)
-	if a.SourceSessionID == "" || strings.TrimSpace(a.SubmissionID) == "" || len(a.SubmissionID) > 128 {
-		return nil, &rpcError{Code: -32602, Message: "sourceSessionId and valid submissionId required"}
+	if params.FromDraft == (a.SourceSessionID != "") || params.FromDraft && (kind != "review" || a.SourceExecutionID != "") || strings.TrimSpace(a.SubmissionID) == "" || len(a.SubmissionID) > 128 {
+		return nil, &rpcError{Code: -32602, Message: "invalid analysis source or submissionId"}
+	}
+	if params.FromDraft {
+		if _, err := c.applyPreferences(&a.Draft, true); err != nil {
+			return nil, applicationError(err)
+		}
 	}
 	target, err := c.analysisService().Start(c.ctx, a)
 	if err != nil {

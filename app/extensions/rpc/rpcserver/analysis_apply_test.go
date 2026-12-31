@@ -90,6 +90,27 @@ func testAnalysisApply(t *testing.T, backend string) {
 			if err != nil || target.ID == "" {
 				t.Fatal(err)
 			}
+			if scenario == "draft" {
+				for _, raw := range []string{`{"submissionId":"bad"}`, `{"fromDraft":true,"sourceSessionId":"both","submissionId":"bad"}`} {
+					for _, method := range []string{"turn.lookupSubmission", "review.start", "diagnosis.start"} {
+						if _, e := conn.dispatch(method, json.RawMessage(raw)); e == nil {
+							t.Fatal("ambiguous source accepted", method)
+						}
+					}
+				}
+				fromDraft := json.RawMessage(`{"submissionId":"start","fromDraft":true}`)
+				if _, e := conn.dispatch("diagnosis.start", fromDraft); e == nil {
+					t.Fatal("diagnosis needs a source")
+				}
+				result, e := conn.dispatch("review.start", fromDraft)
+				if e != nil || result.(workspaceReviewStartResult).Session.ID != target.ID {
+					t.Fatal("review replay", e)
+				}
+				result, e = conn.dispatch("turn.lookupSubmission", fromDraft)
+				if e != nil || result.(core.SubmissionStatusView).SessionID != target.ID {
+					t.Fatal("draft lookup", e)
+				}
+			}
 			sr, err := client.OpenSessionRuntime(ctx, target.ID)
 			if err != nil {
 				t.Fatal(err)

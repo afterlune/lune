@@ -34,10 +34,24 @@ func (w *Window) leave() {
 		w.peer.Close()
 		w.peer = nil
 	}
-	if t := w.term.Peek(); t != nil {
-		t.Close()
-		w.term.Set(nil)
-	}
+	w.closeShells()
+	w.shells.Set(nil)
+	w.activeShell.Set(nil)
+	w.termCount = 0
+	w.tree.version++
+	w.tree.file.Set("")
+	w.tree.preview.Set(nil)
+	w.tree.filter.Set("")
+	w.tree.entries.Set(nil)
+	w.tree.matches.Set(nil)
+	w.tree.index = nil
+	w.tree.indexing = false
+	clear(w.tree.loading)
+	clear(w.tree.dirs)
+	clear(w.tree.expanded)
+	w.processes.reset()
+	w.changeExecution = ""
+	w.changes.Set(nil)
 	w.panel.Set("")
 	w.sessions.Set(nil)
 	w.selected.Set("")
@@ -127,6 +141,11 @@ func (w *Window) attach() {
 		defer peer.Close()
 		w.post(ctx, func() {
 			w.peer = peer
+			w.tree.indexing = false
+			clear(w.tree.loading)
+			if w.panel.Peek() == "files" {
+				w.refreshFiles()
+			}
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
 			if to.endpoint == "" {
 				w.loadSpaces(false)
@@ -181,6 +200,9 @@ func (w *Window) selectSession(id string) {
 	w.rows.Set(nil)
 	w.stream = nil
 	w.changes.Set(nil)
+	w.processes.reset()
+	w.changeExecution = ""
+	w.tree.matches.Set(nil)
 	w.restoreDraft()
 	w.resumeSelection()
 }
@@ -236,6 +258,9 @@ func (w *Window) receive(u client.Update) {
 			w.loadInteractions()
 			w.subscription.Refresh()
 		case "command_started", "command_finished":
+			if w.panel.Peek() == "commands" {
+				w.loadCommands()
+			}
 		default:
 			w.subscription.Refresh()
 		}
@@ -245,6 +270,9 @@ func (w *Window) receive(u client.Update) {
 		w.ready.Set(false)
 		w.status.Set("Syncing")
 	case "ready":
+		if w.panel.Peek() == "commands" {
+			w.loadCommands()
+		}
 		w.loadInteractions()
 		w.ready.Set(true)
 		w.status.Set("Connected")
