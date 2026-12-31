@@ -130,12 +130,16 @@ func (w *Window) listPage(initial bool, offset int) {
 			}
 		}
 	}
+	fresh := false
+	if pick := w.target.initialSession; initial && pick != nil {
+		last, fresh = *pick, *pick == ""
+	}
 	go func() {
 		var items []client.Session
 		err := c.Call(ctx, method, p, &items)
 		count := len(items)
 		id := ""
-		if initial && err == nil {
+		if initial && err == nil && !fresh {
 			id, items = restoreSelection(ctx, c, items, last)
 		}
 		w.post(ctx, func() {
@@ -163,6 +167,13 @@ func (w *Window) listPage(initial bool, offset int) {
 			}
 			w.sessions.Set(items)
 			if initial {
+				pick := w.target.initialSession
+				w.target.initialSession = nil
+				if pick != nil && id != *pick {
+					w.selectSession("")
+					w.notice.Set(tr("The selected session is no longer available."))
+					return
+				}
 				w.selectSession(id)
 			}
 		})
@@ -182,6 +193,7 @@ func (w *Window) search() {
 
 func (w *Window) workspaceMenu(m *ui.Menu) {
 	m.Item(tr("Open workspace…")).OnClick(w.choose)
+	m.Item(tr("Open by path…")).OnClick(w.openPath)
 	m.Item(tr("Local settings…")).OnClick(func() { w.localSettings("") })
 	m.Submenu(tr("Remote services"), w.remoteMenu)
 	items := w.nav.spaces.Peek()
@@ -193,22 +205,45 @@ func (w *Window) workspaceMenu(m *ui.Menu) {
 		if name == "" {
 			name = filepath.Base(item.Path)
 		}
-		m.Item(name).Subtitle(item.Path).Checked(item.Path == w.target.dir).OnClick(func() { w.open(item.Path) })
-	}
-	if w.target.dir != "" {
-		for _, item := range items {
-			if item.Path == w.target.dir {
-				m.Separator()
-				m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(item) })
-				break
+		if item.Path == w.target.dir {
+			m.Item(name).Subtitle(item.Path).Checked(true)
+			continue
+		}
+		m.Submenu(name, func(sub *ui.Menu) {
+			sub.Item(tr("Open")).Subtitle(item.Path).OnClick(func() { w.open(item.Path) })
+			sub.Item(tr("New session")).OnClick(func() { w.openSession(item.Path, "") })
+			for _, session := range item.Sessions {
+				if session.Archived || session.SessionID == "" {
+					continue
+				}
+				title := session.Title
+				if title == "" {
+					title = session.SessionID
+				}
+				sub.Item(title).OnClick(func() { w.openSession(item.Path, session.SessionID) })
 			}
+			if item.IsOpen {
+				sub.Separator()
+				sub.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(item) })
+			}
+		})
+	}
+	for _, item := range items {
+		if item.Path == w.target.dir {
+			m.Separator()
+			m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(item) })
+			break
 		}
 	}
 }
 
+func (w *Window) openSession(dir, id string) {
+	w.connect(target{dir: filepath.Clean(dir), initialSession: &id})
+}
+
 func (w *Window) closeWorkspace(item client.Workspace) {
 	w.confirm(tr("Close workspace"), item.Path+tr("\n\nSessions and files will be kept. The service checks for active work."), tr("Close workspace"), func() {
-		ctx := w.workspace
+		ctx := w.life
 		go func() {
 			err := client.Local(ctx, w.bundle.Core, "close-workspace", client.Params{"id": item.ID}, nil)
 			w.post(ctx, func() {
@@ -216,7 +251,9 @@ func (w *Window) closeWorkspace(item client.Workspace) {
 					w.notice.Set(err.Error())
 					return
 				}
-				w.leave()
+				if w.target.dir == item.Path {
+					w.leave()
+				}
 				w.loadSpaces(false)
 			})
 		}()

@@ -5,7 +5,10 @@ package workbench
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
@@ -104,6 +107,27 @@ func (w *Window) Close() {
 		w.peer.Close()
 	}
 	w.closeShells()
+}
+
+func (w *Window) openPath() {
+	draft := ui.NewSignal(w.target.dir)
+	open := func() {
+		dir := strings.TrimSpace(draft.Peek())
+		if !filepath.IsAbs(dir) {
+			w.task.errorText.Set(tr("Enter an absolute folder path."))
+			return
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			w.task.errorText.Set(tr("Cannot open this folder."))
+			return
+		}
+		w.open(dir)
+	}
+	w.show(tr("Open workspace"), 540, func() {
+		ui.TextInput(draft).OnSubmit(open).Label(tr("Workspace path")).Focus()
+		ui.PrimaryButton(tr("Open")).OnClick(open)
+	})
 }
 
 func (w *Window) choose() {

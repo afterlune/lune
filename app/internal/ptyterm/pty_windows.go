@@ -142,6 +142,9 @@ func openPTY(dir, explicitShell string, cols, rows uint16) (Session, error) {
 
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
+	// Let ConPTY supply the standard handles. Inheriting the helper's
+	// redirected handles can send the shell banner into the JSON stream.
+	si.Flags = windows.STARTF_USESTDHANDLES
 	si.ProcThreadAttributeList = attrList.List()
 	var pi windows.ProcessInformation
 

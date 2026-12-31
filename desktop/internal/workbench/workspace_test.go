@@ -19,6 +19,52 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestWorkspacePathAndPalette(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	dir := filepath.Join(svc.Home, "资料 project")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "预算.txt"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	first := w.target.dir
+	w.openPath()
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Focus("Workspace path"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("relative")
+	tt.Key(0, ui.KeyEnter)
+	if w.task.errorText.Peek() == "" || w.target.dir != first {
+		t.Fatal("invalid path switched workspace")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(dir)
+	tt.Key(0, ui.KeyEnter)
+	waitUI(t, w, tt, func() bool { return w.target.dir == dir && w.canSubmit() })
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Advance(300 * time.Millisecond)
+	tt.Type("预算")
+	waitUI(t, w, tt, func() bool { return w.tree.index.Peek() != nil })
+	tt.Key(0, ui.KeyEnter)
+	waitUI(t, w, tt, func() bool { return w.panel.Peek() == "files" && w.tree.preview.Peek() != nil })
+	if w.tree.file.Peek() != "预算.txt" {
+		t.Fatal("incorrect palette target")
+	}
+	if len(w.paletteItems("/files")) != 1 {
+		t.Fatal("slash command mixed with navigation")
+	}
+	w.openSession(first, "")
+	waitUI(t, w, tt, func() bool { return w.target.dir == first && w.canSubmit() })
+	if w.selected.Peek() != "" || w.tree.index.Peek() != nil {
+		t.Fatal("new draft inherited another workspace's state")
+	}
+}
+
 func TestReviewDraftAndHandoff(t *testing.T) {
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +176,9 @@ func TestChangePaginationAndCommands(t *testing.T) {
 			b, _ := json.Marshal(client.Params{"type": "response.completed", "response": client.Params{"status": "completed", "id": "write", "output": output}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 		} else if step == 2 {
-			toolReply(w, step, "command", client.Params{"command": "echo session-fixture"})
+			// This fixture answers immediately after the command. Wait for
+			// shell startup too, so the response is not a running receipt.
+			toolReply(w, step, "command", client.Params{"command": "echo session-fixture", "yield_time_ms": 5000})
 		} else {
 			messageReply(w, step, "Done")
 		}

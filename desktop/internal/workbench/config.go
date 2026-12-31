@@ -73,6 +73,10 @@ func editorFor(w *Window, scope string, v client.Config) *configEditor {
 }
 
 func (w *Window) localSettings(scope string) {
+	w.editSettings(scope, (*configEditor).open)
+}
+
+func (w *Window) editSettings(scope string, show func(*configEditor)) {
 	if scope != "" && scope != w.target.dir {
 		return
 	}
@@ -88,7 +92,7 @@ func (w *Window) localSettings(scope string) {
 				w.notice.Set(err.Error())
 				return
 			}
-			editorFor(w, scope, v).open()
+			show(editorFor(w, scope, v))
 		})
 	}()
 }

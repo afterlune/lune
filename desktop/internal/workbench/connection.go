@@ -11,7 +11,11 @@ import (
 )
 
 // A remote name is only a label. Never treat it as a local filesystem path.
-type target struct{ dir, name, endpoint, token string }
+type target struct {
+	dir, name, endpoint, token string
+	// nil restores the previous session. An explicit empty ID opens a draft.
+	initialSession *string
+}
 
 func (t target) label() string {
 	if t.endpoint != "" {
@@ -45,7 +49,7 @@ func (w *Window) leave() {
 	w.tree.filter.Set("")
 	w.tree.entries.Set(nil)
 	w.tree.matches.Set(nil)
-	w.tree.index = nil
+	w.tree.index.Set(nil)
 	w.tree.indexing = false
 	clear(w.tree.loading)
 	clear(w.tree.dirs)

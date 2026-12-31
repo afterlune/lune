@@ -28,13 +28,15 @@ func mention(text string, caret int) (int, string, bool) {
 	return i, string(r[i+1 : caret]), true
 }
 
+type pathIndex struct{ paths, files []string }
+
 // Build a small breadth-first index only on demand. The full, paged tree
 // remains available for entries below the suggestion budget.
-func indexPaths(ctx context.Context, c client.Caller) ([]string, error) {
+func indexPaths(ctx context.Context, c client.Caller) (*pathIndex, error) {
 	ignore := map[string]bool{".git": true, ".lune": true, "node_modules": true, "vendor": true, "build": true, "dist": true, "out": true, "target": true, "__pycache__": true, ".next": true, ".nuxt": true, ".venv": true, "venv": true, ".cache": true, ".turbo": true}
-	list := make([]string, 0, 600)
+	index := &pathIndex{}
 	dirs := []string{""}
-	for len(dirs) > 0 && len(list) < 600 {
+	for len(dirs) > 0 && len(index.paths) < 600 {
 		dir := dirs[0]
 		dirs = dirs[1:]
 		for offset := 0; ; {
@@ -55,9 +57,12 @@ func indexPaths(ctx context.Context, c client.Caller) ([]string, error) {
 						dirs = append(dirs, p)
 					}
 				}
-				list = append(list, p)
-				if len(list) == 600 {
-					return list, nil
+				index.paths = append(index.paths, p)
+				if item.Kind == "file" {
+					index.files = append(index.files, p)
+				}
+				if len(index.paths) == 600 {
+					return index, nil
 				}
 			}
 			if !page.More {
@@ -66,7 +71,7 @@ func indexPaths(ctx context.Context, c client.Caller) ([]string, error) {
 			offset = page.NextOffset
 		}
 	}
-	return list, nil
+	return index, nil
 }
 
 func matchPaths(index []string, q string) []string {
@@ -120,11 +125,16 @@ func (w *Window) candidates() {
 		f.matches.Set(nil)
 		return
 	}
-	if f.index != nil {
-		f.matches.Set(matchPaths(f.index, query))
+	if index := f.index.Peek(); index != nil {
+		f.matches.Set(matchPaths(index.paths, query))
 		return
 	}
-	if f.indexing {
+	w.loadPathIndex()
+}
+
+func (w *Window) loadPathIndex() {
+	f := w.tree
+	if f.indexing || f.index.Peek() != nil || w.peer == nil || !slices.Contains(w.peer.Hello.Capabilities, "workspace.files") {
 		return
 	}
 	f.indexing = true
@@ -140,7 +150,7 @@ func (w *Window) candidates() {
 				w.notice.Set(err.Error())
 				return
 			}
-			f.index = index
+			f.index.Set(index)
 			w.candidates()
 		})
 	}()

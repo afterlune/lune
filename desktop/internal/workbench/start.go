@@ -14,6 +14,7 @@ func (w *Window) start() {
 		ui.Show(func() bool { return w.dir.Get() == "" }, func() {
 			ui.Column().Style(s.Width(342), s.MaxWidth(s.Fill), s.Gap(6)).Children(func() {
 				startAction(tr("Open workspace"), folderIcon, w.choose)
+				startAction(tr("Open by path…"), terminalIcon, w.openPath)
 				startAction(tr("Local settings"), settingsIcon, func() { w.localSettings("") })
 				startAction(tr("Remote service"), terminalIcon, func() { w.remoteForm(platform.Remote{}, false) })
 			})

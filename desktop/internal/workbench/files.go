@@ -24,7 +24,7 @@ type fileTree struct {
 	preview  *ui.Signal[*editor.State]
 	version  uint64
 	height   *ui.Signal[float32]
-	index    []string
+	index    *ui.Signal[*pathIndex]
 	indexing bool
 	matches  *ui.Signal[[]string]
 	choice   *ui.Signal[int]
@@ -40,7 +40,7 @@ func newFileTree() *fileTree {
 		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, expanded: map[string]bool{"": true},
 		filter: ui.NewSignal(""), entries: ui.NewSignalFunc[[]treeRow](nil, slices.Equal),
 		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil), height: ui.NewSignal(float32(240)),
-		matches: ui.NewSignalFunc[[]string](nil, slices.Equal), choice: ui.NewSignal(0),
+		index: ui.NewSignal[*pathIndex](nil), matches: ui.NewSignalFunc[[]string](nil, slices.Equal), choice: ui.NewSignal(0),
 	}
 }
 func directory(ctx context.Context, c client.Caller, dir string, offset int) (*client.Directory, error) {
@@ -125,7 +125,7 @@ func (f *fileTree) rebuild() {
 func (w *Window) refreshFiles() {
 	f := w.tree
 	f.version++
-	f.index = nil
+	f.index.Set(nil)
 	f.indexing = false
 	clear(f.dirs)
 	clear(f.loading)

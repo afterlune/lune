@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -86,14 +87,97 @@ func parseAction(text string) (action, string) {
 	return action{}, ""
 }
 
+type paletteItem struct{ kind, value, label string }
+
+func (w *Window) paletteItems(query string) []paletteItem {
+	query = strings.ToLower(strings.TrimSpace(query))
+	var items []paletteItem
+	for _, a := range w.actions(query) {
+		items = append(items, paletteItem{"command", a.name, tr(a.description)})
+	}
+	if strings.HasPrefix(query, "/") {
+		return items
+	}
+	// Keep navigation within keyboard reach even with an empty query.
+	split := min(6, len(items))
+	tail := slices.Clone(items[split:])
+	items = items[:split]
+	shown := 0
+	for _, session := range w.sessions.Get() {
+		title := sessionTitle(session)
+		if !session.Archived && strings.Contains(strings.ToLower(title+" "+session.ID), query) {
+			items = append(items, paletteItem{"session", session.ID, title})
+			shown++
+			if shown == 6 {
+				break
+			}
+		}
+	}
+	for _, space := range w.nav.spaces.Get() {
+		if space.Path != "" && strings.Contains(strings.ToLower(space.Name+" "+space.Path), query) {
+			items = append(items, paletteItem{"workspace", space.Path, space.Path})
+		}
+	}
+	if query != "" {
+		if index := w.tree.index.Get(); index != nil {
+			for _, file := range matchPaths(index.files, query) {
+				items = append(items, paletteItem{"file", file, file})
+			}
+		}
+	}
+	for _, section := range []string{"Models", "Runtime", "MCP servers", "Remote service", "Appearance"} {
+		label := tr(section)
+		if strings.Contains(strings.ToLower(section+" "+tr("Settings")+" "+label), query) {
+			items = append(items, paletteItem{"settings", section, label})
+		}
+	}
+	return append(items, tail...)
+}
+
 func (w *Window) palette() {
 	query, choice := ui.NewSignal(""), ui.NewSignal(0)
 	w.show(tr("Commands"), 540, func() {
-		items := ui.NewMemoFunc(func() []action { return w.actions(query.Get()) }, slices.Equal)
-		var list *ui.ListElement[action, string]
-		selectAction := func(a action) { w.dismiss(); w.run(a.name, "") }
-		ui.SearchField(query).Placeholder(tr("Find a command")).
-			OnChange(func() { choice.Set(0) }).
+		items := ui.NewMemoFunc(func() []paletteItem { return w.paletteItems(query.Get()) }, slices.Equal)
+		var list *ui.ListElement[paletteItem, string]
+		selectAction := func(a paletteItem) {
+			w.dismiss()
+			switch a.kind {
+			case "command":
+				w.run(a.value, "")
+			case "settings":
+				switch a.value {
+				case "Appearance":
+					w.appearance()
+				case "Models":
+					w.localSettings("")
+				case "MCP servers":
+					w.editSettings("", (*configEditor).mcp)
+				case "Runtime":
+					w.editSettings("", (*configEditor).runtime)
+				case "Remote service":
+					w.remoteForm(platform.Remote{}, false)
+				}
+			case "session":
+				if w.selected.Peek() != a.value {
+					w.selectSession(a.value)
+				}
+			case "workspace":
+				if w.target.dir != a.value {
+					w.open(a.value)
+				}
+			case "file":
+				w.run("/files", a.value)
+			}
+		}
+		hint := tr("Search commands, sessions, workspaces and files")
+		ui.SearchField(query).Placeholder(hint).
+			OnChange(func() {
+				choice.Set(0)
+				list.ScrollTo(0, 0)
+				if q := strings.TrimSpace(query.Peek()); q != "" && !strings.HasPrefix(q, "/") {
+					w.loadPathIndex()
+				}
+			}).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyUp && k.Key != ui.KeyDown {
 					return false
@@ -114,17 +198,28 @@ func (w *Window) palette() {
 			if i, l := choice.Peek(), items.Get(); i >= 0 && i < len(l) {
 				selectAction(l[i])
 			}
-		}).Label(tr("Find a command")).Focus()
-		list = ui.List(items, func(a action) string { return a.name }, func(a action, row ui.ListRow) {
-			actionButton(a, func() bool { return row.Index() == choice.Get() }, func() { selectAction(a) })
+		}).Label(hint).Focus()
+		list = ui.List(items, func(a paletteItem) string { return a.kind + ":" + a.value }, func(a paletteItem, row ui.ListRow) {
+			name := a.value
+			switch a.kind {
+			case "settings":
+				name = tr("Settings")
+			case "file":
+				name = tr("File")
+			case "workspace":
+				name = tr("Workspace")
+			case "session":
+				name = tr("Session")
+			}
+			paletteButton(name, a.label, func() bool { return row.Index() == choice.Get() }, func() { selectAction(a) })
 		}).RowStyle(s.Padding(0)).Style(s.Height(305))
 	})
 }
 
-func actionButton(a action, active func() bool, click func()) {
-	ui.Button("").Label(a.name).Style(flat, s.Grow(1), s.Justify(s.Start), s.MinWidth(0), s.When(active, s.Background(tint))).OnClick(click).Children(func() {
-		ui.Text(a.name).Style(s.Width(134), strong)
-		ui.Text(tr(a.description)).Style(ellipsis, muted, s.Grow(1))
+func paletteButton(name, label string, active func() bool, click func()) {
+	ui.Button("").Label(name).Style(flat, s.Grow(1), s.Justify(s.Start), s.MinWidth(0), s.When(active, s.Background(tint))).OnClick(click).Children(func() {
+		ui.Text(name).Style(s.Width(134), strong)
+		ui.Text(label).Style(ellipsis, muted, s.Grow(1))
 	})
 }
 
@@ -138,7 +233,7 @@ func (w *Window) slashList() {
 		first := max(0, min(i-2, len(matches)-4))
 		for j := first; j < min(len(matches), first+4); j++ {
 			ui.Row().Style(s.Height(29)).Children(func() {
-				actionButton(matches[j], func() bool { return i == j }, func() { w.complete(j) })
+				paletteButton(matches[j].name, tr(matches[j].description), func() bool { return i == j }, func() { w.complete(j) })
 			})
 		}
 	})
