@@ -23,6 +23,8 @@ for module, version, base in [(root, kernel_version, Path('.')), (root + '/app',
     with zipfile.ZipFile(directory / (version + '.zip'), 'w') as archive:
         for name in sources.decode().split('\0'):
             path = Path(name)
+            if path.is_relative_to("native"):
+                continue
             if not path.is_file() or path.is_symlink() or path.is_relative_to('app') != (base == Path('app')):
                 continue
             archive.write(path, f'{module}@{version}/{path.relative_to(base)}')

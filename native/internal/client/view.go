@@ -1,0 +1,119 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+)
+
+type Session struct {
+	ID, Title, UpdatedAt     string
+	Archived, RequiresRebind bool
+	Settings                 struct {
+		ModelProfile, ReasoningEffort, PermissionMode, Recovery string
+		MaxOutputTokens, ReserveOutputTokens, ContextWindow     int
+	}
+}
+type Task struct {
+	ExecutionID, TaskID, Status, ModelProfile, Model, Provider, ReasoningEffort string
+	Retrying                                                                    bool
+}
+type Entry struct {
+	ID, ExecutionID, InputID, StreamID, CallEntryID, InvocationID string
+	Narration                                                     bool
+	Item                                                          struct {
+		Type, Role, Name, Text                     string
+		CallID                                     string `json:"call_id"`
+		Content, Summary, Arguments, Output, Input json.RawMessage
+	}
+}
+type Draft struct {
+	ID, TaskID, ExecutionID, Text string
+	Sequence                      int64
+}
+
+type View struct {
+	Session                 Session
+	State                   struct{ Task Task }
+	LastResult              struct{ ExecutionID, Status string }
+	Cursor                  uint64
+	Draft                   *Draft
+	Revision                string
+	Entries                 []Entry
+	ReplaceFrom, NextOffset int
+	Done                    bool
+}
+type Caller interface {
+	Call(context.Context, string, any, any) error
+}
+
+// LoadView never publishes a partial page or mutates the installed prefix.
+// A revision only has meaning on the subscription that issued it.
+func LoadView(ctx context.Context, r Caller, session, subscription string, base *View) (*View, error) {
+	for attempt := 0; ; attempt++ {
+		v, err := loadPages(ctx, r, session, subscription, base)
+		if err == nil || attempt >= 2 || !strings.Contains(err.Error(), "session view changed while loading") {
+			return v, err
+		}
+		base = nil
+	}
+}
+
+func loadPages(ctx context.Context, r Caller, session, sub string, base *View) (*View, error) {
+	params := Params{"sessionId": session}
+	if sub != "" {
+		params["subscriptionId"] = sub
+	}
+	var prefix []Entry
+	if base != nil && base.Session.ID == session && sub != "" {
+		params["baseRevision"] = base.Revision
+		prefix = base.Entries
+	}
+	v := &View{}
+	if err := r.Call(ctx, "session.view", params, v); err != nil {
+		return nil, err
+	}
+	n := v.ReplaceFrom
+	if v.Session.ID != session || v.Revision == "" || n < 0 || n > len(prefix) || v.NextOffset != n+len(v.Entries) || (!v.Done && len(v.Entries) == 0) {
+		return nil, errors.New("invalid session view")
+	}
+	if n > 0 {
+		v.Entries = append(slices.Clip(prefix[:n]), v.Entries...)
+	}
+	delete(params, "baseRevision")
+	params["revision"] = v.Revision
+	for !v.Done {
+		params["offset"] = v.NextOffset
+		var page View
+		if err := r.Call(ctx, "session.view", params, &page); err != nil {
+			return nil, err
+		}
+		if page.Revision != v.Revision {
+			return nil, errors.New("session view changed while loading")
+		}
+		if len(page.Entries) == 0 || page.NextOffset != v.NextOffset+len(page.Entries) {
+			return nil, errors.New("invalid session view page")
+		}
+		v.Entries = append(v.Entries, page.Entries...)
+		v.NextOffset, v.Done = page.NextOffset, page.Done
+	}
+	return v, nil
+}
+
+type Changes struct {
+	ExecutionID, Status, Next string
+	Unverified                bool
+	Files                     []File
+}
+type File struct {
+	Path, Kind, Omitted string
+	Added, Removed      int
+	Truncated           bool
+	Lines               []DiffLine
+}
+type DiffLine struct {
+	Kind, Text       string
+	OldLine, NewLine int
+}
