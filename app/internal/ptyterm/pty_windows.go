@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -49,13 +50,26 @@ func defaultShell(explicit string) (string, []string) {
 	return "cmd.exe", nil
 }
 
-func buildUTF16EnvBlock(env []string) (*uint16, error) {
-	joined := strings.Join(env, "\x00") + "\x00\x00"
-	slice := windows.StringToUTF16(joined)
-	if len(slice) == 0 {
-		return nil, nil
+func buildUTF16EnvBlock(env []string) ([]uint16, error) {
+	if len(env) == 0 {
+		return []uint16{0, 0}, nil
 	}
-	return &slice[0], nil
+	// CreateProcess expects sorted, individually terminated entries, followed
+	// by one extra NUL. Converting the entire block as one C string panics.
+	key := func(s string) string { name, _, _ := strings.Cut(s, "="); return strings.ToUpper(name) }
+	slices.SortStableFunc(env, func(a, b string) int { return strings.Compare(key(a), key(b)) })
+	var block []uint16
+	for _, entry := range env {
+		if entry == "" {
+			return nil, errors.New("empty environment entry")
+		}
+		encoded, err := windows.UTF16FromString(entry)
+		if err != nil {
+			return nil, err
+		}
+		block = append(block, encoded...)
+	}
+	return append(block, 0), nil
 }
 
 func openPTY(dir, explicitShell string, cols, rows uint16) (Session, error) {
@@ -132,7 +146,7 @@ func openPTY(dir, explicitShell string, cols, rows uint16) (Session, error) {
 	var pi windows.ProcessInformation
 
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT)
-	if err := windows.CreateProcess(nil, cmdLinePtr, nil, nil, false, flags, envBlock, dirPtr, &si.StartupInfo, &pi); err != nil {
+	if err := windows.CreateProcess(nil, cmdLinePtr, nil, nil, false, flags, &envBlock[0], dirPtr, &si.StartupInfo, &pi); err != nil {
 		windows.ClosePseudoConsole(hpc)
 		_ = windows.CloseHandle(inWrite)
 		_ = windows.CloseHandle(outRead)
