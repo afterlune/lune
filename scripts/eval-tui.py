@@ -19,9 +19,12 @@ Base, reply = fixture["Model"], fixture["REPLY"]
 
 
 class Model(Base):
+    title_observed = threading.Event()
+
     def output(self, request):
         step = len(self.requests)
         if step == 1:
+            self.title_observed.wait(timeout=12)
             name, args = "command", {"command": "true"}
         elif step == 2:
             name, args = "command", {"command": "exit 7"}
@@ -113,6 +116,19 @@ def exercise(binary, root, server):
     def visible(value):
         wait(lambda: value in tmux("capture-pane", "-p"))
 
+    def pane_title():
+        return tmux("display-message", "-p", "#{pane_title}").strip()
+
+    def title(expected):
+        wait(lambda: pane_title() == expected)
+
+    def running_title():
+        value = pane_title()
+        if value.endswith(" · verify first session | workspace") and value[0] in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏":
+            frames.add(value[0])
+            clocks.add(value.split()[1])
+        return len(frames) >= 2 and len(clocks) >= 2
+
     def send(text):
         tmux("send-keys", "-l", text)
         tmux("send-keys", "Enter")
@@ -123,8 +139,15 @@ def exercise(binary, root, server):
             check_terminal_copy(binary, project, env)
             tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "-p", "full-access")
             visible("fixture")
+            title("Lune | workspace")
+            frames, clocks = set(), set()
             send("verify first session")
+            try:
+                wait(running_title)
+            finally:
+                Model.title_observed.set()
             visible("1. Allow once")
+            title("⚿ Approve · verify first session | workspace")
             if len(Model.requests) != 3:
                 raise RuntimeError("unexpected action before the terminal approval")
             tmux("send-keys", "1")
@@ -143,11 +166,15 @@ def exercise(binary, root, server):
             wait(lambda: not tmux("list-sessions", check=False))
             tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "--session", paused)
             visible("Select fixture color")
+            title("? Input · verify first session | workspace")
             tmux("send-keys", "Enter")
             # The answer can stream before the turn settles. Commands sent
             # while busy may be submitted as follow-up input instead.
             visible(reply)
             wait(lambda: "Esc interrupt" not in tmux("capture-pane", "-p"))
+            title("verify first session | workspace")
+            send("/title 终端测试")
+            title("终端测试 | workspace")
             final = Model.requests[-1]
             if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
                 raise RuntimeError("empty output was not preserved")
@@ -161,9 +188,11 @@ def exercise(binary, root, server):
             visible("Model · alternate")
             send("/new")
             wait(lambda: reply not in tmux("capture-pane", "-p"))
+            title("Lune | workspace")
             visible("alternate")
             send("verify second session")
             visible(reply)
+            title("verify second session | workspace")
             if len(Model.requests) != 9 or "verify first session" in json.dumps(Model.requests[-1]):
                 raise RuntimeError("incorrect request count or history leaked across sessions")
             if [req["model"] for req in Model.requests] != ["fixture"] * 7 + ["alternate"] * 2:

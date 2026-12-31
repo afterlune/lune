@@ -153,7 +153,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	if out == nil {
 		out = os.Stdout
 	}
-	out, terminalTitle := prepareTerminalOutput(out)
+	out, terminalTitle := prepareTerminalOutput(out, opts.TerminalContext != nil)
 
 	model := newTUIModel(client, runtime, sessionID)
 	model.pendingDir = pendingDir

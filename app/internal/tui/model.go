@@ -597,46 +597,6 @@ func (m *tuiModel) currentReasoningEffortLabel() string {
 	return m.reasoningEffort
 }
 
-// desiredTerminalTitle computes the expected window/tab title as
-// "<state marker><session title> | <workspace directory name>". The marker keeps
-// long-running work visible in the tab or window title while the user is
-// looking at another window.
-func (m *tuiModel) desiredTerminalTitle() string {
-	title := strings.TrimSpace(m.sessionTitle)
-	if title == "" {
-		title = strings.TrimSpace(deriveSessionTitleFromEntries(m.entries))
-	}
-	hasTitle := title != "" && title != "<untitled>"
-	if !hasTitle {
-		title = AppName
-	}
-
-	workspaceName := workspaceDirectoryName(m.workspace)
-	if workspaceName == "" {
-		if !hasTitle {
-			return m.terminalStatePrefix() + AppName
-		}
-		workspaceName = AppName
-	}
-	return m.terminalStatePrefix() + title + " | " + workspaceName
-}
-
-// terminalStatePrefix renders a compact task-state marker for the terminal title.
-// Decisions take precedence over running work because they block the task.
-func (m *tuiModel) terminalStatePrefix() string {
-	switch {
-	case m.needsUserDecision():
-		return "? "
-	case m.run.processing:
-		return "● "
-	case m.usage.compacting:
-		return "↻ "
-	case m.hasPausedTask():
-		return "Ⅱ "
-	}
-	return ""
-}
-
 func workspaceDirectoryName(workspace string) string {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {

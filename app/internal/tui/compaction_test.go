@@ -294,16 +294,21 @@ func TestCompactionAutoNotices(t *testing.T) {
 func TestCompactionTitleAndPill(t *testing.T) {
 	m := newTUIModel(nil, nil, "session-title")
 	m.usage.compacting = true
-	if got := m.terminalStatePrefix(); got != "↻ " {
-		t.Fatalf("terminal prefix = %q", got)
-	}
-	m.usage.compactionStartedAt = time.Now().Add(-3 * time.Second)
+	now := time.Now()
+	m.sessionTitle = "Review"
+	m.workspace = ""
+	m.usage.compactionStartedAt = now.Add(-3 * time.Second)
 	if got := scrollPillText(m); !strings.HasPrefix(got, "Compacting 3s · ") {
 		t.Fatalf("scroll pill = %q", got)
 	}
 	m.run.processing = true
-	if got := m.terminalStatePrefix(); got != "● " {
-		t.Fatalf("running must win over compacting in the title: %q", got)
+	m.run.taskStartedAt = now.Add(-time.Minute)
+	if got := m.desiredTerminalTitle().at(now); got != "↻ 00:03 · Review" {
+		t.Fatalf("compaction should take priority: %q", got)
+	}
+	m.usage.compacting = false
+	if got := m.desiredTerminalTitle().at(now); got != "⠋ 01:00 · Review" {
+		t.Fatalf("task clock did not resume: %q", got)
 	}
 }
 

@@ -57,7 +57,7 @@ func TestBindSessionRuntimeRestoresSnapshotAndKeepsOldStateOnFailure(t *testing.
 	if m.sessionID != second.ID || m.sessionTitle != "Second session" {
 		t.Fatalf("session metadata was not restored: id=%q title=%q", m.sessionID, m.sessionTitle)
 	}
-	if got, want := m.desiredTerminalTitle(), "Second session | "+filepath.Base(m.workspace); got != want {
+	if got, want := m.desiredTerminalTitle().label, "Second session | "+filepath.Base(m.workspace); got != want {
 		t.Fatalf("session switch did not update the terminal title: got %q, want %q", got, want)
 	}
 	if len(m.input.history) != 1 || m.input.history[0] != "Second session prompt" {
@@ -837,28 +837,28 @@ func TestTerminalTitleUpdates(t *testing.T) {
 	m.updateLayout()
 
 	// 1. Initial untitled session includes the workspace directory.
-	if got := m.desiredTerminalTitle(); got != "lune | lune" {
-		t.Fatalf("expected initial title 'lune | lune', got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Lune | lune" {
+		t.Fatalf("expected initial title 'Lune | lune', got: %q", got)
 	}
 
-	// 2. Set title: it replaces "lune" while preserving the workspace suffix.
+	// 2. Set title: idle sessions keep the workspace suffix.
 	m.sessionTitle = "Refactor Architecture"
-	if got := m.desiredTerminalTitle(); got != "Refactor Architecture | lune" {
+	if got := m.desiredTerminalTitle().label; got != "Refactor Architecture | lune" {
 		t.Fatalf("expected title 'Refactor Architecture | lune', got: %q", got)
 	}
 
-	// A title derived from the conversation uses the same directory suffix.
+	// A title derived from the conversation follows the same rule.
 	m.sessionTitle = ""
 	m.entries = []TranscriptEntry{{Kind: KindUser, Text: "Review the latest commit"}}
-	if got := m.desiredTerminalTitle(); got != "Review the latest commit | lune" {
-		t.Fatalf("expected derived title with workspace suffix, got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Review the latest commit | lune" {
+		t.Fatalf("expected derived title, got: %q", got)
 	}
 
 	// 3. An explicit untitled marker uses the app name as the session title.
 	m.entries = nil
 	m.sessionTitle = "<untitled>"
-	if got := m.desiredTerminalTitle(); got != "lune | lune" {
-		t.Fatalf("expected untitled fallback 'lune | lune', got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Lune | lune" {
+		t.Fatalf("expected untitled fallback 'Lune | lune', got: %q", got)
 	}
 
 	// 4. Without a usable workspace, keep the prior title behavior.
@@ -867,16 +867,16 @@ func TestTerminalTitleUpdates(t *testing.T) {
 		root = volume + string(os.PathSeparator)
 	}
 	m.workspace = root
-	if got := m.desiredTerminalTitle(); got != "lune" {
-		t.Fatalf("expected root-workspace fallback 'lune', got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Lune" {
+		t.Fatalf("expected root-workspace fallback 'Lune', got: %q", got)
 	}
 	m.sessionTitle = "Refactor Architecture"
-	if got := m.desiredTerminalTitle(); got != "Refactor Architecture | lune" {
-		t.Fatalf("expected root-workspace title 'Refactor Architecture | lune', got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Refactor Architecture" {
+		t.Fatalf("expected root-workspace title 'Refactor Architecture', got: %q", got)
 	}
 	m.workspace = ""
-	if got := m.desiredTerminalTitle(); got != "Refactor Architecture | lune" {
-		t.Fatalf("expected empty-workspace title 'Refactor Architecture | lune', got: %q", got)
+	if got := m.desiredTerminalTitle().label; got != "Refactor Architecture" {
+		t.Fatalf("expected empty-workspace title 'Refactor Architecture', got: %q", got)
 	}
 }
 

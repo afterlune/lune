@@ -124,25 +124,27 @@ func TestTerminalTitleCarriesStateMarker(t *testing.T) {
 	m := newTUIModel(nil, nil, "title-session")
 	m.workspace = filepath.Join("work", "demo")
 	m.sessionTitle = "Refactor"
+	now := time.Now()
+	m.run.taskStartedAt = now
 
-	if got := m.desiredTerminalTitle(); got != "Refactor | demo" {
+	if got := m.desiredTerminalTitle().at(now); got != "Refactor | demo" {
 		t.Fatalf("idle title = %q", got)
 	}
 
 	m.run.processing = true
-	if got := m.desiredTerminalTitle(); got != "● Refactor | demo" {
+	if got := m.desiredTerminalTitle().at(now); got != "⠋ 00:00 · Refactor | demo" {
 		t.Fatalf("running title = %q", got)
 	}
 
 	m.run.processing = false
 	m.activeApproval = &ActiveApproval{}
-	if got := m.desiredTerminalTitle(); got != "? Refactor | demo" {
+	if got := m.desiredTerminalTitle().at(now); got != "⚿ Approve · Refactor | demo" {
 		t.Fatalf("decision title = %q", got)
 	}
 
 	m.activeApproval = nil
 	m.pausedCheckpoint = &PausedCheckpoint{ExecutionID: "paused"}
-	if got := m.desiredTerminalTitle(); got != "Ⅱ Refactor | demo" {
+	if got := m.desiredTerminalTitle().at(now); got != "Ⅱ Paused · Refactor | demo" {
 		t.Fatalf("paused title = %q", got)
 	}
 }
