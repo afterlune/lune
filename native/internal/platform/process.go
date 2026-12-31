@@ -18,6 +18,9 @@ type Process struct {
 	once    sync.Once
 }
 
+// Success reports the process status after Done closes.
+func (p *Process) Success() bool { return p.cmd.ProcessState != nil && p.cmd.ProcessState.Success() }
+
 func Start(exe string, args ...string) (*Process, error) {
 	if !filepath.IsAbs(exe) {
 		return nil, errors.New("expected absolute helper path")

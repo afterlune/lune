@@ -1,0 +1,245 @@
+package workbench
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/afterlune/lune/native/internal/client"
+)
+
+// A remote name is only a label. Never treat it as a local filesystem path.
+type target struct{ dir, name, endpoint, token string }
+
+func (t target) label() string {
+	if t.endpoint != "" {
+		if t.name != "" {
+			return t.name
+		}
+		return t.endpoint
+	}
+	return t.dir
+}
+
+func (w *Window) open(dir string) { w.connect(target{dir: filepath.Clean(dir)}) }
+func (w *Window) connect(to target) {
+	w.saveDraft()
+	if w.disconnect != nil {
+		w.disconnect()
+	}
+	if w.peer != nil {
+		w.peer.Close()
+		w.peer = nil
+	}
+	if t := w.term.Peek(); t != nil {
+		t.Close()
+		w.term.Set(nil)
+	}
+	w.panel.Set("")
+	w.sessions.Set(nil)
+	w.selected.Set("")
+	w.view.Set(nil)
+	w.rows.Set(nil)
+	w.input.Set("")
+	w.receipts.Set(nil)
+	w.sending.Set(false)
+	w.target = to
+	w.remote.Set(to.endpoint != "")
+	w.dir.Set(to.label())
+	w.scope = ""
+	w.draftKey = ""
+	w.workspace, w.disconnect = context.WithCancel(w.life)
+	w.attach()
+}
+
+func (w *Window) attach() {
+	if w.disconnect == nil {
+		return
+	}
+	if w.detach != nil {
+		w.detach()
+	}
+	if w.closeLink != nil {
+		w.closeLink()
+	}
+	w.subscription = nil
+	w.sending.Set(false)
+	w.checking.Set(false)
+	w.peer = nil
+	w.ready.Set(false)
+	w.status.Set("Connecting")
+	w.notice.Set("")
+	ctx, cancel := context.WithCancel(w.workspace)
+	w.link, w.closeLink = ctx, cancel
+	to, scope := w.target, w.scope
+	go func() {
+		var peer *client.Client
+		var err error
+		for attempt := 0; attempt < 4; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(250 * time.Millisecond << (attempt - 1)):
+				}
+			}
+			if to.endpoint != "" {
+				peer, err = client.DialRemote(ctx, to.endpoint, to.token, w.version)
+			} else {
+				peer, err = client.DialLocal(ctx, w.bundle.Core, to.dir, w.version)
+			}
+			if err == nil {
+				break
+			}
+		}
+		if err == nil {
+			if scope != "" && scope != to.endpoint+"\x00"+peer.Hello.WorkspaceKey {
+				err = errors.New("workspace identity changed · reopen the workspace")
+			} else if !slices.Contains(peer.Hello.Capabilities, "session.view") || !slices.Contains(peer.Hello.Capabilities, "turn.lookupSubmission") {
+				err = errors.New("runtime lacks session snapshots or submission receipts")
+			}
+			if err != nil {
+				peer.Close()
+			}
+		}
+		if err != nil {
+			w.post(ctx, func() { w.status.Set("Disconnected"); w.notice.Set(err.Error()) })
+			return
+		}
+		defer peer.Close()
+		w.post(ctx, func() {
+			w.peer = peer
+			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
+			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
+			w.scanReceipts()
+			if scope != "" && w.draftKey != "" {
+				w.resumeSelection()
+			} else {
+				w.list(true)
+			}
+		})
+		select {
+		case <-ctx.Done():
+		case <-peer.Done():
+			w.post(ctx, func() {
+				w.ready.Set(false)
+				w.status.Set("Disconnected")
+				if w.detach != nil {
+					w.detach()
+				}
+				w.peer = nil
+				w.attach()
+			})
+		}
+	}()
+}
+
+func (w *Window) post(ctx context.Context, apply func()) {
+	if ctx.Err() != nil {
+		return
+	}
+	w.ui.Post(func() {
+		if ctx.Err() == nil {
+			apply()
+		}
+	})
+}
+
+func (w *Window) list(initial bool) {
+	w.listSeq++
+	seq := w.listSeq
+	request(w, w.link, func(ctx context.Context, c *client.Client) ([]client.Session, error) {
+		var items []client.Session
+		err := c.Call(ctx, "session.list", client.Params{"limit": 100}, &items)
+		return items, err
+	}, func(items []client.Session) {
+		if seq != w.listSeq {
+			return
+		}
+		w.sessions.Set(items)
+		if initial {
+			id := ""
+			if len(items) > 0 {
+				id = items[0].ID
+			}
+			w.selectSession(id)
+		}
+	})
+}
+
+func (w *Window) selectSession(id string) {
+	if w.peer == nil {
+		return
+	}
+	w.saveDraft()
+	w.selected.Set(id)
+	w.notice.Set("")
+	w.view.Set(nil)
+	w.rows.Set(nil)
+	w.stream = nil
+	w.changes.Set(nil)
+	w.restoreDraft()
+	w.resumeSelection()
+}
+
+func (w *Window) resumeSelection() {
+	if w.detach != nil {
+		w.detach()
+	}
+	ctx, cancel := context.WithCancel(w.link)
+	w.session, w.detach = ctx, cancel
+	id := w.selected.Peek()
+	w.subscription = nil
+	if id == "" {
+		w.ready.Set(true)
+		w.status.Set("Connected")
+		return
+	}
+	w.ready.Set(false)
+	w.status.Set("Syncing")
+	w.subscription = w.peer.Watch(ctx, id, w.view.Peek(), func(u client.Update) {
+		// One UI delivery in flight bounds memory even when the window is busy.
+		ack := make(chan struct{})
+		w.post(ctx, func() { defer close(ack); w.receive(u) })
+		select {
+		case <-ack:
+		case <-ctx.Done():
+		}
+	})
+}
+
+func (w *Window) receive(u client.Update) {
+	if v := u.View; v != nil {
+		w.view.Set(v)
+		w.install(v)
+		if w.panel.Peek() == "changes" {
+			w.loadChanges()
+		}
+	}
+	for _, e := range u.Events {
+		switch e.Kind {
+		case "model_stream":
+			w.delta(e)
+		case "task_finished", "task_discarded":
+			w.list(false)
+			w.subscription.Refresh()
+		case "command_started", "command_finished":
+		default:
+			w.subscription.Refresh()
+		}
+	}
+	switch u.State {
+	case "syncing":
+		w.ready.Set(false)
+		w.status.Set("Syncing")
+	case "ready":
+		w.ready.Set(true)
+		w.status.Set("Connected")
+	case "lost":
+		w.ready.Set(false)
+		w.status.Set("Disconnected")
+		w.notice.Set("Live updates interrupted · reconnect before sending or approving")
+	}
+}

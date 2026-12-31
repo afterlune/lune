@@ -25,6 +25,8 @@ var (
 	bar      = s.Of(s.Height(56), s.Align(s.Center), s.Gap(6), s.Padding(0, 16))
 )
 
+var plusIcon = shape("M5 12h14M12 5v14")
+
 func shape(path string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg"><path fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="` + path + `"/></svg>`))
 }
@@ -66,6 +68,7 @@ func (w *Window) navigation() {
 		ui.Row().Style(bar).Children(func() {
 			ui.Text("Lune").Style(s.FontSize(18), strong)
 			ui.Spacer()
+			iconButton("New session", plusIcon, func() { w.selectSession("") }).Disabled(func() bool { return !w.ready.Get() && w.status.Get() != "Disconnected" })
 			iconButton("Open workspace", folderIcon, w.choose)
 		})
 		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
@@ -100,7 +103,7 @@ func (w *Window) conversation() {
 			}).Style(strong, ellipsis, s.Grow(1))
 			ui.Show(func() bool { return w.dir.Get() != "" }, func() {
 				iconButton("Changes", changesIcon, func() { w.toggle("changes") })
-				iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") })
+				ui.Show(func() bool { return !w.remote.Get() }, func() { iconButton("Terminal", terminalIcon, func() { w.toggle("terminal") }) })
 			})
 		})
 		ui.Divider()
@@ -112,9 +115,7 @@ func (w *Window) conversation() {
 			})
 		})
 		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
-			ui.Row().Style(s.Justify(s.Center), s.Padding(18, 26)).Children(func() {
-				ui.TextArea(w.input).Lines(2, 8).Placeholder("Message Lune").Label("Message").Style(s.MinWidth(0), s.Grow(1), s.MaxWidth(820))
-			})
+			w.composer()
 		})
 	})
 }

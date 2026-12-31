@@ -58,7 +58,7 @@ type Client struct {
 	mu        sync.Mutex
 	next      uint64
 	pending   map[uint64]chan packet
-	events    func(json.RawMessage)
+	inboxes   map[string]*inbox
 }
 
 func (c *Client) Done() <-chan struct{} { return c.done }
@@ -87,8 +87,8 @@ func (c *Client) readLoop() {
 			return
 		}
 		if p.Method != "" {
-			if p.Method == "runtime.event" && c.events != nil {
-				c.events(p.Params)
+			if p.Method == "runtime.event" && c.route(p.Params) != nil {
+				return
 			}
 			continue
 		}
@@ -107,6 +107,9 @@ func (c *Client) readLoop() {
 // Call never replays an ambiguous write. Mutations use the service's own
 // submission identity for reconciliation after a timeout.
 func (c *Client) Call(ctx context.Context, method string, params any, dst any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	timeout := 30 * time.Second
 	if method == "session.compact" {
 		timeout = 10 * time.Minute
@@ -129,6 +132,9 @@ func (c *Client) Call(ctx context.Context, method string, params any, dst any) e
 	}
 	raw, err := json.Marshal(Params{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if len(raw) > MaxFrame {
@@ -160,8 +166,8 @@ func (c *Client) Call(ctx context.Context, method string, params any, dst any) e
 	}
 }
 
-func connect(ctx context.Context, w wire, version string, events func(json.RawMessage)) (*Client, error) {
-	c := &Client{transport: w, events: events, done: make(chan struct{}), writes: make(chan []byte), pending: make(map[uint64]chan packet)}
+func connect(ctx context.Context, w wire, version string) (*Client, error) {
+	c := &Client{transport: w, inboxes: make(map[string]*inbox), done: make(chan struct{}), writes: make(chan []byte), pending: make(map[uint64]chan packet)}
 	go c.readLoop()
 	go func() {
 		defer c.Close()
@@ -203,7 +209,7 @@ func (p *pipe) close() {
 	p.child.Stop(12 * time.Second)
 }
 
-func DialLocal(ctx context.Context, exe, dir, version string, events func(json.RawMessage)) (*Client, error) {
+func DialLocal(ctx context.Context, exe, dir, version string) (*Client, error) {
 	if !filepath.IsAbs(exe) || !filepath.IsAbs(dir) {
 		return nil, errors.New("expected absolute paths")
 	}
@@ -213,5 +219,5 @@ func DialLocal(ctx context.Context, exe, dir, version string, events func(json.R
 	}
 	s := bufio.NewScanner(child.Out)
 	s.Buffer(make([]byte, 64<<10), MaxFrame+1)
-	return connect(ctx, &pipe{child: child, scanner: s}, version, events)
+	return connect(ctx, &pipe{child: child, scanner: s}, version)
 }

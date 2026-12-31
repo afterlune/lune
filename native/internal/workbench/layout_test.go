@@ -18,7 +18,7 @@ func TestConversationVirtualizesAndKeepsComposition(t *testing.T) {
 	rows := make([]*message, 10_000)
 	for i := range rows {
 		id := fmt.Sprintf("msg-%05d", i)
-		rows[i] = &message{id, "assistant", ui.NewSignal(id), ui.NewSignal(true)}
+		rows[i] = &message{key: id, role: "assistant", offset: i, text: ui.NewSignal(id), done: ui.NewSignal(true)}
 	}
 	draft := rows[len(rows)-1]
 	draft.done.Set(false)

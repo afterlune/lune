@@ -20,6 +20,12 @@ type Task struct {
 	ExecutionID, TaskID, Status, ModelProfile, Model, Provider, ReasoningEffort string
 	Retrying                                                                    bool
 }
+type QueuedTurn struct {
+	QueueID, ExecutionID, Status string
+	Position                     int
+	Resuming                     bool
+}
+
 type Entry struct {
 	ID, ExecutionID, InputID, StreamID, CallEntryID, InvocationID string
 	Narration                                                     bool
@@ -35,8 +41,11 @@ type Draft struct {
 }
 
 type View struct {
-	Session                 Session
-	State                   struct{ Task Task }
+	Session Session
+	State   struct {
+		Task  Task
+		Queue []QueuedTurn
+	}
 	LastResult              struct{ ExecutionID, Status string }
 	Cursor                  uint64
 	Draft                   *Draft

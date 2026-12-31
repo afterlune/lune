@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/afterlune/lune/native/internal/client"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -12,6 +11,7 @@ import (
 
 type message struct {
 	key, role string
+	offset    int
 	text      *ui.Signal[string]
 	done      *ui.Signal[bool]
 }
@@ -41,20 +41,6 @@ func content(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(out, "\n")
-}
-
-func messages(v *client.View) []*message {
-	rows := make([]*message, 0, len(v.Entries)+1)
-	for _, e := range v.Entries {
-		if e.Item.Type != "message" || (e.Item.Role != "user" && e.Item.Role != "assistant") {
-			continue
-		}
-		rows = append(rows, &message{e.ID, e.Item.Role, ui.NewSignal(content(e.Item.Content)), ui.NewSignal(true)})
-	}
-	if draft := v.Draft; draft != nil {
-		rows = append(rows, &message{"draft/" + draft.ID, "assistant", ui.NewSignal(draft.Text), ui.NewSignal(false)})
-	}
-	return rows
 }
 
 func (w *Window) history() {
