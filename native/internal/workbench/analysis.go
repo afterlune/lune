@@ -68,7 +68,7 @@ func (w *Window) analysisBar() {
 		}
 		ui.Row().Style(s.Padding(6, 18), s.Gap(6), s.Background(side), s.Align(s.Center)).Children(func() {
 			ui.Text(title).Style(ellipsis, s.Grow(1), s.TextColor(accent), strong)
-			ui.Button(tr("Back")).OnClick(func() { w.selectSession(link.SourceSessionID) })
+			ui.Button(tr("Back")).OnClick(func() { w.returnSource(link.SourceSessionID) })
 			ui.Button(tr("Report")).Disabled(w.blocked).OnClick(w.report)
 		})
 	})
@@ -129,7 +129,7 @@ func (w *Window) report() {
 			}
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				if info.SourceAvailable || a.SourceSessionID == "" {
-					ui.Button(tr("Return only")).OnClick(func() { w.selectSession(a.SourceSessionID) })
+					ui.Button(tr("Return only")).OnClick(func() { w.returnSource(a.SourceSessionID) })
 				}
 				if status == "" {
 					ui.PrimaryButton(tr("Apply in source")).Disabled(func() bool { return !w.canSubmit() }).OnClick(func() {
@@ -141,5 +141,22 @@ func (w *Window) report() {
 				}
 			})
 		})
+	})
+}
+
+func (w *Window) returnSource(id string) {
+	if id == "" {
+		w.selectSession("")
+		return
+	}
+	w.dismiss()
+	request(w, w.session, func(ctx context.Context, c *client.Client) (client.Session, error) {
+		var source client.Session
+		err := c.Call(ctx, "session.get", client.Params{"sessionId": id}, &source)
+		return source, err
+	}, func(s client.Session) {
+		if s.ID == id {
+			w.selectSession(s.ID)
+		}
 	})
 }

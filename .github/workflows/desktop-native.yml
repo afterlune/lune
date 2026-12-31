@@ -1,0 +1,70 @@
+name: Native desktop
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: windows-2025
+            target: windows-amd64
+          - os: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MYGO_LOCALE: en
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: native/go.mod
+          cache-dependency-path: |
+            native/go.sum
+            app/go.sum
+            go.work.sum
+            scripts/engram.version
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install display and sandbox dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libxtst6 xvfb xauth x11-utils bubblewrap
+      - name: Check the desktop module
+        working-directory: native
+        run: |
+          go mod tidy -diff
+          go vet -tags mygo_nowebview ./...
+      - name: Package and exercise the native client with its shipped helpers
+        run: python scripts/build-native.py ${{ matrix.target }} --test
+      - name: Race detector
+        if: runner.os == 'Linux'
+        working-directory: native
+        run: |
+          export LUNE_TEST_BIN="$GITHUB_WORKSPACE/bin/native/linux-amd64/bin"
+          export MYGO_GHOSTTY_VT="$GITHUB_WORKSPACE/bin/native/linux-amd64/libghostty-vt.so"
+          go test -race -count=1 -timeout=180s -tags mygo_nowebview ./...
+      - name: Check installed layout and open a real window with temporary user data
+        run: python scripts/smoke-native.py bin/native/${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lune-desktop-${{ matrix.target }}
+          path: |
+            bin/native/${{ matrix.target }}/*.AppImage
+            bin/native/${{ matrix.target }}/*.deb
+            bin/native/${{ matrix.target }}/*-setup-*.exe
+            bin/native/${{ matrix.target }}/*.dmg
+          if-no-files-found: error

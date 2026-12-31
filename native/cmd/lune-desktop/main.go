@@ -14,8 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var version = "dev"
-
 func main() {
 	workspace := flag.String("workspace", "", "open a local workspace")
 	flag.Parse()
@@ -34,8 +32,11 @@ func main() {
 	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
 	mygo.App.WhenReady(func() {
-		resources, _ := mygo.App.Path(mygo.PathResources)
-		bundle, err := platform.Locate(resources)
+		version := mygo.App.Version()
+		if version == "" {
+			version = "dev"
+		}
+		bundle, err := platform.Locate()
 		if err != nil {
 			log.Fatal(err)
 		}

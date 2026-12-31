@@ -14,6 +14,7 @@ import (
 )
 
 type fileTree struct {
+	info     *ui.Signal[client.Location]
 	dirs     map[string]*client.Directory
 	loading  map[string]bool
 	expanded map[string]bool
@@ -35,7 +36,7 @@ type treeRow struct {
 }
 
 func newFileTree() *fileTree {
-	return &fileTree{
+	return &fileTree{info: ui.NewSignal(client.Location{}),
 		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, expanded: map[string]bool{"": true},
 		filter: ui.NewSignal(""), entries: ui.NewSignalFunc[[]treeRow](nil, slices.Equal),
 		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil), height: ui.NewSignal(float32(240)),
@@ -225,8 +226,14 @@ func (w *Window) fileBrowser() {
 	}, func() {
 		ui.Column().Style(fill).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Padding(6, 12), s.Gap(8)).Children(func() {
-				ui.Text(f.file).Style(strong, ellipsis, s.Grow(1)).Tooltip(f.file)
-				ui.Text("Read-only").Style(muted)
+				ui.Text(func() string {
+					loc := f.info.Get()
+					if f.file.Get() == "" {
+						return loc.Name
+					}
+					return loc.Name + " / " + f.file.Get()
+				}).Style(strong, ellipsis, s.Grow(1)).Tooltip(func() string { return f.info.Get().Path })
+				ui.Text(tr("read-only")).Style(muted)
 			})
 			ui.DynamicOn(f.preview.Get, func(st *editor.State) {
 				if st == nil {

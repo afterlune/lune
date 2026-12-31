@@ -40,6 +40,7 @@ func (w *Window) leave() {
 	w.termCount = 0
 	w.tree.version++
 	w.tree.file.Set("")
+	w.tree.info.Set(client.Location{})
 	w.tree.preview.Set(nil)
 	w.tree.filter.Set("")
 	w.tree.entries.Set(nil)
@@ -143,6 +144,15 @@ func (w *Window) attach() {
 			return
 		}
 		defer peer.Close()
+		var location client.Location
+		if err := peer.Call(ctx, "workspace.info", nil, &location); err != nil {
+			w.post(ctx, func() { w.status.Set("Disconnected"); w.notice.Set(err.Error()) })
+			return
+		}
+		var workspaces []client.Workspace
+		if to.endpoint == "" {
+			_ = client.Local(ctx, w.bundle.Core, "index", nil, &workspaces)
+		}
 		w.post(ctx, func() {
 			w.peer = peer
 			w.tree.indexing = false
@@ -151,8 +161,9 @@ func (w *Window) attach() {
 				w.refreshFiles()
 			}
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
-			if to.endpoint == "" {
-				w.loadSpaces(false)
+			w.tree.info.Set(location)
+			if workspaces != nil {
+				w.nav.spaces.Set(workspaces)
 			}
 			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
 			w.scanReceipts()

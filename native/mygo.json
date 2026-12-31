@@ -1,0 +1,18 @@
+{
+  "name": "Lune",
+  "slug": "lune-desktop",
+  "identifier": "io.afterlune.desktop.native",
+  "publisher": "Afterlune",
+  "license": "Apache-2.0",
+  "main": "./cmd/lune-desktop",
+  "out": "build",
+  "linux": {
+    "webview": false,
+    "command": "lune-desktop",
+    "formats": ["deb", "appimage"],
+    "categories": ["Development"],
+    "comment": "Work with Lune sessions and tasks"
+  },
+  "windows": { "installDirName": "Lune Native" },
+  "macos": { "minimumSystemVersion": "13.0", "formats": ["dmg"] }
+}

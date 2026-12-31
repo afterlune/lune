@@ -9,11 +9,11 @@ import (
 // Directory is separate from both the service and the Electron profile.
 // In particular, do not open or migrate the previous credential store.
 func Directory() string {
-	dir, err := os.UserConfigDir()
+	dir, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(dir) {
 		return ""
 	}
-	return filepath.Join(dir, "lune-native")
+	return filepath.Join(dir, ".lune", "native")
 }
 
 func WritePrivate(path string, b []byte) error {

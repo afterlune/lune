@@ -337,7 +337,7 @@ func (w *Window) run(command, arg string) {
 			if a := v.Session.Analysis; a == nil {
 				w.notice.Set(tr("No analysis is open"))
 			} else if command == "/back" {
-				w.selectSession(a.SourceSessionID)
+				w.returnSource(a.SourceSessionID)
 			} else {
 				w.report()
 			}

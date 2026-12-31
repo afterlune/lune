@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 )
 
 type navigation struct {
+	nextOffset               int
 	spaces                   *ui.Signal[[]client.Workspace]
 	query                    *ui.Signal[string]
 	archived, more           *ui.Signal[bool]
@@ -115,9 +117,27 @@ func (w *Window) listPage(initial bool, offset int) {
 		p["query"] = q
 	}
 	ctx, c := w.link, w.peer
+	last := ""
+	if initial {
+		if w.target.endpoint != "" {
+			last = w.profileFor(w.target.endpoint).LastSession
+		} else {
+			for _, sp := range n.spaces.Peek() {
+				if sp.Path == w.tree.info.Peek().Path || sp.Path == w.target.dir {
+					last = sp.LastSessionID
+					break
+				}
+			}
+		}
+	}
 	go func() {
 		var items []client.Session
 		err := c.Call(ctx, method, p, &items)
+		count := len(items)
+		id := ""
+		if initial && err == nil {
+			id, items = restoreSelection(ctx, c, items, last)
+		}
 		w.post(ctx, func() {
 			if seq != n.listSeq {
 				return
@@ -129,7 +149,8 @@ func (w *Window) listPage(initial bool, offset int) {
 				w.notice.Set(err.Error())
 				return
 			}
-			n.more.Set(len(items) == limit)
+			n.more.Set(count == limit)
+			n.nextOffset = offset + count
 			if offset > 0 {
 				prev := w.sessions.Peek()
 				joined := slices.Clone(prev)
@@ -142,22 +163,6 @@ func (w *Window) listPage(initial bool, offset int) {
 			}
 			w.sessions.Set(items)
 			if initial {
-				id := ""
-				if len(items) > 0 {
-					id = items[0].ID
-				}
-				for _, sp := range n.spaces.Peek() {
-					if sp.Path == w.target.dir && sp.LastSessionID != "" && slices.ContainsFunc(sp.Sessions, func(s client.WorkspaceSession) bool { return s.SessionID == sp.LastSessionID && !s.Archived }) {
-						id = sp.LastSessionID
-						break
-					}
-				}
-				if w.target.endpoint != "" {
-					last := w.profileFor(w.target.endpoint).LastSession
-					if last != "" && slices.ContainsFunc(items, func(s client.Session) bool { return s.ID == last }) {
-						id = last
-					}
-				}
 				w.selectSession(id)
 			}
 		})
@@ -264,7 +269,7 @@ func (w *Window) navigation() {
 				})
 			}).RowStyle(s.Padding(1, 8)).Style(fill)
 			ui.Show(w.nav.more, func() {
-				ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, len(w.sessions.Peek())) })
+				ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset) })
 			})
 		}, func() { ui.Spacer() })
 		ui.Row().Style(s.Align(s.Center), s.Padding(10, 14), s.Gap(6)).Children(func() {
@@ -288,4 +293,22 @@ func (w *Window) newSession() {
 		return
 	}
 	w.selectSession("")
+}
+
+// A pinned session can be older than the first page. Keep pagination based
+// on the number returned by session.list, not the extra row shown locally.
+func restoreSelection(ctx context.Context, c client.Caller, items []client.Session, last string) (string, []client.Session) {
+	if last != "" {
+		if slices.ContainsFunc(items, func(item client.Session) bool { return item.ID == last }) {
+			return last, items
+		}
+		var old client.Session
+		if err := c.Call(ctx, "session.get", client.Params{"sessionId": last}, &old); err == nil && old.ID == last && !old.Archived {
+			return last, append([]client.Session{old}, items...)
+		}
+	}
+	if len(items) > 0 {
+		return items[0].ID, items
+	}
+	return "", items
 }

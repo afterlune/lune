@@ -45,3 +45,5 @@ type CommandPage struct {
 	Gap           *struct{ From, To int64 }
 	Truncated     bool
 }
+
+type Location struct{ Path, Name string }
