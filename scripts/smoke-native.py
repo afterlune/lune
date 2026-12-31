@@ -2,12 +2,14 @@
 """Start a packaged Lune window against an offline, disposable session service."""
 
 import argparse
+from contextlib import closing
 import ctypes as c
 import http.server
 import json
 import os
 from pathlib import Path
 import runpy
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,7 @@ windows = sys.platform == "win32"
 
 
 class Model(fixture["Model"]):
+    run_after_close = False
     waiting = threading.Event()
     proceed = threading.Event()
 
@@ -27,6 +30,9 @@ class Model(fixture["Model"]):
         self.waiting.set()
         if not self.proceed.wait(30):
             raise RuntimeError("window did not close")
+        if self.run_after_close and len(self.requests) == 1:
+            return {"type": "function_call", "call_id": "post-close",
+                    "name": "command", "arguments": json.dumps({"command": "printf completed >> owned.txt"})}
         return super().output(request)
 
 
@@ -77,7 +83,7 @@ def interact(gui, project, env):
             key(value, 0)
         x.XSync(display, 0)
 
-    # The service already observed selection of the seeded session.
+    # Give the native controls a frame to mount after the workspace opens.
     time.sleep(.25)
     test.XTestFakeMotionEvent(display, 0, 670, 813, 0)
     for down in (1, 0):
@@ -176,6 +182,46 @@ def scenario(root, project, env, model, core, exe):
         stop(service)
 
 
+def appimage_scenario(home, project, env, exe):
+    # Start with no client or daemon. Only the AppImage may activate the
+    # service. No observer can accidentally restart it after unmount.
+    local = home / ".lune/local"
+    marker = local / "access"
+    gui = subprocess.Popen([exe, "--workspace", project], env=env, cwd=project)
+    try:
+        wait(gui, marker.exists, "automatic service activation")
+        generation = marker.stat().st_mtime_ns
+        dbpath, = wait(gui, lambda: list((home / ".lune/workspaces").glob("*/*.db")), "workspace initialization")
+        time.sleep(.6)
+        interact(gui, project, env)
+        if exe.name == "AppRun":
+            exe.parent.rename(home / "unmounted")
+        Model.proceed.set()
+        deadline = time.monotonic() + 25
+        while len(Model.requests) < 2 and time.monotonic() < deadline:
+            time.sleep(.1)
+        result = project / "owned.txt"
+        if len(Model.requests) != 2 or not result.exists() or result.read_text() != "completed":
+            raise RuntimeError("the service did not start a new command after unmount")
+        if marker.stat().st_mtime_ns != generation:
+            raise RuntimeError("unexpected daemon restart")
+    finally:
+        Model.proceed.set()
+        stop(gui)
+        deadline = time.monotonic() + 90
+        while marker.exists() and time.monotonic() < deadline:
+            time.sleep(.5)
+        if marker.exists():
+            raise RuntimeError("idle service did not exit")
+    # Inspect the disposable workspace only after its sole service has exited.
+    with closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
+        results = db.execute("SELECT status, response FROM turn_results").fetchall()
+    if len(results) != 1 or results[0][0] != "completed" or fixture["REPLY"].encode() not in (results[0][1] or b""):
+        raise RuntimeError("expected one durable completion after unmount")
+    if len(Model.requests) != 2 or result.read_text() != "completed":
+        raise RuntimeError("work was duplicated after unmount")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path, help="Directory containing the platform package")
@@ -228,6 +274,7 @@ def main():
                 env.update(APPIMAGE=str(path), APPDIR=str(root / "squashfs-root"))
                 subprocess.run([path, "--appimage-extract"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
                 path = root / "squashfs-root/AppRun"
+            Model.run_after_close = linux and num == 1
             Model.requests = []
             Model.waiting.clear()
             Model.proceed.clear()
@@ -238,7 +285,10 @@ def main():
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    scenario(home, project, env, Model, core, path)
+                    if Model.run_after_close:
+                        appimage_scenario(home, project, env, path)
+                    else:
+                        scenario(home, project, env, Model, core, path)
                 finally:
                     server.shutdown()
                     worker.join()

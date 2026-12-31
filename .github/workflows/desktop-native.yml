@@ -38,11 +38,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install display and sandbox dependencies
+      - name: Install display, private keyring and sandbox dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-1 libxtst6 xvfb xauth x11-utils bubblewrap
+          sudo apt-get install -y libgtk-4-1 libxtst6 xvfb xauth x11-utils bubblewrap dbus-bin dbus-daemon gnome-keyring
       - name: Check the desktop module
         working-directory: native
         run: |
