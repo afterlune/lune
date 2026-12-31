@@ -16,11 +16,10 @@ sessions.db
 diag
 **/node_modules
 **/dist
-desktop/out/
-desktop/out-electron/
-desktop/release/
-desktop/resources/bin/
+**/out
+**/resources/bin
 docs/
 app/internal/app/webdist
 **/.cache
 deploy/lune-runtime.config.json
+native/

@@ -51,7 +51,7 @@ build_engram() {
 
 web_tags=()
 if [[ "${LUNE_EMBED_WEB:-}" == 1 ]]; then
-  (cd desktop && npm ci --ignore-scripts && npm run build:web && node scripts/embed-web.mjs)
+  (cd web && npm ci --ignore-scripts && npm run embed)
   web_tags=(-tags lune_web)
 fi
 

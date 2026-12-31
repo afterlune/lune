@@ -20,10 +20,9 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 
 (
-  cd desktop
+  cd web
   npm ci --ignore-scripts
-  npm run build:web
-  node scripts/embed-web.mjs
+  npm run embed
 )
 
 engram_module_directory=$(sh scripts/engram-source.sh go "$engram_version")

@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 )
 
-// Directory is separate from both the service and the Electron profile.
-// In particular, do not open or migrate the previous credential store.
+// Directory contains native UI preferences and retained Linux helpers.
 func Directory() string {
 	dir, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(dir) {

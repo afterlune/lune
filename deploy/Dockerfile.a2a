@@ -1,10 +1,10 @@
 FROM node:22.12-alpine AS web-build
 
 WORKDIR /src
-COPY desktop/package.json desktop/package-lock.json ./desktop/
-RUN cd desktop && npm ci --ignore-scripts
-COPY desktop ./desktop
-RUN cd desktop && npm run build:web && node scripts/embed-web.mjs
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci --ignore-scripts
+COPY web ./web
+RUN cd web && npm run embed
 
 FROM golang:1.27.5-bookworm AS build
 

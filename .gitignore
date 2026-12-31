@@ -10,14 +10,13 @@
 /agent.log
 /sessions.db
 /bin/
-/desktop/node_modules/
-/desktop/dist/
-/desktop/out/
-/desktop/out-electron/
-/desktop/release/
-/desktop/resources/bin/
+/*/node_modules/
+/*/dist/
+/*/out/
+/*/resources/bin/
 /go.pinned.mod
 /go.pinned.sum
 /diag
 
 /app/internal/app/webdist/
+/native/build/

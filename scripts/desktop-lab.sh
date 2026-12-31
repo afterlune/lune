@@ -5,7 +5,7 @@ set -euo pipefail
 if (( $# < 3 )); then echo "usage: $0 DRIVER TEST_BUNDLE PROGRAM [args...]" >&2; exit 2; fi
 mode=mcp
 case "$1" in
-  --ui|--check) mode=$1; shift ;;
+  --check) mode=$1; shift ;;
 esac
 driver=$(realpath -e "$1")
 bundle=$(realpath -e "$2")
@@ -22,7 +22,6 @@ exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind "$driver" /driver --ro-bind "$bundle" /app --chdir /app \
   xvfb-run -s "-screen 0 1280x900x24 -extension GLX" -a dbus-run-session -- bash -ec '
     mode=$1; shift
-    if [[ $mode == --ui ]]; then exec /driver scripts/eval-ui.mjs electron >&3; fi
     # Start the private accessibility registry before GTK connects. A mapped
     # X11 window alone does not mean the driver can see its widgets.
     address=$(dbus-send --session --print-reply=literal --dest=org.a11y.Bus /org/a11y/bus org.a11y.Bus.GetAddress)

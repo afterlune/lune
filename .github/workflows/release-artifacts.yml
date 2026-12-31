@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 22.12.0
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: Build pinned release artifacts
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -65,3 +65,7 @@ jobs:
           path: bin/release
       - name: Verify installer and run Lune from the installed directory
         run: ${{ matrix.python }} scripts/smoke-installers.py bin/release
+
+  desktop:
+    needs: artifacts
+    uses: ./.github/workflows/desktop-native.yml
