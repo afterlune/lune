@@ -327,7 +327,9 @@ func (c *Core) normalizeSessionModelSettingsWithCatalog(models *modelruntime.Pro
 	return settings, nil
 }
 
-func (c *Core) normalizeSessionSettings(settings SessionSettings) (SessionSettings, error) {
+// ResolveSessionSettings validates a draft against the current catalog and
+// host defaults without allocating a session or starting a task.
+func (c *Core) ResolveSessionSettings(settings SessionSettings) (SessionSettings, error) {
 	snap := c.currentConfig()
 	return c.normalizeSessionSettingsWithSnapshot(snap, settings)
 }

@@ -504,7 +504,7 @@ func (c *Core) admissionSession(ctx context.Context, id string, req TurnRequest,
 	var source Session
 	var err error
 	if opts.draft != nil {
-		source.Settings, err = c.normalizeSessionSettings(*opts.draft)
+		source.Settings, err = c.ResolveSessionSettings(*opts.draft)
 	} else {
 		source, err = c.sessionHeader(ctx, id)
 	}

@@ -18,6 +18,20 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Draft saved":                    "草稿已保存",
+	"Core capabilities":              "服务能力",
+	"Unexpected command response":    "命令回执不匹配",
+	"Captured output is incomplete.": "捕获的输出不完整。",
+	"Previous":                       "上一页",
+	"Follow":                         "跟随",
+
+	"Enter a JSON object.":                                                  "请输入 JSON 对象。",
+	"Use the MCP server editor for server settings.":                        "请在 MCP 服务编辑器中修改服务配置。",
+	"Enter API keys in the provider editor.":                                "请在服务商编辑器里输入 API 密钥。",
+	"Use the provider editor to change endpoints with pending credentials.": "存在尚未保存的凭据，请在服务商编辑器里修改地址。",
+	"Advanced JSON editor":                                                  "高级 JSON 编辑器",
+	"Keys and MCP servers are managed in their own forms.":                  "密钥和 MCP 服务由各自的表单管理。",
+	"Save JSON": "保存 JSON",
 	"Check the selected workspace and model configuration.": "请检查工作区和模型配置。",
 	"Use global shortcut": "启用全局快捷键",
 	"Activity view":       "任务活动",

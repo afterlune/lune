@@ -369,6 +369,16 @@ func TestInteractiveWorkspacePreference(t *testing.T) {
 	defer server.Close()
 	rpc := dialTestRPC(t, server.URL, "fixture", server.Certificate())
 	defer rpc.close()
+	var preview sessionSummary
+	decodeResult(t, rpc.call(t, "session.defaults", map[string]any{}), &preview)
+	if preview.ID != "" || preview.Settings.ModelProfile != "other" || preview.Settings.ReasoningEffort != "low" || stringValue(preview.Settings.PermissionMode) != "read-only" {
+		t.Fatal("draft inherited incorrect settings or access")
+	}
+	var noSessions []sessionSummary
+	decodeResult(t, rpc.call(t, "session.list", map[string]any{}), &noSessions)
+	if len(noSessions) != 0 {
+		t.Fatal("preview created a session")
+	}
 	var plain, draft sessionSummary
 	decodeResult(t, rpc.call(t, "session.create", map[string]any{}), &plain)
 	decodeResult(t, rpc.call(t, "session.create", map[string]any{"interactive": true}), &draft)

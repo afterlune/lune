@@ -155,23 +155,8 @@ func (w *Window) readMCP(name, method string, p client.Params) {
 			return "", err
 		}
 		if method == "mcp.getPrompt" {
-			var out struct {
-				Input       []struct{ Content json.RawMessage }
-				Description string
-			}
-			if json.Unmarshal(raw, &out) == nil {
-				var messages []string
-				for _, msg := range out.Input {
-					if text := content(msg.Content); text != "" {
-						messages = append(messages, text)
-					}
-				}
-				if len(messages) > 0 {
-					return strings.Join(messages, "\n\n"), nil
-				}
-				if out.Description != "" {
-					return out.Description, nil
-				}
+			if text := promptContent(raw); text != "" {
+				return text, nil
 			}
 		}
 		return pretty(raw), nil
@@ -190,4 +175,40 @@ func (w *Window) readMCP(name, method string, p client.Params) {
 			})
 		})
 	})
+}
+
+func promptContent(raw json.RawMessage) string {
+	var result struct {
+		Input       json.RawMessage
+		Description string
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return ""
+	}
+	if len(result.Input) > 0 && result.Input[0] == '"' {
+		return content(result.Input)
+	}
+	var items []struct{ Content json.RawMessage }
+	if json.Unmarshal(result.Input, &items) != nil {
+		var parts struct {
+			Text  string
+			Items []struct{ Content json.RawMessage }
+		}
+		if json.Unmarshal(result.Input, &parts) == nil {
+			if parts.Text != "" {
+				return parts.Text
+			}
+			items = parts.Items
+		}
+	}
+	var messages []string
+	for _, msg := range items {
+		if text := content(msg.Content); text != "" {
+			messages = append(messages, text)
+		}
+	}
+	if len(messages) > 0 {
+		return strings.Join(messages, "\n\n")
+	}
+	return result.Description
 }

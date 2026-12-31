@@ -18,13 +18,18 @@ var efforts = []string{"default", "none", "minimal", "low", "medium", "high", "x
 var recoveries = []string{"default", "safe", "auto", "persistent", "off"}
 
 type selection struct {
+	previewSeq  uint64
+	defaults    *ui.Signal[*client.Session]
 	models      *ui.Signal[[]client.Model]
 	permissions *ui.Signal[client.Permission]
 	draft       *ui.Signal[client.Params]
 }
 
 func newSelection() selection {
-	return selection{ui.NewSignalFunc[[]client.Model](nil, nil), ui.NewSignalFunc(client.Permission{}, nil), ui.NewSignalFunc[client.Params](nil, nil)}
+	return selection{
+		defaults: ui.NewSignal[*client.Session](nil), models: ui.NewSignalFunc[[]client.Model](nil, nil),
+		permissions: ui.NewSignalFunc(client.Permission{}, nil), draft: ui.NewSignalFunc[client.Params](nil, nil),
+	}
 }
 func (w *Window) loadModels() {
 	request(w, w.link, func(ctx context.Context, c *client.Client) ([]client.Model, error) {
@@ -39,9 +44,51 @@ func (w *Window) loadModels() {
 	}, func(p client.Permission) { w.selection.permissions.Set(p) })
 }
 
+func (w *Window) previewSettings(p client.Params, editing bool) {
+	c, ctx := w.peer, w.session
+	if c == nil || ctx == nil || w.selected.Peek() != "" {
+		return
+	}
+	if !slices.Contains(c.Hello.Capabilities, "session.defaults") {
+		w.selection.draft.Set(p)
+		return
+	}
+	// Loading a draft is an observation. Only a user-requested change
+	// blocks admission until the service has validated the new settings.
+	w.selection.previewSeq++
+	seq := w.selection.previewSeq
+	if editing {
+		w.task.busy.Set(true)
+	}
+	go func() {
+		var result client.Session
+		err := c.Call(ctx, "session.defaults", client.Params{"settings": p}, &result)
+		w.post(ctx, func() {
+			if seq != w.selection.previewSeq {
+				return
+			}
+			if editing {
+				w.task.busy.Set(false)
+			}
+			if err != nil {
+				w.notice.Set(err.Error())
+				return
+			}
+			w.selection.draft.Set(p)
+			w.selection.defaults.Set(&result)
+			if result.Notice != "" {
+				w.notice.Set(result.Notice)
+			}
+		})
+	}()
+}
+
 func (w *Window) settings() client.SessionSettings {
 	if v := w.view.Get(); v != nil {
 		return v.Session.Settings
+	}
+	if defaults := w.selection.defaults.Get(); defaults != nil {
+		return defaults.Settings
 	}
 	p := w.selection.draft.Get()
 	var out client.SessionSettings
@@ -53,17 +100,20 @@ func (w *Window) settings() client.SessionSettings {
 }
 
 func (w *Window) modelLabel() string {
+	var roles *client.Roles
 	if v := w.view.Get(); v != nil {
-		task := v.State.Task
-		if task.Model != "" {
+		if task := v.State.Task; task.Model != "" {
 			return task.Model
 		}
-		if r := v.Session.Roles; r != nil {
-			if w.task.plan.Get() {
-				return r.Planning.Profile
-			}
-			return r.Execution.Profile
+		roles = v.Session.Roles
+	} else if preview := w.selection.defaults.Get(); preview != nil {
+		roles = preview.Roles
+	}
+	if roles != nil {
+		if w.task.plan.Get() {
+			return roles.Planning.Profile
 		}
+		return roles.Execution.Profile
 	}
 	if name := w.settings().ModelProfile; name != "" {
 		return name
@@ -133,7 +183,7 @@ func (w *Window) setOptions(changes client.Params) {
 		p := client.Params{}
 		maps.Copy(p, w.selection.draft.Peek())
 		maps.Copy(p, changes)
-		w.selection.draft.Set(p)
+		w.previewSettings(p, true)
 		return
 	}
 	local := !w.remote.Peek()
@@ -344,6 +394,13 @@ func (w *Window) usage() {
 						usageLine(id, session.AgentUsage[id])
 					}
 					ui.Divider()
+					if w.peer != nil {
+						w.fold(tr("Core capabilities"), func() {
+							if w.peer != nil {
+								ui.Text(strings.Join(w.peer.Hello.Capabilities, "  ·  ")).Selectable().Style(muted)
+							}
+						})
+					}
 					ui.Text(tr("Recent requests")).Style(strong)
 					for _, r := range slices.Backward(session.UsageRequests) {
 						ui.Text(fmt.Sprintf(tr("%s · %s / %s · %s · %d in · %d cached · %d out"), r.Purpose, r.Provider, r.Model, r.Effort, r.Usage.Input, r.Usage.InputDetails.Cached, r.Usage.Output)).Selectable().Style(muted)
@@ -366,4 +423,27 @@ func usageLine(label string, u client.Usage) {
 		cache += fmt.Sprintf(tr("  ·  %d unconfirmed"), u.Unconfirmed)
 	}
 	ui.Text(cache).Style(muted)
+}
+
+func (w *Window) selectionLabel() string {
+	cfg := w.settings()
+	effort := cfg.ReasoningEffort
+	if v := w.view.Get(); v != nil && v.State.Task.Model != "" {
+		effort = v.State.Task.ReasoningEffort
+	}
+	label := w.modelLabel()
+	if effort != "" {
+		label += " · " + effort
+	}
+	return label
+}
+func (w *Window) permissionLabel() string {
+	mode := w.settings().PermissionMode
+	if mode == "" {
+		mode = w.selection.permissions.Get().Mode
+	}
+	if mode == "" {
+		return tr("Permissions")
+	}
+	return tr(mode)
 }

@@ -61,6 +61,7 @@ func (w *Window) leave() {
 	w.input.Set("")
 	w.files.Set(nil)
 	w.selection.draft.Set(nil)
+	w.selection.defaults.Set(nil)
 	w.selection.models.Set(nil)
 	w.selection.permissions.Set(client.Permission{})
 	w.receipts.Set(nil)
@@ -236,6 +237,8 @@ func (w *Window) resumeSelection() {
 	id := w.selected.Peek()
 	w.subscription = nil
 	if id == "" {
+		w.selection.defaults.Set(nil)
+		w.previewSettings(w.selection.draft.Peek(), false)
 		w.ready.Set(true)
 		w.status.Set("Connected")
 		return
@@ -267,6 +270,9 @@ func (w *Window) receive(u client.Update) {
 		switch e.Kind {
 		case "config_reloaded":
 			w.loadModels()
+			if w.selected.Peek() == "" {
+				w.previewSettings(w.selection.draft.Peek(), false)
+			}
 			w.subscription.Refresh()
 		case "model_stream":
 			w.delta(e)

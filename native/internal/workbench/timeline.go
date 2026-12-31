@@ -40,6 +40,7 @@ func (w *Window) renderRow(m *message) {
 	switch m.role {
 	case "user":
 		ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
+			iconButton(tr("Copy message"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(24), s.Height(24))
 			iconButton(tr("Edit and resend"), editIcon, func() { w.edit(m) }).Disabled(func() bool { return !w.canSubmit() || w.busy() }).Style(muted)
 			ui.Column().Style(s.MinWidth(0), s.MaxWidth(620), s.Background(tint), s.Padding(11, 15), s.Radius(14), s.Gap(6)).Children(func() {
 				if m.text.Peek() != "" {

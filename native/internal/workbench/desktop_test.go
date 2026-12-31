@@ -104,6 +104,7 @@ func TestSessionChoicesAndBudgetProjection(t *testing.T) {
 	if w.selected.Peek() != "" {
 		t.Fatal("options created a source")
 	}
+	waitUI(t, w, tt, w.canSubmit)
 	w.input.Set("Check actual model")
 	w.send()
 	waitUI(t, w, tt, func() bool {
@@ -118,6 +119,10 @@ func TestSessionChoicesAndBudgetProjection(t *testing.T) {
 		t.Fatalf("model usage unavailable %+v", r)
 	}
 	w.newSession()
+	waitUI(t, w, tt, func() bool { return w.canSubmit() && w.selection.defaults.Peek() != nil })
+	if w.selected.Peek() != "" || w.selectionLabel() != "fixture · low" || w.settings().PermissionMode == "read-only" {
+		t.Fatal("draft preview differs from effective defaults")
+	}
 	w.input.Set("Fresh session")
 	w.send()
 	waitUI(t, w, tt, func() bool {

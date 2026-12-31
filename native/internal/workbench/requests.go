@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/afterlune/lune/native/internal/client"
 	s "github.com/egoist/mygo/style"
@@ -37,7 +38,7 @@ func (w *Window) pending(v *client.View) []requestCard {
 			add("tool/"+t.InvocationID, tr("Verify tool result · ")+t.Tool, func() { w.toolRecovery(t) })
 		case p.UserQuestion != nil:
 			q := p.UserQuestion
-			add("question/"+q.ExecutionID+"/"+q.InvocationID+"/"+q.CallID, tr("Lune has a question"), func() { w.question(q) })
+			add("question/"+q.ExecutionID+"/"+q.RunID+"/"+q.InvocationID+"/"+q.CallID, tr("Lune has a question"), func() { w.question(q) })
 		case p.ExternalWait != nil:
 			wait := p.ExternalWait
 			add("wait/"+wait.ID, tr("Waiting · ")+wait.Tool, func() { w.external(wait) })
@@ -236,7 +237,41 @@ func (w *Window) question(q *client.QuestionRequest) {
 		}
 		return out
 	}
+	// Coalesce edits without touching the suspended call. An explicit
+	// submit always uses the full wait identity, independently of the draft.
+	status := ui.NewSignal("")
+	if w.peer != nil && slices.Contains(w.peer.Hello.Capabilities, "question.draft") {
+		shown := w.dialog.Peek()
+		ui.WatchFunc(func() []string {
+			out := make([]string, len(fields))
+			for i, field := range fields {
+				out[i] = field.Get()
+			}
+			return out
+		}, func(_, prev []string) {
+			if prev == nil {
+				return
+			}
+			status.Set("")
+			var cancel func()
+			var attempt func()
+			attempt = func() {
+				if w.dialog.Peek() != shown || !w.ready.Peek() {
+					return
+				}
+				if w.blocked() {
+					cancel = w.ui.After(400*time.Millisecond, attempt)
+					return
+				}
+				status.Set(tr("Saving…"))
+				w.act("question.saveDraft", client.Params{"wait": q.Wait(), "draft": draft()}, func() { status.Set(tr("Draft saved")) })
+			}
+			cancel = w.ui.After(400*time.Millisecond, attempt)
+			ui.OnCleanup(func() { cancel() })
+		}, slices.Equal)
+	}
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+		ui.Text(status).Style(muted, s.Grow(1))
 		ui.Button(tr("Save draft")).Disabled(w.blocked).OnClick(func() {
 			w.resolve("question.saveDraft", client.Params{"wait": q.Wait(), "draft": draft()})
 		})

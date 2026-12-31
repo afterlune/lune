@@ -273,7 +273,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		caps := []string{
-			"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
+			"session.defaults", "session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 			"turn.cancelQueued", "turn.cancelWaiting", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
 			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
 			"goal.manage", "question.draft", "command.control", "turn.pause", "command.resolve", "command.stopMatching", "mcp.inspect", "workspace.files",
@@ -292,6 +292,34 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"permissionMode":  string(c.server.initialPermissionMode),
 			"capabilities":    caps,
 		}, nil
+	case "session.defaults":
+		var params struct {
+			Settings *settingsChange `json:"settings"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		draft := core.SessionSettings{PermissionMode: string(c.server.initialPermissionMode)}
+		notice, err := c.applyPreferences(&draft, true)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		if p := params.Settings; p != nil {
+			if optErr := c.checkSettings(p); optErr != nil {
+				return nil, optErr
+			}
+			if err := p.apply(&draft); err != nil {
+				return nil, applicationError(err)
+			}
+		}
+		resolved, err := c.server.core.ResolveSessionSettings(draft)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		summary := summarizeSession(core.Session{Settings: resolved})
+		return map[string]any{"settings": summary.Settings, "roles": summary.Roles, "notice": notice,
+			"recoveryDefault": c.server.core.RecoveryMode(resolved),
+			"recoverySource":  c.server.core.RecoverySource(resolved)}, nil
 	case "session.create":
 		var params struct {
 			History         json.RawMessage `json:"history"`
@@ -388,13 +416,8 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if patch == nil || params.RememberModel && patch.ModelProfile == nil || params.RememberEffort && patch.ReasoningEffort == nil {
 			return nil, &rpcError{Code: -32602, Message: "missing settings change"}
 		}
-		if patch.PermissionMode != nil {
-			mode, err := c.server.checkedPermissionMode(*patch.PermissionMode, c.server.maxPermissionMode)
-			if err != nil {
-				return nil, err
-			}
-			value := string(mode)
-			patch.PermissionMode = &value
+		if err := c.checkSettings(patch); err != nil {
+			return nil, err
 		}
 		saved, err := c.server.core.ModifySessionSettings(c.ctx, params.SessionID, patch.apply)
 		if err != nil {
@@ -947,4 +970,17 @@ func (c *connection) applyPreferences(draft *core.SessionSettings, interactive b
 		}
 	}
 	return notice, nil
+}
+
+func (c *connection) checkSettings(patch *settingsChange) *rpcError {
+	if patch.PermissionMode == nil {
+		return nil
+	}
+	mode, err := c.server.checkedPermissionMode(*patch.PermissionMode, c.server.maxPermissionMode)
+	if err != nil {
+		return err
+	}
+	value := string(mode)
+	patch.PermissionMode = &value
+	return nil
 }

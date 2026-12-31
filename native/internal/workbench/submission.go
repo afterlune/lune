@@ -361,7 +361,10 @@ func (w *Window) composer() {
 				iconButton(tr("Attach screenshot"), cameraIcon, w.screenshot)
 				ui.Button(tr("Plan")).Style(flat, s.When(w.task.plan, s.Background(tint), s.TextColor(accent))).OnClick(func() { w.task.plan.Set(!w.task.plan.Peek()) })
 				ui.Button("").Label(tr("Model and permissions")).Menu(w.sessionOptions).Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Padding(5, 3)).Children(func() {
-					ui.Text(w.modelLabel).Style(muted, ellipsis).Tooltip(w.modelLabel)
+					ui.Text(w.selectionLabel).Style(muted, ellipsis).Tooltip(w.selectionLabel)
+				})
+				ui.Show(func() bool { return w.size.Get().Width >= 960 && w.panel.Get() == "" && !w.desktop.quick.Get() }, func() {
+					ui.Button(w.permissionLabel).Menu(w.permissionMenu).Style(flat, muted, s.TextColor(accent))
 				})
 				ui.Show(func() bool { return w.status.Get() == "Disconnected" }, func() {
 					ui.Button(tr("Reconnect")).OnClick(func() {

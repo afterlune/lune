@@ -34,7 +34,7 @@ func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMe
 	c.sessionOps.Add(1)
 	c.mu.Unlock()
 	defer c.sessionOps.Done()
-	settings, err := c.normalizeSessionSettings(settings)
+	settings, err := c.ResolveSessionSettings(settings)
 	if err != nil {
 		return Session{}, err
 	}

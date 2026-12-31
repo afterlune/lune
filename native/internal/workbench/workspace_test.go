@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -202,5 +203,61 @@ func TestMentionAndCommandIdentity(t *testing.T) {
 	old := client.Command{ID: "one", Status: "exited"}
 	if mergeCommand(old, client.Command{ID: "one", Status: "running"}).Active() {
 		t.Fatal("stale list resurrected process")
+	}
+}
+
+func TestManualLogPagingAndFollowing(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux command fixture")
+	}
+	var step atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(step.Add(1))
+		if n == 1 {
+			toolReply(w, n, "command", client.Params{"command": "awk 'BEGIN { for(i=1; i<=1600; i++) printf \"%064d\\n\",i }'"})
+			return
+		}
+		messageReply(w, n, "Done")
+	}))
+	t.Cleanup(server.Close)
+	svc := testservice.Start(t, server.URL)
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.input.Set("Show a long output log")
+	w.send()
+	waitUI(t, w, tt, func() bool { return w.view.Peek() != nil && w.view.Peek().LastResult.Status == "completed" })
+	w.openPanel("commands")
+	p := &w.processes
+	waitUI(t, w, tt, func() bool { return p.page.Peek() != nil })
+	page := p.page.Peek()
+	if page.Cursor <= 0 || page.End < 90000 || !p.following.Peek() {
+		t.Fatalf("missing tail %d–%d follow=%v", page.Cursor, page.End, p.following.Peek())
+	}
+	if err := tt.Click("Start"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return p.page.Peek().Cursor == 0 })
+	if p.following.Peek() {
+		t.Fatal("start should stop following")
+	}
+	if err := tt.Click("Next"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return p.page.Peek().Cursor > 0 })
+	if err := tt.Click("Previous"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return p.page.Peek().Cursor == 0 })
+	if err := tt.Click("Follow"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return p.page.Peek().Cursor > 0 && p.following.Peek() })
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 970, Y: 637}, 0, -120)
+	tt.Frame()
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	if p.following.Peek() {
+		t.Fatal("manual scrolling did not pause following")
 	}
 }

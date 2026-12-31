@@ -152,6 +152,7 @@ func (d *configEditor) open() {
 			ui.Button(tr("Runtime")).OnClick(d.runtime)
 			ui.Button(tr("MCP servers")).OnClick(d.mcp)
 			ui.Button(tr("Import…")).OnClick(d.importConfig)
+			ui.Button("JSON").OnClick(d.advanced)
 			if d.scope != "" {
 				ui.Button(tr("Reset workspace…")).OnClick(func() {
 					w.confirm(tr("Reset workspace settings"), tr("Remove the workspace overrides and use the shared defaults?"), tr("Reset"), func() { d.save(true) })

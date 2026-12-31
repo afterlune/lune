@@ -106,3 +106,27 @@ func TestProfileChoiceDoesNotChangePermissionDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvancedEditorDoesNotRevealOrRetargetPendingCredentials(t *testing.T) {
+	secret := rand.Text()
+	d := editorFor(nil, "", client.Config{})
+	d.providers["p"] = client.Params{"apiKey": secret, "protocol": "responses", "baseURL": "https://example.org"}
+	d.doc["mcpServers"] = client.Params{"fixture": client.Params{"env": client.Params{"TEST": secret}}}
+	public := d.publicDocument()
+	b, _ := json.Marshal(public)
+	if bytes.Contains(b, []byte(secret)) {
+		t.Fatal("private value exposed to the text editor")
+	}
+	if err := d.editDocument(string(b)); err != nil {
+		t.Fatal(err)
+	}
+	provider := object(object(object(d.doc, "models"), "providers"), "p")
+	if provider["apiKey"] != secret || d.doc["mcpServers"] == nil {
+		t.Fatal("pending private settings lost")
+	}
+	object(object(object(public, "models"), "providers"), "p")["baseURL"] = "https://example.net"
+	b, _ = json.Marshal(public)
+	if err := d.editDocument(string(b)); err == nil {
+		t.Fatal("endpoint changed under a pending key")
+	}
+}

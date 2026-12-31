@@ -19,6 +19,7 @@ type Directory struct {
 
 type Command struct {
 	ID, Status  string
+	SessionID   string `json:"session_id"`
 	Text        string `json:"command_text"`
 	AgentID     string `json:"agent_id"`
 	ExecutionID string `json:"execution_id"`

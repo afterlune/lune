@@ -111,14 +111,16 @@ func TestDesktopApprovalQuestionAndReconnect(t *testing.T) {
 	})
 	click("Respond")
 	click("cobalt")
-	click("Save draft")
+	tt.Advance(500 * time.Millisecond)
 	waitUI(t, w, tt, func() bool {
 		v := w.view.Peek()
 		return len(v.Pending) == 1 && v.Pending[0].UserQuestion != nil && v.Pending[0].UserQuestion.Draft != nil
 	})
-	if calls.Load() != 2 {
-		t.Fatal("draft resumed the task")
+	if calls.Load() != 2 || w.dialog.Peek() == nil {
+		t.Fatal("auto-save resumed the task or closed its form")
 	}
+	click("Save draft")
+	waitUI(t, w, tt, func() bool { return w.dialog.Peek() == nil })
 	before := w.peer
 	before.Close()
 	waitUI(t, w, tt, func() bool { return w.peer != nil && w.peer != before && w.ready.Peek() })
