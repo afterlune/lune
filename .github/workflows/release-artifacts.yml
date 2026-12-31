@@ -12,7 +12,11 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
   artifacts:
+    needs: desktop
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +39,20 @@ jobs:
         run: bash scripts/test-consumer.sh
       - name: Include upgrade instructions in release summary
         run: cat scripts/UPGRADE.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect tested desktop installers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: lune-desktop-*
+          merge-multiple: true
+          path: bin/desktop-installers
+      - name: Verify and include desktop packages
+        working-directory: bin/desktop-installers
+        run: |
+          for target in linux-amd64 windows-amd64 darwin-arm64; do
+            sha256sum --check "SHA256SUMS.$target"
+            cat "SHA256SUMS.$target" >> ../release/SHA256SUMS
+          done
+          cp -- *.deb *.AppImage *-setup-*.exe *.dmg ../release/
       - name: Verify checksums
         working-directory: bin/release
         run: sha256sum --check SHA256SUMS

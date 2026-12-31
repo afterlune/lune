@@ -4,6 +4,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -67,4 +68,5 @@ jobs:
             bin/desktop/${{ matrix.target }}/*.deb
             bin/desktop/${{ matrix.target }}/*-setup-*.exe
             bin/desktop/${{ matrix.target }}/*.dmg
+            bin/desktop/${{ matrix.target }}/SHA256SUMS.*
           if-no-files-found: error

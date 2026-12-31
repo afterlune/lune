@@ -112,9 +112,16 @@ def inspect(out, target, mygo):
             raise RuntimeError("Unexpected terminal library digest")
     installers = {"linux": ["*.deb", "*.AppImage"], "windows": ["*-setup-*.exe"],
                   "darwin": ["*.dmg"] if sys.platform == "darwin" else []}
+    sums = []
     for pattern in installers[system]:
-        if len(list(out.glob(pattern))) != 1:
+        paths = list(out.glob(pattern))
+        if len(paths) != 1:
             raise RuntimeError(f"Expected one {pattern} for {target}")
+        with paths[0].open("rb") as package:
+            digest = hashlib.file_digest(package, "sha256").hexdigest()
+        sums.append(f"{digest}  {paths[0].name}\n")
+    if sums:
+        (out / f"SHA256SUMS.{target}").write_text("".join(sums), encoding="utf-8", newline="\n")
     return assets / "bin", matches[0]
 
 
