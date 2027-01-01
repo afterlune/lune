@@ -223,7 +223,7 @@ The subscription acknowledgement arrives before the first event for that
 subscription. Store the latest durable cursor separately for each session.
 On WSS reconnect, call `runtime.hello` before restoring a subscription.
 `workspaceKey` names the logical workspace for receipts. `workspaceBinding`
-identifies its current filesystem binding. Both are opaque and neither grants
+identifies its current filesystem binding. Both are required, opaque and neither grants
 access. A change to either stops automatic reattachment until the user opens
 the target again. For an unchanged target, subscribe from the saved cursor
 and refresh state and pending requests after the replay marker.

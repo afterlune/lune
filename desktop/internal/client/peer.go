@@ -200,7 +200,7 @@ func connect(ctx context.Context, w wire, version string) (*Client, error) {
 		c.Close()
 		return nil, err
 	}
-	if c.Hello.ProtocolVersion != "1" || c.Hello.WorkspaceKey == "" {
+	if c.Hello.ProtocolVersion != "1" || c.Hello.WorkspaceKey == "" || c.Hello.WorkspaceBinding == "" {
 		c.Close()
 		return nil, errors.New("unsupported Lune runtime")
 	}

@@ -767,11 +767,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       const identity = JSON.stringify([hello.workspaceKey, hello.workspaceBinding])
       const changed = remoteWorkspace.current !== '' && remoteWorkspace.current !== identity
-      if (retry && changed) {
+      if (typeof hello.workspaceKey !== 'string' || !hello.workspaceKey ||
+          typeof hello.workspaceBinding !== 'string' || !hello.workspaceBinding || (retry && changed)) {
         autoReconnect.current = false
         throw new Error(translateRef.current('Workspace identity changed. Reopen the workspace before continuing.'))
       }
-      const pendingScope = hello.capabilities?.includes('turn.lookupSubmission') ? await recoveryScope(options, hello.workspaceKey ?? '') : ''
+      const pendingScope = hello.capabilities?.includes('turn.lookupSubmission') ? await recoveryScope(options, hello.workspaceKey) : ''
       if (superseded()) {
         await candidate.close()
         return

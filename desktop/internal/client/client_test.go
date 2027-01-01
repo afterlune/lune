@@ -88,7 +88,7 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 		}
 	}
 	token := rand.Text()
-	var attempts atomic.Int32
+	var attempts, greetings atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/runtime" || r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(401)
@@ -122,7 +122,11 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 			response := func(v any) { send(Params{"jsonrpc": "2.0", "id": req.ID, "result": v}) }
 			switch req.Method {
 			case "runtime.hello":
-				response(Params{"protocolVersion": "1", "workspaceKey": "scope"})
+				hello := Params{"protocolVersion": "1", "workspaceKey": "scope"}
+				if greetings.Add(1) > 1 {
+					hello["workspaceBinding"] = "current"
+				}
+				response(hello)
 			case "runtime.subscribe":
 				switch attempts.Add(1) {
 				case 1:
@@ -159,6 +163,10 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 	addr := "wss" + strings.TrimPrefix(server.URL, "https")
 	if _, err := dialRemote(ctx, server.Client().Transport, addr, "", "test"); err == nil {
 		t.Fatal("empty credentials")
+	}
+	if unbound, err := dialRemote(ctx, server.Client().Transport, addr, token, "test"); err == nil {
+		unbound.Close()
+		t.Fatal("missing workspace binding accepted")
 	}
 	c, err := dialRemote(ctx, server.Client().Transport, addr, token, "test")
 	if err != nil {
