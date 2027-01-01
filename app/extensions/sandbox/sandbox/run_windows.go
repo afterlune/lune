@@ -88,13 +88,23 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 			}
 		}
 	}()
+	// Toolchain directories are also listed as read grants by the host.
+	// Installing the same inheritable ACE twice walks the entire tree twice.
+	granted := map[publictool.PathGrant]bool{}
 	grant := func(path string, access publictool.PathAccess, required bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		resolved, resolveErr := filepath.EvalSymlinks(path)
 		if resolveErr != nil {
 			if !required && errors.Is(resolveErr, os.ErrNotExist) {
 				return nil
 			}
 			return fmt.Errorf("resolve AppContainer path %q: %w", path, resolveErr)
+		}
+		key := publictool.PathGrant{Path: resolved, Access: access}
+		if granted[key] {
+			return nil
 		}
 		readWrite := access == publictool.PathReadWrite
 		restore, grantErr := grantAppContainerPath(resolved, containerSID, readWrite)
@@ -110,6 +120,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 			}
 			return grantErr
 		}
+		granted[key] = true
 		revert = append(revert, restore)
 		return nil
 	}
