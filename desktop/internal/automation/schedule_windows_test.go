@@ -2,10 +2,13 @@ package automation
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -189,4 +192,111 @@ func TestClockOwnership(t *testing.T) {
 		t.Fatal("failed to take over released lock", err)
 	}
 	next.Close()
+}
+
+func TestScheduledModelMatchesWorkspaceDiagnostic(t *testing.T) {
+	type endpoint struct {
+		server       *httptest.Server
+		lists, turns atomic.Int32
+	}
+	fixture := func(variable string) *endpoint {
+		secret := rand.Text()
+		t.Setenv(variable, secret)
+		e := new(endpoint)
+		e.server = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+secret {
+				t.Error("wrong credential at provider")
+				rw.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/models":
+				e.lists.Add(1)
+				fmt.Fprint(rw, `{"data":[{"id":"scheduled"}]}`)
+			case "/api/responses":
+				var req struct{ Model string }
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "scheduled" {
+					t.Error("unexpected model")
+				}
+				e.turns.Add(1)
+				rw.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(rw, "data: "+`{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"checked"}]}],"usage":{"input_tokens":3,"output_tokens":5}}}`+"\n\ndata: [DONE]\n\n")
+			default:
+				t.Error("unexpected request path")
+				http.NotFound(rw, r)
+			}
+		}))
+		t.Cleanup(e.server.Close)
+		return e
+	}
+	global, scoped := fixture("LUNE_TEST_GLOBAL_KEY"), fixture("LUNE_TEST_PROJECT_KEY")
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	ctx := svc.Context
+	save := func(scope string, e *endpoint, variable string) {
+		var cfg client.Config
+		if err := svc.Core.Request(ctx, "config/get", client.Params{"scope": scope}, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		models := client.Params{"providers": client.Params{"fixture": client.Params{"protocol": "responses", "baseURL": e.server.URL + "/api", "apiKeyEnv": variable}}}
+		if scope == "" {
+			models["profiles"] = client.Params{"default": client.Params{"provider": "fixture", "model": "interactive"}, "chosen": client.Params{"provider": "fixture", "model": "scheduled"}}
+			models["defaultProfile"] = "default"
+		}
+		if err := svc.Core.Request(ctx, "config/save", client.Params{"scope": scope, "revision": cfg.Revision, "document": client.Params{"models": models, "runtime": client.Params{}}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("", global, "LUNE_TEST_GLOBAL_KEY")
+	save(svc.Workspace, scoped, "LUNE_TEST_PROJECT_KEY")
+	var source map[string]string
+	if err := svc.Core.Request(ctx, "model/source", client.Params{"scope": svc.Workspace, "name": "chosen"}, &source); err != nil {
+		t.Fatal(err)
+	}
+	if source["model"] != "scheduled" || source["origin"] != scoped.server.URL || source["providerSource"] != "workspace" || source["profileSource"] != "shared" || source["credentialSource"] != "environment" {
+		t.Fatal("diagnostic mismatch")
+	}
+	for _, value := range source {
+		if strings.Contains(value, "/api") || strings.Contains(value, "LUNE_TEST_") {
+			t.Fatal("unsafe diagnostic")
+		}
+	}
+	for _, tc := range []struct {
+		scope string
+		e     *endpoint
+	}{{"", global}, {svc.Workspace, scoped}} {
+		var test client.TestResult
+		if err := svc.Core.Request(ctx, "providers/test", client.Params{"provider": "fixture", "scope": tc.scope}, &test); err != nil || !test.OK || tc.e.lists.Load() != 1 {
+			t.Fatal("connection test mismatch", err)
+		}
+	}
+	db, err := platform.OpenPrivate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := Store{Private: db}
+	identity, err := workspace.FilesystemIdentity(svc.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r := Rule{ID: "one", Name: "scheduled", Workspace: svc.Workspace, Identity: identity, Model: "chosen", Permission: "read-only", Prompt: "verify", Frequency: "once", Budget: 10000, Next: now, Enabled: true}
+	if err := store.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.Dispatch(ctx, svc.Core, "test", nil, now.Add(-time.Minute), now)
+	if err != nil || run.Execution == "" {
+		t.Fatal("schedule admission", err)
+	}
+	peer, err := client.DialLocal(ctx, svc.Core, svc.Workspace, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.Call(ctx, "turn.wait", client.Params{"sessionId": run.Session, "executionId": run.Execution}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if scoped.turns.Load() != 1 || global.turns.Load() != 0 {
+		t.Fatal("unexpected provider used by scheduler")
+	}
 }

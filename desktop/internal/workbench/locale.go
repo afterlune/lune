@@ -18,7 +18,22 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
-	"Task count unavailable":                         "任务数未知",
+	"Profile":                      "配置名",
+	"shared":                       "全局",
+	"settings":                     "共享设置",
+	"missing environment variable": "环境变量未设置",
+	"environment":                  "环境变量",
+	"account":                      "登录账号",
+	"model cache":                  "模型缓存",
+	"Catalog reachable · %d models · %d ms · inference not tested":        "模型目录可用 · %d 个模型 · %d 毫秒 · 尚未验证推理",
+	"Saved configuration · inspecting the source makes no model request.": "显示已保存的配置。查看来源不会请求模型。",
+	"Credential source": "凭据来源",
+	"Service origin":    "服务地址",
+	"Provider source":   "服务商来源",
+	"Profile source":    "配置来源",
+	"Model unavailable · check settings and sign-in": "模型不可用，请检查配置与登录状态",
+	"Model source":           "模型来源",
+	"Task count unavailable": "任务数未知",
 	"Task refresh failed · retry to update the list": "任务刷新失败，请重试以更新列表",
 	"Cannot read tasks for":                          "以下工作区的任务暂时无法读取",
 	"This task may have been accepted. Sending again after dismissal creates a separate submission.": "原任务可能已受理。忽略回执后再发送会创建新的提交，可能导致重复执行。",

@@ -65,18 +65,28 @@ func printModelSource(workspace, id string, w io.Writer) error {
 		return fmt.Errorf("open settings database: %w", err)
 	}
 	defer store.Close()
-	base, err := localBase(store, workspace, nil, true)
+	info, err := modelSource(context.Background(), store, modelauth.New(store), workspace, id)
 	if err != nil {
 		return err
 	}
-	catalog := newTerminalCatalog(store, modelauth.New(store), base.ProjectConfig)
-	project, _, err := catalog.project(context.Background(), nil)
+	return json.NewEncoder(w).Encode(info)
+}
+
+// Local diagnostics share the catalog used by the embedded runtime. Explicit
+// session and role selections take precedence over the remembered draft.
+func modelSource(ctx context.Context, store *settings.Store, accounts *modelauth.Manager, workspace, id string) (map[string]string, error) {
+	base, err := localBase(store, workspace, nil, true)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	catalog := newTerminalCatalog(store, accounts, base.ProjectConfig)
+	project, _, err := catalog.project(ctx, nil)
+	if err != nil {
+		return nil, err
 	}
 	last, err := store.LastSessionSettings(workspace)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var profiles []core.ModelOption
 	for key, p := range project.Models.Profiles {
@@ -103,7 +113,7 @@ func printModelSource(workspace, id string, w io.Writer) error {
 	}
 	profile, ok := project.Models.Profiles[id]
 	if !ok {
-		return errors.New("no matching model profile is configured")
+		return nil, errors.New("no matching model profile is configured")
 	}
 	provider, _ := settings.CatalogProvider(project.Models.Providers[profile.Provider])
 	source, configured := base.Sources.Providers[profile.Provider]
@@ -123,11 +133,11 @@ func printModelSource(workspace, id string, w io.Writer) error {
 	if source.Credential == "environment" && strings.TrimSpace(provider.APIKey) == "" {
 		source.Credential = "missing environment variable"
 	}
-	return json.NewEncoder(w).Encode(map[string]string{
+	return map[string]string{
 		"mode": mode, "reasoningEffort": settings.StoredEffort(effort), "projectDefault": project.Models.DefaultProfile, "workspacePreference": last.ModelProfile, "selection": selection, "notice": notice,
 		"profile": id, "profileSource": profileSource, "provider": profile.Provider, "providerSource": source.Scope,
 		"model": profile.Model, "protocol": provider.Protocol, "origin": origin, "credentialSource": source.Credential,
-	})
+	}, nil
 }
 
 func withTerminalAccounts(ctx context.Context, manager *modelauth.Manager, diagnostics io.Writer, project core.ProjectConfig) (core.ProjectConfig, bool, error) {

@@ -101,7 +101,7 @@ func (d *configEditor) provider(original string) {
 					w.task.errorText.Set(tr("Provider test failed · check the address and credentials"))
 					return
 				}
-				result.Set(fmt.Sprintf(tr("%d models · %d ms"), len(report.Models), report.DurationMs))
+				result.Set(fmt.Sprintf(tr("Catalog reachable · %d models · %d ms · inference not tested"), len(report.Models), report.DurationMs))
 			})
 		}()
 	}

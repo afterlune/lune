@@ -590,7 +590,7 @@ export function SettingsModal({
         throw new Error('Testing a draft requires provider test support.')
       }
       setProviderTestOK(true)
-      setProviderTestMessage(`${t('Connection successful')}: ${models.length} ${t('models in')} ${durationMs} ms`)
+      setProviderTestMessage(`${t('Catalog reachable · inference not tested')} · ${models.length} ${t('models in')} ${durationMs} ms`)
       setDiscoveredModels(models)
       const currentIds = new Set(draftModels.map((row) => row.model))
       setCheckedModelIds(new Set(models.filter((m) => currentIds.has(m.id)).map((m) => m.id)))

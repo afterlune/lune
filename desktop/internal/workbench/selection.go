@@ -99,11 +99,11 @@ func (w *Window) settings() client.SessionSettings {
 	return out
 }
 
-func (w *Window) modelLabel() string {
+func (w *Window) modelProfile() string {
 	var roles *client.Roles
 	if v := w.view.Get(); v != nil {
-		if task := v.State.Task; task.Model != "" {
-			return task.Model
+		if task := v.State.Task; task.ModelProfile != "" {
+			return task.ModelProfile
 		}
 		roles = v.Session.Roles
 	} else if preview := w.selection.defaults.Get(); preview != nil {
@@ -115,10 +115,65 @@ func (w *Window) modelLabel() string {
 		}
 		return roles.Execution.Profile
 	}
-	if name := w.settings().ModelProfile; name != "" {
+	return w.settings().ModelProfile
+}
+
+func (w *Window) modelLabel() string {
+	if v := w.view.Get(); v != nil && v.State.Task.Model != "" {
+		return v.State.Task.Model
+	}
+	if name := w.modelProfile(); name != "" {
 		return name
 	}
 	return tr("Default model")
+}
+
+func (w *Window) showModelSource() {
+	if w.peer.Local() == nil || w.bundle.Core == nil || w.session == nil {
+		return
+	}
+	dir, profile := w.target.dir, w.modelProfile()
+	w.show(tr("Model source"), 555, func() {
+		ctx, cancel := context.WithCancel(w.session)
+		ui.OnCleanup(cancel)
+		info := ui.NewSignalFunc[map[string]string](nil, nil)
+		ui.Text(dir).Style(muted, ellipsis).Tooltip(dir)
+		ui.Dynamic(func() {
+			row := info.Get()
+			if row == nil {
+				ui.Text(tr("Loading…")).Style(muted)
+				return
+			}
+			if len(row) == 0 {
+				ui.Text(tr("Model unavailable · check settings and sign-in")).Style(s.TextColor(danger))
+				return
+			}
+			for _, pair := range [][2]string{{"Profile", "profile"}, {"Profile source", "profileSource"}, {"Model", "model"}, {"Provider", "provider"}, {"Provider source", "providerSource"}, {"Protocol", "protocol"}, {"Service origin", "origin"}, {"Credential source", "credentialSource"}} {
+				label, value := pair[0], row[pair[1]]
+				if value == "" {
+					value = tr("Not recorded")
+				} else if strings.HasSuffix(pair[1], "Source") {
+					value = tr(value)
+				}
+				ui.Row().Style(s.Align(s.Center), s.Gap(14)).Children(func() {
+					ui.Text(tr(label)).Style(muted, s.Width(145))
+					ui.Text(value).Selectable().Style(strong, ellipsis, s.Grow(1)).TooltipTruncated()
+				})
+			}
+			ui.Text(tr("Saved configuration · inspecting the source makes no model request.")).Style(muted)
+		})
+		ui.Row().Style(s.Justify(s.End)).Children(func() { ui.Button(tr("Choose model")).OnClick(w.chooseModel) })
+		go func() {
+			var result map[string]string
+			err := w.bundle.Core.Request(ctx, "model/source", client.Params{"scope": dir, "name": profile}, &result)
+			w.post(ctx, func() {
+				if err != nil {
+					result = map[string]string{}
+				}
+				info.Set(result)
+			})
+		}()
+	})
 }
 
 func (w *Window) chooseModel() {
@@ -169,6 +224,9 @@ func (w *Window) chooseModel() {
 		}).RowStyle(s.Padding(2)).Style(s.Height(290))
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Button(tr("Default model")).OnClick(func() { w.setOption("modelProfile", "") })
+			if w.peer.Local() != nil {
+				ui.Button(tr("Model source")).OnClick(w.showModelSource)
+			}
 			ui.Spacer()
 			ui.Button(tr("Refresh")).OnClick(w.loadModels)
 		})

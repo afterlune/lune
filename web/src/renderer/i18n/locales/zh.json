@@ -164,7 +164,7 @@
   "Connecting…": "连接中…",
   "Connection name": "连接名称",
   "Connection settings": "连接设置",
-  "Connection successful": "连接成功",
+  "Catalog reachable · inference not tested": "模型目录可用 · 尚未验证推理",
   "Context": "状态",
   "Context & runtime": "上下文与运行态",
   "Context compaction": "上下文自动压缩",

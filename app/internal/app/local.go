@@ -172,6 +172,12 @@ func (h *LocalHost) Request(ctx context.Context, method string, params, out any)
 			}
 		}
 		result = spaces
+	case "model/source":
+		// Only an embedded application can inspect local account provenance.
+		if !filepath.IsAbs(input.Scope) {
+			return errors.New("local workspace required")
+		}
+		result, err = modelSource(ctx, w.store, w.accounts, input.Scope, input.Name)
 	case "config/get", "config/import", "config/save", "config/reset", "providers/models", "providers/test", "workspaces/active-session", "workspaces/permission", "close-workspace":
 		result, err = w.request(ctx, method, input)
 	default:

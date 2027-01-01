@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/testservice"
@@ -136,4 +138,26 @@ func TestAdvancedEditorDoesNotRevealOrRetargetPendingCredentials(t *testing.T) {
 	if err := d.editDocument(string(b)); err == nil {
 		t.Fatal("endpoint changed under a pending key")
 	}
+}
+
+func TestModelSourceDialogDoesNotContactProvider(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("inspecting a profile requested the provider") }))
+	t.Cleanup(server.Close)
+	privatePath := rand.Text()
+	svc := testservice.Start(t, server.URL+"/"+privatePath)
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, func() bool { return w.canSubmit() && w.selection.defaults.Peek() != nil })
+	w.chooseModel()
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click("Model source"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return slices.Contains(tt.Texts(), server.URL) })
+	text := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(text, privatePath) || !strings.Contains(text, "config.json") || !strings.Contains(text, "fixture") {
+		t.Fatal("incorrect or unsafe source fields")
+	}
+	w.selection.defaults.Set(&client.Session{Settings: client.SessionSettings{ModelProfile: "not-configured"}})
+	w.showModelSource()
+	waitUI(t, w, tt, func() bool { return slices.Contains(tt.Texts(), "Model unavailable · check settings and sign-in") })
 }
