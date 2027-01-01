@@ -17,7 +17,8 @@ import threading
 import time
 
 fixture = runpy.run_path(str(Path(__file__).with_name("smoke-lune.py")))
-verify_desktop_files = runpy.run_path(str(Path(__file__).with_name("build-desktop.py")))["verify_desktop_files"]
+builder = runpy.run_path(str(Path(__file__).with_name("build-desktop.py")))
+verify_desktop_files = builder["verify_desktop_files"]
 linux = sys.platform == "linux"
 windows = sys.platform == "win32"
 
@@ -123,6 +124,13 @@ def interact(gui, project, env):
         time.sleep(.05)
     else:
         raise RuntimeError("manual shell survived window closure")
+
+
+def check_linux_helpers(package):
+    for name in builder["HELPER_NAMES"]:
+        helper = package / "bin" / name
+        if helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK):
+            raise RuntimeError(f"Packaged helper is not executable: {helper}")
 
 
 def scenario(home, project, env, exe):
@@ -232,6 +240,7 @@ def main():
             deb, = out.glob("*.deb")
             subprocess.run(["dpkg-deb", "-x", deb, root / "deb"], check=True)
             extracted = root / "deb/opt/lune-desktop"
+            check_linux_helpers(extracted)
             resources = extracted
             packages = [extracted / "lune-desktop", image]
         elif windows:
@@ -262,6 +271,7 @@ def main():
                 env.update(APPIMAGE=str(path), APPDIR=str(root / "squashfs-root"))
                 subprocess.run([path, "--appimage-extract"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL)
                 verify_desktop_files(root / "squashfs-root")
+                check_linux_helpers(root / "squashfs-root")
                 path = root / "squashfs-root/AppRun"
             Model.run_after_close = linux and num == 1
             Model.requests = []

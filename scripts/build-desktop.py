@@ -20,6 +20,7 @@ HELPERS = [
     "./app/extensions/sandbox/cmd/lune-sandbox",
     "./app/cmd/lune-pty",
 ]
+HELPER_NAMES = [Path(p).name for p in HELPERS] + ["engram"]
 
 
 def go(*args, cwd=DESKTOP, env=None, capture=False):
@@ -99,7 +100,7 @@ def inspect(out, target, mygo):
         raise RuntimeError("Unexpected standalone Core in desktop package")
     verify_desktop_files(out)
     verify_executable(exe, target, True)
-    for name in [Path(p).name for p in HELPERS] + ["engram"]:
+    for name in HELPER_NAMES:
         verify_executable(assets / "bin" / (name + suffix), target)
     manifest = json.loads((mygo / "plugins/terminal/mygo-plugin.json").read_text())
     lib = manifest["libraries"][0]["files"][target]
@@ -132,6 +133,10 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "bin/desktop")
     parser.add_argument("--test", action="store_true", help="Run integration tests against the native host package")
     args = parser.parse_args()
+    # MyGo takes Linux helper modes from the staging filesystem. Windows
+    # reports 0644 for extensionless Go binaries, including lune-pty.
+    if os.name == "nt" and "linux-amd64" in args.targets:
+        parser.error("Build Linux packages on a POSIX filesystem (e.g. inside WSL) to preserve executable permissions.")
     env = dict(os.environ, GOWORK="off", CGO_ENABLED="0")
     for key in ["GOOS", "GOARCH", "GOFLAGS"]:
         env.pop(key, None)
