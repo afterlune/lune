@@ -148,7 +148,7 @@ func TestReviewDraftAndHandoff(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	waitUI(t, w, tt, func() bool {
-		return w.selected.Peek() == source && w.view.Peek() != nil && w.view.Peek().LastResult.Status == "completed" && w.view.Peek().LastResult.ExecutionID != original
+		return w.selected.Peek() == source && w.canSubmit() && w.view.Peek() != nil && w.view.Peek().LastResult.Status == "completed" && w.view.Peek().LastResult.ExecutionID != original
 	})
 	if calls.Load() != 4 {
 		t.Fatalf("unexpected requests %d", calls.Load())

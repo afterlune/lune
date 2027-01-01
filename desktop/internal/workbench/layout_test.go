@@ -13,6 +13,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestExplicitWorkspaceConnectsDuringFirstLayout(t *testing.T) {
+	dir := t.TempDir()
+	w := New(platform.Bundle{}, "test", dir)
+	defer w.Close()
+	initial := ""
+	tt := ui.NewTester(func() {
+		w.View()
+		initial = w.dir.Peek()
+	}, 1040, 700)
+	defer tt.Close()
+	if initial != dir || w.link == nil {
+		t.Fatal("first layout mounted the home screen")
+	}
+}
+
 func TestConversationVirtualizesAndKeepsComposition(t *testing.T) {
 	w := New(platform.Bundle{}, "test", "")
 	defer w.Close()

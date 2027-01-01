@@ -46,6 +46,11 @@ func (w *Window) View() {
 	if w.ui == nil {
 		w.ui = ui.Current()
 		w.ui.SetThemes(windowTheme(ui.LightTheme()), windowTheme(ui.DarkTheme()))
+		// Start connecting before the first layout. An explicit workspace
+		// never needs the home screen or its initial frame.
+		if w.initial != "" && w.life.Err() == nil {
+			w.open(w.initial)
+		}
 	}
 	w.ui.SetMenuPresentation(ui.PopoverMenus)
 	w.bindCommands()
@@ -84,12 +89,6 @@ func (w *Window) View() {
 	})
 	if w.initial == "" {
 		w.loadSpaces(true)
-	} else {
-		w.ui.Post(func() {
-			if w.life.Err() == nil {
-				w.open(w.initial)
-			}
-		})
 	}
 }
 
