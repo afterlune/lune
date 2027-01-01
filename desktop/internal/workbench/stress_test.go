@@ -3,13 +3,17 @@ package workbench
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/afterlune/lune/desktop/internal/testservice"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestDesktopStress(t *testing.T) {
@@ -32,6 +36,14 @@ func TestDesktopStress(t *testing.T) {
 			}
 		}
 		start := time.Now()
+		sample := func(n int) int {
+			runtime.GC()
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			g := runtime.NumGoroutine()
+			t.Logf("switches=%d live_heap_mib=%.2f goroutines=%d", n, float64(m.HeapAlloc)/(1<<20), g)
+			return g
+		}
 		var baseline int
 		until := start
 		if arg := os.Getenv("LUNE_DESKTOP_SOAK"); arg != "" {
@@ -48,11 +60,13 @@ func TestDesktopStress(t *testing.T) {
 			waitUI(t, w, tt, func() bool { return w.ready.Peek() && w.view.Peek() != nil && w.view.Peek().Session.ID == id })
 			n++
 			if n == 50 {
-				baseline = runtime.NumGoroutine()
+				baseline = sample(n)
+			} else if n%1000 == 0 {
+				sample(n)
 			}
 		}
 		time.Sleep(300 * time.Millisecond)
-		after := runtime.NumGoroutine()
+		after := sample(n)
 		t.Logf("session switches=%d duration=%s goroutines=%d -> %d", n, time.Since(start), baseline, after)
 		if after > baseline+12 {
 			t.Fatal("session workers retained")
@@ -115,6 +129,25 @@ func TestDesktopLargeWorkspace(t *testing.T) {
 			}
 		}
 	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=Fixture", "-c", "user.email=test@example.invalid"}, args...)...)
+		cmd.Dir = svc.Workspace
+		if err := cmd.Run(); err != nil {
+			t.Fatal(args[0], err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "dir199/499.txt")
+	git("commit", "-qm", "base")
+	git("switch", "-qc", "other")
+	if err := os.WriteFile(filepath.Join(svc.Workspace, "dir199", "499.txt"), []byte("updated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-qam", "edit")
+	git("switch", "-q", "main")
 	w, tt := testerWindow(t, svc)
 	waitUI(t, w, tt, w.canSubmit)
 	start := time.Now()
@@ -128,5 +161,68 @@ func TestDesktopLargeWorkspace(t *testing.T) {
 	}
 	t.Logf("bounded quick-open index=%s", time.Since(start))
 	w.previewFile("dir199/499.txt")
-	waitUI(t, w, tt, func() bool { return w.tree.document("dir199/499.txt") != nil })
+	waitUI(t, w, tt, func() bool {
+		return w.tree.document("dir199/499.txt") != nil && w.git.repo.Peek() != nil && !w.git.loading
+	})
+	if count := len(w.git.repo.Peek().Changes); count != 99999 {
+		t.Fatal("unexpected git change count", count)
+	}
+	start = time.Now()
+	git("switch", "-q", "other")
+	waitUI(t, w, tt, func() bool {
+		return w.git.repo.Peek() != nil && w.git.repo.Peek().Branch == "other" && w.tree.preview.Peek() != nil && w.tree.preview.Peek().Buffer.String() == "updated"
+	})
+	t.Logf("100k branch switch to visible refresh=%s", time.Since(start))
+}
+
+func TestDesktopInteractionLatency(t *testing.T) {
+	if os.Getenv("LUNE_DESKTOP_STRESS") != "1" {
+		t.Skip("opt-in interaction benchmark")
+	}
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set(t.TempDir())
+	w.draftKey = "bench"
+	rows := make([]*message, 10000)
+	for i := range rows {
+		id := fmt.Sprintf("message-%05d", i)
+		rows[i] = &message{key: id, role: "assistant", offset: i, text: ui.NewSignal(id), done: ui.NewSignal(true)}
+	}
+	w.rows.Set(rows)
+	tt := ui.NewTester(w.View, 1140, 760)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Focus("Message"); err != nil {
+		t.Fatal(err)
+	}
+	var typing, jumps []time.Duration
+	for i := range 24 {
+		start := time.Now()
+		tt.Type("字")
+		tt.Frame()
+		if tt.Image() == nil || len([]rune(w.input.Peek())) != i+1 {
+			t.Fatal("lost input")
+		}
+		typing = append(typing, time.Since(start))
+		key := rows[(i*7919)%len(rows)].key
+		start = time.Now()
+		w.showChat(key)
+		visible := false
+		for frames := 0; frames < 15; frames++ {
+			tt.Advance(17 * time.Millisecond)
+			tt.Frame()
+			if el := w.reading.mounted[key]; el.Valid() && el.Bounds().Y >= w.reading.list.Bounds().Y-1 && el.Bounds().Y < w.reading.list.Bounds().Y+w.reading.list.Bounds().H {
+				visible = true
+				break
+			}
+		}
+		if !visible || !slices.Contains(tt.Texts(), key) || tt.Image() == nil {
+			t.Fatal("turn not rendered", key)
+		}
+		jumps = append(jumps, time.Since(start))
+	}
+	for label, samples := range map[string][]time.Duration{"input": typing, "jump": jumps} {
+		slices.Sort(samples)
+		t.Logf("tester 10k %s frame median=%s p95=%s", label, samples[len(samples)/2], samples[(95*len(samples)-1)/100])
+	}
 }

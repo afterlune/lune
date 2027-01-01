@@ -193,8 +193,13 @@ func (w *Window) conversation() {
 	})
 }
 
+// MyGo caches joined styles by identity for the lifetime of the window.
+var suggestionStyle = s.Of(flat, s.Padding(0, 12), s.Height(32), s.Radius(16), s.Gap(6),
+	s.BorderWidth(.5), s.BorderColor(hairline), s.Background(canvas.Alpha(.8)),
+	s.TextColor(secondary), s.Hover(s.Background(subtle), s.BorderColor(line)))
+
 func (w *Window) suggestion(name, text string) {
-	ui.Button("").Label(name).Style(flat, s.Padding(0, 12), s.Height(32), s.Radius(16), s.Gap(6), s.BorderWidth(.5), s.BorderColor(hairline), s.Background(canvas.Alpha(.8)), s.TextColor(secondary), s.Hover(s.Background(subtle), s.BorderColor(line))).OnClick(func() {
+	ui.Button("").Label(name).Style(suggestionStyle).OnClick(func() {
 		field := w.composerInput
 		if field != nil && field.Valid() {
 			field.Focus()
