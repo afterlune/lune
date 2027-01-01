@@ -163,8 +163,14 @@ def main():
                             "-o", dest], cwd=stage, env=dict(env, GOFLAGS="-tags=mygo_nowebview"), check=True)
             helpers, ghostty = inspect(dest / target, target, mygo)
             if args.test:
-                go("test", "-tags=mygo_nowebview", "-count=1", "-timeout=120s", "./...",
-                   env=dict(env, LUNE_TEST_BIN=str(helpers), MYGO_GHOSTTY_VT=str(ghostty)))
+                # A second process observes the desktop's session through the TUI.
+                # Keep this test binary outside the shipped application.
+                tui = Path(work) / ("lune.exe" if os.name == "nt" else "lune")
+                go("build", "-trimpath", "-o", tui, "./app/cmd", cwd=ROOT,
+                   env=dict(env, GOWORK=str(ROOT / "go.work")))
+                go("test", "-tags=mygo_nowebview", "-count=1", "-timeout=165s", "./...",
+                   env=dict(env, LUNE_TEST_BIN=str(helpers), LUNE_TEST_CLI=str(tui),
+                            MYGO_GHOSTTY_VT=str(ghostty)))
 
 
 if __name__ == "__main__":

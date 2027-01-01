@@ -163,6 +163,11 @@ func TestReviewDraftAndHandoff(t *testing.T) {
 }
 
 func TestChangePaginationAndCommands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The fixture runs only a built-in command. Keep developer toolchain
+		// installations out of this disposable workspace's AppContainer ACLs.
+		t.Setenv("PATH", filepath.Join(os.Getenv("SystemRoot"), "System32"))
+	}
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		step := int(calls.Add(1))
