@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,27 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestSchemaInitializationIsAtomic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A late CREATE INDEX must fail without publishing earlier tables.
+	if _, err = db.Exec("CREATE TABLE workspaces (id TEXT PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	if store, err := Open(path); err == nil {
+		store.Close()
+		t.Fatal("accepted invalid workspace schema")
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='model_accounts'").Scan(&n); err != nil || n != 0 {
+		t.Fatal("partially committed schema", n, err)
+	}
+}
 
 func TestOpenConfiguresConcurrentAccessPragmas(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))

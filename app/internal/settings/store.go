@@ -142,7 +142,16 @@ CREATE TABLE IF NOT EXISTS workspace_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_workspace_sessions_ws_time
   ON workspace_sessions(workspace_id, updated_at DESC, created_at DESC);`
-	if _, err := db.ExecContext(context.Background(), schema); err != nil {
+	// One durable commit for the whole schema, including on a cold start.
+	tx, err := db.Begin()
+	if err == nil {
+		if _, err = tx.Exec(schema); err != nil {
+			_ = tx.Rollback()
+		} else {
+			err = tx.Commit()
+		}
+	}
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize settings database: %w", err)
 	}
