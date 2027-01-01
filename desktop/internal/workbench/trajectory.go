@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -62,13 +63,15 @@ type traceState struct {
 	cursor                uint64
 	loading               bool
 	query, focus, problem *ui.Signal[string]
-	timed                 *ui.Signal[bool]
+	scale                 *ui.Signal[traceScale]
+	anchor                string
 }
 
 func newTrace() traceState {
-	return traceState{folded: ui.NewSignalFunc(map[string]bool{}, nil), details: ui.NewSignalFunc(map[string]bool{}, nil), log: ui.NewSignalFunc(traceLog{}, nil), query: ui.NewSignal(""), focus: ui.NewSignal(""), problem: ui.NewSignal(""), timed: ui.NewSignal(true)}
+	return traceState{folded: ui.NewSignalFunc(map[string]bool{}, nil), details: ui.NewSignalFunc(map[string]bool{}, nil), log: ui.NewSignalFunc(traceLog{}, nil), query: ui.NewSignal(""), focus: ui.NewSignal(""), problem: ui.NewSignal(""), scale: ui.NewSignal(wallTime)}
 }
 func (t *traceState) reset() {
+	t.anchor = ""
 	t.log.Set(traceLog{})
 	t.folded.Set(map[string]bool{})
 	t.details.Set(map[string]bool{})
@@ -109,6 +112,7 @@ func (w *Window) refreshTrace() {
 
 type step struct {
 	body                                               *ui.Signal[string]
+	category                                           string
 	id, key, kind, title, detail, status, model, usage string
 	at, ms                                             int64
 	depth                                              int
@@ -174,7 +178,7 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 	calls := map[string]string{}
 	callStreams := map[string]string{}
 	for _, e := range v.Entries {
-		if e.InvocationID != "" {
+		if e.ID != "" {
 			calls[e.ID] = e.InvocationID
 			callStreams[e.ID] = e.StreamID
 		}
@@ -186,7 +190,7 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 	for i, u := range v.Session.UsageRequests {
 		stream := fmt.Sprintf("%s:reply:%s:%d", u.ExecutionID, u.RequestID, max(1, u.Attempt))
 		t := u.Timing
-		a := step{id: fmt.Sprintf("request/%d", i), kind: tr("Request"), title: u.Purpose, model: u.Model, at: t.StartedAtMs, ms: t.RequestDurationMs, depth: 1}
+		a := step{category: "Model requests", id: fmt.Sprintf("request/%d", i), kind: tr("Request"), title: u.Purpose, model: u.Model, at: t.StartedAtMs, ms: t.RequestDurationMs, depth: 1}
 		switch u.Purpose {
 		case "main":
 			a.title = tr("Primary request")
@@ -201,6 +205,7 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 		} else if u.AgentID != "" {
 			a.title = strings.TrimSpace(a.title + " " + u.AgentID)
 			a.depth = 2
+			a.category = "Agent details"
 		}
 		if u.Available {
 			a.usage = fmt.Sprintf("%d → %d", u.Usage.Input, u.Usage.Output)
@@ -252,14 +257,14 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 			if role == "" {
 				role = "Message"
 			}
-			t.steps = append(t.steps, step{id: "message/" + m.key, key: m.key, kind: tr(role), body: m.text, depth: 1})
+			t.steps = append(t.steps, step{category: "Messages", id: "message/" + m.key, key: m.key, kind: tr(role), body: m.text, depth: 1})
 		}
 		for _, c := range m.tools {
 			if stream := callStreams[c.id]; stream != "" {
 				addRequest(t, stream, m.key)
 			}
 			ev := log.tools[callKey{m.execution, calls[c.id]}]
-			a := step{id: "tool/" + c.id, key: m.key, kind: tr("Tool"), title: c.name, status: c.outcome, detail: c.args + "\n" + c.output, depth: 2, ms: ev.Duration}
+			a := step{category: "Tool inputs and outputs", id: "tool/" + c.id, key: m.key, kind: tr("Tool"), title: c.name, status: c.outcome, detail: c.args + "\n" + c.output, depth: 2, ms: ev.Duration}
 			if ev.At > 0 {
 				a.at = ev.At - ev.Duration
 			}
@@ -279,7 +284,7 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 	for i, e := range log.notes {
 		if n, ok := index[e.Execution]; ok {
 			t := &turns[n]
-			a := step{id: fmt.Sprint("event/", i), key: t.key, kind: tr(e.Kind), title: e.Agent, status: e.Status, at: e.At, model: e.Model, depth: 2}
+			a := step{category: "Agent details", id: fmt.Sprint("event/", i), key: t.key, kind: tr(e.Kind), title: e.Agent, status: e.Status, at: e.At, model: e.Model, depth: 2}
 			if e.Team != nil {
 				a.detail = fmt.Sprintf("%s  ·  +%d −%d\n%s", fmt.Sprintf(tr("%d changed files"), e.Team.Files), e.Team.Added, e.Team.Removed, strings.Join(e.Team.Tools, " → "))
 			}
@@ -313,12 +318,36 @@ func (w *Window) trajectoryView() {
 				search.Focus()
 				search.SetTextSelection(0, len([]rune(t.query.Peek())))
 			})
-			ui.Button(func() string {
-				if t.timed.Get() {
-					return tr("Time scale")
+			ui.Button(func() string { return t.scale.Get().label() }).Label(tr("Timeline scale")).Style(flat, muted).Menu(func(m *ui.Menu) {
+				for _, scale := range []traceScale{wallTime, activeTime, equalWidth} {
+					m.Item(scale.label()).Checked(t.scale.Peek() == scale).OnClick(func() { t.scale.Set(scale) })
 				}
-				return tr("Equal width")
-			}).Style(flat, muted, s.When(t.timed, s.Background(tint), s.TextColor(accent))).OnClick(func() { t.timed.Set(!t.timed.Peek()) })
+			})
+			menuIcon(tr("Step details"), moreIcon, func(m *ui.Menu) {
+				for _, name := range []string{"Messages", "Model requests", "Tool inputs and outputs", "Agent details"} {
+					var ids []string
+					expanded := true
+					for _, r := range turns.Peek() {
+						for _, a := range r.steps {
+							if a.category == name {
+								ids = append(ids, a.id)
+								expanded = expanded && detail.Peek()[a.id]
+							}
+						}
+					}
+					m.Item(tr(name)).Disabled(len(ids) == 0).Checked(len(ids) > 0 && expanded).OnClick(func() {
+						next := maps.Clone(detail.Peek())
+						for _, id := range ids {
+							if expanded {
+								delete(next, id)
+							} else {
+								next[id] = true
+							}
+						}
+						detail.Set(next)
+					})
+				}
+			}).Style(s.Width(26))
 			ui.Button(tr("Collapse all")).Style(flat, muted).OnClick(func() {
 				next := map[string]bool{}
 				for _, r := range turns.Get() {
@@ -341,9 +370,10 @@ func (w *Window) trajectoryView() {
 		ui.Show(func() bool { return t.problem.Get() != "" }, func() { ui.Button(tr("Retry")).OnClick(w.refreshTrace).Tooltip(t.problem) })
 		type lineItem struct {
 			step
-			span, base int64
-			parent     string
-			expanded   bool
+			bar      traceBar
+			active   int64
+			parent   string
+			expanded bool
 		}
 		lines := ui.NewMemoFunc(func() []lineItem {
 			q := strings.ToLower(t.query.Get())
@@ -354,33 +384,20 @@ func (w *Window) trajectoryView() {
 					continue
 				}
 				header := len(lines)
-				span := r.duration()
-				base := r.start
-				if base == 0 {
-					for _, a := range r.steps {
-						if a.at > 0 && (base == 0 || a.at < base) {
-							base = a.at
-						}
-					}
-				}
-				for _, a := range r.steps {
-					if base > 0 && a.at >= base {
-						span = max(span, a.at+a.ms-base)
-					}
-				}
+				bars, active := r.timeline(t.scale.Get())
 				closed := folds().Get()[r.id]
-				lines = append(lines, lineItem{step: step{id: "turn/" + r.id, key: r.key, title: fmt.Sprintf(tr("Turn %d"), i+1), ms: r.duration(), status: r.status}, parent: r.id, expanded: !closed})
+				lines = append(lines, lineItem{step: step{id: "turn/" + r.id, key: r.key, title: fmt.Sprintf(tr("Turn %d"), i+1), ms: r.duration(), status: r.status}, parent: r.id, active: active, expanded: !closed})
 				if closed {
 					if q != "" && !slices.ContainsFunc(r.steps, func(a step) bool { return a.matches(q) }) {
 						lines = lines[:header]
 					}
 					continue
 				}
-				for _, a := range r.steps {
+				for j, a := range r.steps {
 					if q != "" && !a.matches(q) {
 						continue
 					}
-					lines = append(lines, lineItem{step: a, parent: r.id, span: span, base: base, expanded: detail.Get()[a.id]})
+					lines = append(lines, lineItem{step: a, parent: r.id, bar: bars[j], expanded: detail.Get()[a.id]})
 				}
 				if q != "" && len(lines) == header+1 {
 					lines = lines[:header]
@@ -398,18 +415,18 @@ func (w *Window) trajectoryView() {
 				ui.Text(tr("Elapsed")).Style(s.Width(82))
 			})
 		})
-		ui.List(lines, func(l lineItem) string { return l.id }, func(l lineItem, _ ui.ListRow) {
+		list := ui.List(lines, func(l lineItem) string { return l.id }, func(l lineItem, _ ui.ListRow) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(3, 0), s.BorderWidth(0, 0, .5, 0), s.BorderColor(hairline), s.When(l.depth == 0, s.Background(side))).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
 					ui.Button("").Label(func() string { return strings.TrimSpace(l.kind + " " + l.caption()) }).Style(flat, s.Height(34), s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Gap(7), s.Padding(0, 6, 0, float32(6+9*l.depth))).OnClick(func() {
 						if l.depth == 0 {
 							folded := folds()
-							f := folded.Peek()
+							f := maps.Clone(folded.Peek())
 							f[l.parent] = !f[l.parent]
 							folded.Set(f)
 							return
 						}
-						state := detail.Peek()
+						state := maps.Clone(detail.Peek())
 						state[l.id] = !state[l.id]
 						detail.Set(state)
 					}).Children(func() {
@@ -422,6 +439,11 @@ func (w *Window) trajectoryView() {
 							ui.Text(l.kind).Style(muted)
 						}
 						ui.Text(l.caption).Style(ellipsis, s.Grow(1), s.FontSize(13), s.When(l.depth == 0, strong)).TooltipTruncated()
+						if l.depth == 0 && l.active > 0 {
+							ui.Show(wide, func() {
+								ui.Text(tr("Active time") + " " + elapsed(l.active)).Style(muted).Tooltip(tr("Overlapping requests and tools count once"))
+							})
+						}
 						ui.Show(wide, func() {
 							ui.Text(l.model).Style(muted, ellipsis, s.Width(120)).TooltipTruncated()
 							ui.Text(l.usage).Style(muted, s.Width(116), ellipsis)
@@ -434,30 +456,31 @@ func (w *Window) trajectoryView() {
 						ui.Text(duration).Style(muted, s.When(wide, s.Width(82)))
 
 					})
-					iconButton(tr("Show in chat"), diagonalIcon, func() { w.showChat(l.key) }).Style(s.Width(26), s.Height(26))
+					if l.depth == 0 && w.peer != nil && !strings.HasPrefix(l.parent, "import/") && slices.Contains(w.peer.Hello.Capabilities, "turn.changes") {
+						iconButton(tr("Task changes"), changesIcon, func() { w.showTurnChanges(l.parent, "") }).Style(s.Width(26), s.Height(26))
+					}
+					iconButton(tr("Show in chat"), diagonalIcon, func() {
+						t.anchor = l.id
+						if l.category == "Tool inputs and outputs" {
+							w.disclosureState(l.key).Set(true)
+						}
+						w.showChat(l.key)
+					}).Style(s.Width(26), s.Height(26))
 				})
-				if l.depth > 0 && (l.ms > 0 || l.model != "" || l.kind == tr("Tool")) {
+				if l.bar.span > 0 {
 					track := ui.Row().Style(s.Height(4), s.Margin(0, 34, 3, 30), s.Background(soft), s.Radius(2))
 					size := track.Size()
+					color := accent
+					if l.category == "Tool inputs and outputs" {
+						color = okColor
+					}
+					if strings.Contains(l.status, "fail") || l.status == tr("Failed") {
+						color = danger
+					}
 					track.Children(func() {
-						ratio := func(offset bool) float32 {
-							if !t.timed.Get() {
-								if offset {
-									return 0
-								}
-								return size.Get().Width
-							}
-							if l.span <= 0 || l.at <= 0 {
-								return 0
-							}
-							v := l.ms
-							if offset {
-								v = max(0, l.at-l.base)
-							}
-							return min(1, float32(v)/float32(l.span)) * size.Get().Width
-						}
-						ui.Box().Style(s.Width(func() float32 { return ratio(true) }))
-						ui.Box().Style(s.Width(func() float32 { return ratio(false) }), s.Background(accent), s.Radius(2), s.Height(4))
+						width := func(v int64) float32 { return float32(v) / float32(l.bar.span) * size.Get().Width }
+						ui.Box().Style(s.Width(func() float32 { return width(l.bar.offset) }))
+						ui.Box().Style(s.Width(func() float32 { return width(l.bar.width) }), s.Background(color), s.Radius(2), s.Height(4))
 					})
 				}
 				if l.depth > 0 && l.expanded {
@@ -474,5 +497,17 @@ func (w *Window) trajectoryView() {
 				}
 			})
 		}).Style(fill)
+		if t.anchor != "" {
+			restore := t.anchor
+			ui.AfterFrame(func() {
+				if restore == "" {
+					return
+				}
+				if i := slices.IndexFunc(lines.Peek(), func(l lineItem) bool { return l.id == restore }); i >= 0 {
+					list.ScrollTo(i, s.Start)
+				}
+				restore = ""
+			})
+		}
 	})
 }

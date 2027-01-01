@@ -509,9 +509,7 @@ func (w *Window) run(command, arg string) {
 				w.report()
 			}
 		case "/task-diff":
-			w.changeExecution = arg
-			w.loadChanges()
-			w.activateTab("changes")
+			w.showTurnChanges(arg, "")
 		case "/agents":
 			w.agents(arg)
 		case "/ps":

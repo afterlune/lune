@@ -96,12 +96,7 @@ func (w *Window) resultCard(m *message) {
 			plus += file.Added
 			minus += file.Removed
 		}
-		show := func(name string) {
-			w.changeExecution = v.ExecutionID
-			w.changes.Set(nil)
-			w.activateTab("changes")
-			w.loadFileChange(name)
-		}
+		show := func(name string) { w.showTurnChanges(v.ExecutionID, name) }
 		ui.Column().Style(s.Padding(9, 12), s.Gap(3), s.Margin(7, 0), s.BorderWidth(1), s.BorderColor(line), s.Radius(14), s.Background(subtle)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Icon(changesIcon).Style(s.Width(16), s.Height(16))

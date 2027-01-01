@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -113,6 +114,17 @@ func (w *Window) toolGroup(m *message) {
 					ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.Text(call.name).Style(strong, ellipsis, s.Grow(1), s.FontSize(13))
 						ui.Text(tr(call.outcome)).Style(muted, ellipsis)
+						ui.Button(func() string {
+							event := w.studio.trace.log.Get().tools[callKey{m.execution, call.invocation}]
+							return elapsed(event.Duration)
+						}).Label(tr("Show tool in trajectory")).Tooltip(tr("Show tool in trajectory")).Style(flat, muted, s.TextColor(accent)).OnClick(func() {
+							w.showTrace(m.key)
+							trace := &w.studio.trace
+							trace.anchor = "tool/" + call.id
+							details := maps.Clone(trace.details.Peek())
+							details[trace.anchor] = true
+							trace.details.Set(details)
+						})
 					})
 					if call.args != "" {
 						ui.Text(call.args).Selectable().Style(muted)

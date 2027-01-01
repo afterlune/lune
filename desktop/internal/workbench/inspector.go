@@ -43,7 +43,6 @@ func (w *Window) openPanel(panel string) {
 			w.refreshFiles()
 		}
 	case "changes":
-		w.changeExecution = ""
 		w.loadChanges()
 	case "commands":
 		w.loadCommands()
@@ -155,7 +154,7 @@ func loadTurnChanges(ctx context.Context, c client.Caller, id, execution string,
 		if err := c.Call(ctx, "turn.changes", p, &page); err != nil {
 			return nil, err
 		}
-		if all.ExecutionID != "" && all.ExecutionID != page.ExecutionID {
+		if execution != "" && execution != page.ExecutionID || all.ExecutionID != "" && all.ExecutionID != page.ExecutionID {
 			return nil, errors.New(tr("task selection changed"))
 		}
 		all.ExecutionID, all.Status, all.Unverified = page.ExecutionID, page.Status, all.Unverified || page.Unverified
@@ -175,31 +174,79 @@ func loadTurnChanges(ctx context.Context, c client.Caller, id, execution string,
 		p["after"], p["executionId"] = page.Next, page.ExecutionID
 	}
 }
+func (w *Window) showTurnChanges(execution, name string) {
+	w.changeExecution = execution
+	w.changes.Set(nil)
+	w.activateTab("changes")
+	w.loadFileChange(name)
+}
 func (w *Window) loadChanges() { w.loadFileChange("") }
 func (w *Window) loadFileChange(name string) {
 	id, execution := w.selected.Peek(), w.changeExecution
-	if id == "" {
+	ctx, peer := w.session, w.peer
+	if id == "" || peer == nil || ctx == nil || ctx.Err() != nil {
 		return
 	}
 	w.diffSeq++
 	seq := w.diffSeq
-	request(w, w.session, func(ctx context.Context, c *client.Client) (*client.Changes, error) {
-		return loadTurnChanges(ctx, c, id, execution, false)
-	}, func(changes *client.Changes) {
-		if seq != w.diffSeq {
-			return
-		}
-		idx := 0
-		if prev, i := w.changes.Peek(), w.file.Peek(); prev != nil && i >= 0 && i < len(prev.Files) && prev.ExecutionID == changes.ExecutionID {
-			idx = max(0, slices.IndexFunc(changes.Files, func(f client.File) bool { return f.Path == prev.Files[i].Path }))
-		}
-		if name != "" {
-			idx = max(0, slices.IndexFunc(changes.Files, func(f client.File) bool { return f.Path == name }))
-		}
-		w.file.Set(idx)
-		w.changes.Set(changes)
-	})
+	w.diffBusy.Set(true)
+	w.diffProblem.Set("")
+	if prev := w.changes.Peek(); prev != nil && execution != "" && prev.ExecutionID != execution {
+		w.changes.Set(nil)
+	}
+	go func() {
+		changes, err := loadTurnChanges(ctx, peer, id, execution, false)
+		w.post(ctx, func() {
+			if seq != w.diffSeq {
+				return
+			}
+			w.diffBusy.Set(false)
+			if err != nil {
+				w.diffProblem.Set(tr(err.Error()))
+				w.changes.Set(nil)
+				return
+			}
+			path := name
+			if prev, i := w.changes.Peek(), w.file.Peek(); path == "" && prev != nil && i >= 0 && i < len(prev.Files) && prev.ExecutionID == changes.ExecutionID {
+				path = prev.Files[i].Path
+			}
+			index := 0
+			if path != "" {
+				index = slices.IndexFunc(changes.Files, func(f client.File) bool { return f.Path == path })
+				if index < 0 && name != "" {
+					w.diffProblem.Set(tr("The selected file is no longer in this change set."))
+				}
+			}
+			w.file.Set(max(0, index))
+			w.changes.Set(changes)
+		})
+	}()
 }
+
+// Added lines refer to the new file. For a deletion use the closest retained
+// context, never an old line number in the working copy.
+func changeLine(lines []client.DiffLine) int {
+	before := 0
+	removed := false
+	for _, l := range lines {
+		if l.Kind == "removed" {
+			removed = true
+			continue
+		}
+		if l.NewLine <= 0 {
+			continue
+		}
+		if removed || l.Kind == "added" {
+			return l.NewLine
+		}
+		before = l.NewLine
+	}
+	if removed {
+		return before
+	}
+	return 0
+}
+
 func (w *Window) diff() {
 	ui.Dynamic(func() {
 		changes := w.changes.Get()
@@ -219,7 +266,7 @@ func (w *Window) diff() {
 				}
 			})
 			if changes != nil {
-				ui.Text(changes.Status+" · "+changes.ExecutionID).Style(muted, ellipsis, s.Grow(1))
+				ui.Text(tr(changes.Status)+" · "+changes.ExecutionID).Style(muted, ellipsis, s.Grow(1))
 			}
 			iconButton(tr("Refresh changes"), refreshIcon, w.loadChanges)
 		})
@@ -227,12 +274,19 @@ func (w *Window) diff() {
 		if changes != nil && changes.Unverified {
 			ui.Text(tr("Other changes could not be verified.")).Style(muted, s.Padding(6, 14))
 		}
+		if failure := w.diffProblem.Get(); failure != "" {
+			ui.Text(failure).Style(s.TextColor(danger), s.Padding(6, 14), s.MaxLines(3)).Tooltip(failure)
+		}
 		if changes == nil || len(changes.Files) == 0 {
-			ui.Text(tr("No confirmed file changes")).Style(s.Padding(20), muted)
+			if w.diffBusy.Get() {
+				ui.Text(tr("Loading…")).Style(s.Padding(20), muted)
+			} else if w.diffProblem.Get() == "" {
+				ui.Text(tr("No confirmed file changes")).Style(s.Padding(20), muted)
+			}
 			return
 		}
 		if w.peer.Local() != nil {
-			ui.Button(tr("Review undo…")).Label(tr("Review undo…")).Style(flat, muted, s.AlignSelf(s.Start)).Disabled(func() bool { return changes.Unverified || w.busy() || !w.ready.Get() }).OnClick(func() { w.reviewUndo(changes) })
+			ui.Button(tr("Review undo…")).Label(tr("Review undo…")).Style(flat, muted, s.AlignSelf(s.Start)).Disabled(func() bool { return w.diffBusy.Get() || changes.Unverified || w.busy() || !w.ready.Get() }).OnClick(func() { w.reviewUndo(changes) })
 		}
 		ui.ScrollView().Style(s.MaxHeight(138)).Children(func() {
 			for i, file := range changes.Files {
@@ -249,18 +303,31 @@ func (w *Window) diff() {
 			}
 			file := changes.Files[i]
 			p, ok := patch(file)
-			if !ok {
-				ui.Text(tr("Preview unavailable · ")+file.Omitted).Style(muted, s.Padding(16))
-				return
+			if file.Omitted != "" || !ok {
+				reason := tr(file.Omitted)
+				if reason == "" {
+					reason = tr("No complete line range was recorded")
+				}
+				ui.Text(tr("Preview unavailable · ")+reason).Style(muted, s.Padding(8, 16))
 			}
 			if file.Truncated {
 				ui.Text(tr("Partial preview")).Style(muted, s.Padding(8, 16))
 			}
 			ui.Row().Style(s.Align(s.Center), s.Padding(6, 10), s.Gap(6)).Children(func() {
-				ui.Button(tr("Open file")).OnClick(func() { w.openPanel("files"); w.previewFile(file.Path) })
+				if file.Kind != "deleted" {
+					ui.Button(tr("Open file")).OnClick(func() { w.openPanel("files"); w.openDocument(file.Path, changeLine(file.Lines)) })
+				}
+				if current := w.tree.document(file.Path); current != nil && current.dirty.Get() {
+					ui.Text(tr("Unsaved edits")).Style(muted, s.TextColor(warnColor))
+				}
 				ui.Spacer()
-				ui.Checkbox(w.unified, tr("Unified"))
+				if ok {
+					ui.Checkbox(w.unified, tr("Unified"))
+				}
 			})
+			if !ok {
+				return
+			}
 			ui.DynamicOn(w.unified.Get, func(unified bool) {
 				state := &editor.DiffState{}
 				if unified {

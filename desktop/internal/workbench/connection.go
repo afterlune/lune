@@ -64,6 +64,9 @@ func (w *Window) leave() {
 	w.processes.reset()
 	w.changeExecution = ""
 	w.changes.Set(nil)
+	w.diffSeq++
+	w.diffBusy.Set(false)
+	w.diffProblem.Set("")
 	w.panel.Set("")
 	w.sessions.Set(nil)
 	w.selected.Set("")
@@ -260,6 +263,9 @@ func (w *Window) selectSession(id string) {
 	w.rows.Set(nil)
 	w.stream = nil
 	w.changes.Set(nil)
+	w.diffSeq++
+	w.diffBusy.Set(false)
+	w.diffProblem.Set("")
 	w.processes.reset()
 	w.changeExecution = ""
 	w.tree.matches.Set(nil)

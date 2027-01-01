@@ -1,9 +1,11 @@
 package workbench
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -12,7 +14,6 @@ import (
 
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/testservice"
-	"os/exec"
 )
 
 func TestResultsAndVerifiedUndo(t *testing.T) {
@@ -180,5 +181,78 @@ func TestIsolationDesktop(t *testing.T) {
 	waitUI(t, w, tt, func() bool { return w.dialog.Peek() != nil && w.dialog.Peek().title == "Results" })
 	if b, _ := os.ReadFile(file); string(b) != "edited" {
 		t.Fatal("not applied")
+	}
+}
+
+type wrongChangePage struct{}
+
+func (wrongChangePage) Call(_ context.Context, _ string, _ any, out any) error {
+	out.(*client.Changes).ExecutionID = "another-execution"
+	return nil
+}
+func TestChangeNavigationRequiresExactExecution(t *testing.T) {
+	if _, err := loadTurnChanges(t.Context(), wrongChangePage{}, "one", "requested", false); err == nil {
+		t.Fatal("displayed a different execution")
+	}
+	contextLine := client.DiffLine{Kind: "context", OldLine: 4, NewLine: 3}
+	removed := client.DiffLine{Kind: "removed", OldLine: 8}
+	added := client.DiffLine{Kind: "added", NewLine: 7}
+	for _, tc := range []struct {
+		rows []client.DiffLine
+		want int
+	}{
+		{[]client.DiffLine{contextLine, added}, 7}, {[]client.DiffLine{contextLine, removed, added}, 7},
+		{[]client.DiffLine{contextLine, removed}, 3}, {[]client.DiffLine{removed}, 0},
+	} {
+		if got := changeLine(tc.rows); got != tc.want {
+			t.Fatal(got, tc.want)
+		}
+	}
+}
+
+func TestTraceChangesAndEditorReturn(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(r http.ResponseWriter, req *http.Request) {
+		n := int(calls.Add(1))
+		if n == 1 {
+			toolReply(r, n, "edit_file", client.Params{"path": "note.md", "edits": []client.Params{{"old_text": "original", "new_text": "changed"}}})
+			return
+		}
+		messageReply(r, n, "ok")
+	}))
+	t.Cleanup(server.Close)
+	svc := testservice.Start(t, server.URL)
+	path := filepath.Join(svc.Workspace, "note.md")
+	if err := os.WriteFile(path, []byte("a\nb\noriginal\nd\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.input.Set("change the note")
+	w.send()
+	waitUI(t, w, tt, func() bool { return w.view.Peek() != nil && w.view.Peek().LastResult.Status == "completed" })
+	execID := w.view.Peek().LastResult.ExecutionID
+	w.showTrace("")
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("Task changes"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return w.changes.Peek() != nil && !w.diffBusy.Peek() })
+	if w.changes.Peek().ExecutionID != execID {
+		t.Fatal("wrong diff")
+	}
+	if err := tt.Click("Open file"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
+	if line := w.tree.preview.Peek().CursorPos().Line; line != 2 {
+		t.Fatalf("wrong line %d", line)
+	}
+	if err := tt.Click("Back to task changes"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return w.changes.Peek() != nil && !w.diffBusy.Peek() })
+	if w.panel.Peek() != "changes" || w.changeExecution != execID || w.changes.Peek().Files[w.file.Peek()].Path != "note.md" || calls.Load() != 2 {
+		t.Fatal("lost execution or file on return")
 	}
 }

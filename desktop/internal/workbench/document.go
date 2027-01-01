@@ -105,6 +105,9 @@ func (w *Window) openDocument(name string, line int) {
 			}
 			if prev := f.document(name); prev != nil {
 				w.replaceDocument(prev, data)
+				if line > 0 {
+					f.document(name).state.GoTo(editor.Pos{Line: line - 1})
+				}
 				return
 			}
 			d := w.newDocument(name, ws, data)
@@ -369,6 +372,16 @@ func (w *Window) documentView() {
 				} else {
 					ui.Button(tr("Save")).Label(tr("Save file")).Style(flat, muted).Disabled(func() bool { return !d.dirty.Get() || d.busy.Get() }).OnClick(func() { w.saveDocuments([]*document{d}, nil) })
 				}
+				ui.Show(func() bool {
+					v := w.changes.Get()
+					return v != nil && slices.ContainsFunc(v.Files, func(f client.File) bool { return f.Path == d.name })
+				}, func() {
+					iconButton(tr("Back to task changes"), changesIcon, func() {
+						if c := w.changes.Peek(); c != nil {
+							w.showTurnChanges(c.ExecutionID, d.name)
+						}
+					}).Style(s.Width(23))
+				})
 				iconButton(tr("Insert path"), plusIcon, func() { w.insertPath(d.name) }).Style(s.Width(23))
 				menuIcon(tr("Editor actions"), moreIcon, func(m *ui.Menu) {
 					m.Item(tr("Find")).OnClick(func() { st.Run(editor.Find) })

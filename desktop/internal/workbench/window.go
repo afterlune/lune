@@ -88,6 +88,8 @@ type Window struct {
 	processes       processes
 	changeExecution string
 	diffSeq         uint64
+	diffBusy        *ui.Signal[bool]
+	diffProblem     *ui.Signal[string]
 	unified         *ui.Signal[bool]
 	changes         *ui.Signal[*client.Changes]
 	file            *ui.Signal[int]
@@ -115,7 +117,7 @@ func New(bundle platform.Bundle, version, dir string) *Window {
 		reading: newReading(), rows: ui.NewSignalFunc[[]*message](nil, slices.Equal),
 		nav: newNavigation(), sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(platform.Defaults().PanelWidth),
 		tree: newFileTree(), processes: newProcesses(), unified: ui.NewSignal(true),
-		changes: ui.NewSignal[*client.Changes](nil), file: ui.NewSignal(0),
+		changes: ui.NewSignal[*client.Changes](nil), diffBusy: ui.NewSignal(false), diffProblem: ui.NewSignal(""), file: ui.NewSignal(0),
 		shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil), splitShell: ui.NewSignal(terminalPair{}), shellRatio: ui.NewSignal(float32(50)),
 	}
 }

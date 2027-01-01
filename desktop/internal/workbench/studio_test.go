@@ -264,3 +264,65 @@ func TestTraceTimingAndLiveText(t *testing.T) {
 		t.Fatal("projection lost timing or live updates")
 	}
 }
+
+func TestTrajectoryScalePreservesParallelIntervals(t *testing.T) {
+	r := turn{taskTiming: taskTiming{start: 100, end: 800}, steps: []step{
+		{at: 500, ms: 100}, {at: 150, ms: 100}, {at: 180, ms: 130}, {at: 190, ms: 10}, {ms: 90}, {at: 490}, {at: 50, ms: 5},
+	}}
+	for _, tc := range []struct {
+		scale traceScale
+		want  []traceBar
+	}{
+		{wallTime, []traceBar{{450, 100, 750}, {100, 100, 750}, {130, 130, 750}, {140, 10, 750}, {}, {}, {0, 5, 750}}},
+		{activeTime, []traceBar{{165, 100, 265}, {5, 100, 265}, {35, 130, 265}, {45, 10, 265}, {}, {}, {0, 5, 265}}},
+		{equalWidth, []traceBar{{4, 1, 5}, {1, 1, 5}, {2, 1, 5}, {3, 1, 5}, {}, {}, {0, 1, 5}}},
+	} {
+		bars, active := r.timeline(tc.scale)
+		if !slices.Equal(bars, tc.want) || active != 265 || r.duration() != 700 {
+			t.Fatalf("scale=%d active=%d bars=%v", tc.scale, active, bars)
+		}
+	}
+}
+
+func TestTraceLayerControlsAndChatJump(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set("test")
+	w.selected.Set("one")
+	w.draftKey = "test"
+	call := &toolCall{id: "call", invocation: "i", name: "read_file", output: "trace-output"}
+	rows := []*message{{key: "q", execution: "e", role: "user", text: ui.NewSignal("verify"), done: ui.NewSignal(true)}, {key: "tool", execution: "e", role: "tools", tools: []*toolCall{call}}}
+	w.rows.Set(rows)
+	w.view.Set(&client.View{Entries: []client.Entry{{ID: "call", ExecutionID: "e", InvocationID: "i"}}})
+	var log traceLog
+	log.appendPage([]client.TraceEvent{{Execution: "e", Kind: "tool_finished", Invocation: "i", Duration: 79, At: 989}})
+	w.studio.trace.log.Set(log)
+	tt := ui.NewTester(w.View, 1220, 760)
+	defer tt.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(300 * time.Millisecond)
+	}
+	tt.Frame()
+	click("1 tool calls")
+	if !slices.Contains(tt.Texts(), "79ms") {
+		t.Fatal("chat timing differs from trajectory")
+	}
+	click("Show tool in trajectory")
+	if !w.studio.trajectory.Peek() || !slices.Contains(tt.Texts(), "\ntrace-output") {
+		t.Fatal("did not reveal exact tool detail")
+	}
+	click("Step details")
+	click("Tool inputs and outputs")
+	if slices.Contains(tt.Texts(), "\ntrace-output") || !slices.Contains(tt.Texts(), "read_file") {
+		t.Fatal("hiding inputs lost call")
+	}
+	click("Timeline scale")
+	click("Hide idle gaps")
+	if w.studio.trace.scale.Peek() != activeTime {
+		t.Fatal("scale change lost")
+	}
+}

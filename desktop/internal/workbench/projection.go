@@ -23,7 +23,7 @@ type message struct {
 	tools                          []*toolCall
 }
 type toolCall struct {
-	id, name, args, output, outcome string
+	id, invocation, name, args, output, outcome string
 }
 type part struct {
 	Type, Text, Refusal string
@@ -196,7 +196,7 @@ func (w *Window) project(v *client.View) []*message {
 			if len(args) == 0 {
 				args = item.Input
 			}
-			call := &toolCall{id: e.ID, name: item.Name, args: pretty(args)}
+			call := &toolCall{id: e.ID, invocation: e.InvocationID, name: item.Name, args: pretty(args)}
 			row.role = "tools"
 			if len(rows) > 0 && rows[len(rows)-1].role == "tools" && rows[len(rows)-1].execution == e.ExecutionID && rows[len(rows)-1].offset >= cut {
 				group := rows[len(rows)-1]

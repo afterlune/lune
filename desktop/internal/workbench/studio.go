@@ -103,6 +103,7 @@ func (w *Window) showTrace(key string) {
 	w.bookmark()
 	w.studio.trace.focus.Set(key)
 	if key != "" {
+		w.studio.trace.anchor = ""
 		w.studio.trace.query.Set("")
 	}
 	w.studio.trajectory.Set(true)
