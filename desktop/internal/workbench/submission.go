@@ -21,7 +21,7 @@ type submission struct {
 
 func (w *Window) saveDraft() {
 	w.bookmark()
-	w.backupDraft("")
+	w.backupDraft(nil)
 	w.suggestions.Set(nil)
 	if w.draftKey == "" {
 		return
@@ -116,10 +116,7 @@ func (w *Window) sendDraft(steer bool) {
 		}
 		mode = "steer_input"
 	}
-	params := client.Params{"input": text, "mode": mode}
-	if w.task.plan.Peek() {
-		params["planMode"] = true
-	}
+	plan := w.task.plan.Peek()
 	if len(files) > 0 {
 		if err := validate(files); err != nil {
 			w.notice.Set(err.Error())
@@ -129,16 +126,51 @@ func (w *Window) sendDraft(steer bool) {
 			w.notice.Set(tr("Messages with attachments are limited to 128 KiB"))
 			return
 		}
-		params["attachments"] = files
 	}
 	w.reading.bottom()
 	w.withSession(func() {
-		if composeText(w.input.Peek(), w.refs.Peek()) != text || !sameFiles(w.files.Peek(), files) {
+		if composeText(w.input.Peek(), w.refs.Peek()) != text || !sameFiles(w.files.Peek(), files) || w.task.plan.Peek() != plan {
 			w.notice.Set(tr("Draft changed · review before sending"))
 			return
 		}
-		w.submit("turn.submit", w.selected.Peek(), params)
+		w.submit("turn.submit", w.selected.Peek(), turnParams(text, mode, plan, files))
 	})
+}
+
+func turnParams(text, mode string, plan bool, files []attachment) client.Params {
+	p := client.Params{"input": text, "mode": mode}
+	if plan {
+		p["planMode"] = true
+	}
+	if len(files) > 0 {
+		p["attachments"] = files
+	}
+	return p
+}
+
+// Only the encrypted snapshot bound to the exact submission can reconstruct
+// an explicit retry. A reconnect or a lookup alone never submits work.
+func (w *Window) recoverRetry(rec client.Receipt) {
+	if rec.Status != "unknown" || rec.Action != "turn.submit" || w.private == nil {
+		return
+	}
+	if _, ok := w.retry[rec.ID]; ok {
+		return
+	}
+	key := w.scope + "\x00" + rec.Source
+	d := w.loadDraftBackup(key).data
+	if d.Submission != rec.ID || d.Key != key {
+		return
+	}
+	switch d.Mode {
+	case "start_if_idle", "queue_input", "steer_input":
+	default:
+		return
+	}
+	text := composeText(d.Text, d.Refs)
+	p := turnParams(text, d.Mode, d.Plan, d.Files)
+	p["sessionId"] = rec.Source
+	w.retry[rec.ID] = submission{ref: rec.Reference, params: p, draftKey: key, text: text, files: d.Files}
 }
 
 func (w *Window) withSession(run func()) {
@@ -152,6 +184,9 @@ func (w *Window) withSession(run func()) {
 	// Allocate the session on first send. Keep the draft until the service
 	// acknowledges the turn, including across any transport failure.
 	ctx, c, active := w.link, w.peer, w.session
+	if w.private != nil && !w.backupDraft(nil) {
+		return
+	}
 	changes, local := w.selection.draft.Peek(), !w.remote.Peek()
 	w.sending.Set(true)
 	go func() {
@@ -176,7 +211,7 @@ func (w *Window) withSession(run func()) {
 			w.selected.Set(created.ID)
 			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
-			if w.backupDraft("") {
+			if w.backupDraft(nil) {
 				// Keep the previous durable copy if the new draft cannot be published.
 				next := w.recoveries[w.draftKey].target
 				if old := w.recoveries[oldKey]; old != nil && old.present {
@@ -214,7 +249,6 @@ func (w *Window) submit(action, source string, p client.Params) {
 	ticket := submission{ref: client.Reference{Source: source, Action: action, ID: client.ID()}, params: p}
 	if action == "turn.submit" {
 		ticket.draftKey = w.draftKey
-		w.backupDraft(ticket.ref.ID)
 		ticket.text, _ = p["input"].(string)
 		ticket.files, _ = p["attachments"].([]attachment)
 	}
@@ -222,21 +256,38 @@ func (w *Window) submit(action, source string, p client.Params) {
 }
 
 func (w *Window) transmit(ticket submission) {
-	if w.peer == nil || w.sending.Peek() {
+	if w.peer == nil || w.sending.Peek() || ticket.draftKey != "" && ticket.draftKey != w.draftKey {
 		return
+	}
+	ctx, c, j, active := w.link, w.peer, w.journal, w.session
+	ref := ticket.ref
+	var saved chan bool
+	_, retry := w.retry[ref.ID]
+	if !retry && ticket.draftKey != "" && w.private != nil {
+		if !w.backupDraft(&ticket) {
+			return
+		}
+		saved = make(chan bool, 1)
+		w.afterBackup(w.recoveries[ticket.draftKey].target, func(ok bool) { saved <- ok })
 	}
 	w.sending.Set(true)
 	w.notice.Set("")
-	ctx, c, j, active := w.link, w.peer, w.journal, w.session
-	ref := ticket.ref
 	w.retry[ref.ID] = ticket
 	view := w.view.Peek()
 	name := ""
-	if ref.Action == "turn.submit" && ticket.params["mode"] == "start_if_idle" && ref.Source == w.selected.Peek() && (view == nil || (view.Session.Title == "" && len(view.Entries) == 0)) {
+	if !retry && ref.Action == "turn.submit" && ticket.params["mode"] == "start_if_idle" && ref.Source == w.selected.Peek() && (view == nil || (view.Session.Title == "" && len(view.Entries) == 0)) {
 		title := []rune(strings.Join(strings.Fields(ticket.text), " "))
 		name = string(title[:min(64, len(title))])
 	}
 	go func() {
+		if saved != nil && !<-saved {
+			w.post(ctx, func() {
+				delete(w.retry, ref.ID)
+				w.sending.Set(false)
+				w.recoveryError(platform.ErrVault)
+			})
+			return
+		}
 		// Updating the title advances the session version. Complete that
 		// write before admission so it cannot invalidate task preparation.
 		if name != "" {
@@ -256,9 +307,6 @@ func (w *Window) transmit(ticket submission) {
 				w.accept(rec)
 				w.removeReceipt(rec.ID)
 				w.notice.Set(tr("No reviewable text changes"))
-				if err := j.Forget(ref); err != nil {
-					w.notice.Set(err.Error())
-				}
 				return
 			}
 			if rec.Status != "accepted" {
@@ -271,9 +319,6 @@ func (w *Window) transmit(ticket submission) {
 			}
 			if ticket.params["mode"] == "steer_input" && rec.Mode == "queue_input" {
 				w.notice.Set(tr("Queued separately · the current turn will not receive this message"))
-			}
-			if err := j.Forget(rec.Reference); err != nil {
-				w.notice.Set(err.Error())
 			}
 			w.removeReceipt(rec.ID)
 			if active.Err() == nil {
@@ -290,10 +335,28 @@ func (w *Window) transmit(ticket submission) {
 }
 
 func (w *Window) accept(rec client.Receipt) {
+	// A crash between acknowledgement and clearing the encrypted backup
+	// must leave enough information to reconcile on the next connection.
+	j, ctx := w.journal, w.link
 	if rec.Action == "turn.submit" && w.private != nil {
-		w.forgetDraft(w.scope+"\x00"+rec.Source, rec.ID)
+		key := w.scope + "\x00" + rec.Source
+		w.forgetDraft(key, rec.ID)
+		if w.draftKey == key {
+			w.backupDraft(nil)
+		}
+		if draft := w.recoveries[key]; draft != nil && draft.target != nil {
+			w.afterBackup(draft.target, func(ok bool) {
+				if !ok {
+					return
+				}
+				if err := j.Forget(rec.Reference); err != nil {
+					w.post(ctx, func() { w.notice.Set(err.Error()) })
+				}
+			})
+		}
+	} else if err := j.Forget(rec.Reference); err != nil {
+		w.notice.Set(err.Error())
 	}
-
 	if t, ok := w.retry[rec.ID]; ok {
 		if t.draftKey != "" {
 			if w.draftKey == t.draftKey && composeText(w.input.Peek(), w.refs.Peek()) == t.text && sameFiles(w.files.Peek(), t.files) {
@@ -341,9 +404,8 @@ func (w *Window) scanReceipts() {
 			w.post(ctx, func() {
 				if rec.Status == "accepted" {
 					w.accept(rec)
-					if err := j.Forget(ref); err != nil {
-						w.notice.Set(err.Error())
-					}
+				} else {
+					w.recoverRetry(rec)
 				}
 				w.record(rec)
 			})
@@ -371,17 +433,35 @@ func (w *Window) receiptBar() {
 				ui.Button(tr("Open")).OnClick(func() { w.removeReceipt(r.ID); w.selectSession(r.SessionID) })
 			} else {
 				ui.Button(tr("Check")).Disabled(func() bool { return w.checking.Get() || w.sending.Get() }).OnClick(w.scanReceipts)
-				if t, ok := w.retry[r.ID]; ok && r.Status == "unknown" {
-					ui.Button(tr("Retry")).Disabled(func() bool { return !w.ready.Get() || w.sending.Get() || w.checking.Get() }).OnClick(func() { w.transmit(t) })
+				if r.Action == "turn.submit" && r.Source != w.selected.Get() && r.Status == "unknown" {
+					ui.Button(tr("Open")).OnClick(func() { w.selectSession(r.Source) })
+				} else if t, ok := w.retry[r.ID]; ok && r.Status == "unknown" && t.ref == r.Reference {
+					ui.Button(tr("Retry")).Disabled(func() bool { return !w.ready.Get() || w.sending.Get() || w.checking.Get() }).OnClick(func() {
+						if t.draftKey != "" && ((t.params["planMode"] == true) != w.task.plan.Peek() || w.draftKey != t.draftKey || composeText(w.input.Peek(), w.refs.Peek()) != t.text || !sameFiles(w.files.Peek(), t.files) || len(w.refs.Peek()) > 0) {
+							w.confirm(tr("Retry original submission?"), t.text, tr("Retry"), func() { w.transmit(t) })
+							return
+						}
+						w.transmit(t)
+					})
 				}
 			}
 			iconButton(tr("Dismiss receipt"), closeIcon, func() {
-				if err := w.journal.Forget(r.Reference); err != nil {
-					w.notice.Set(err.Error())
+				if r.Status == "accepted" {
+					w.removeReceipt(r.ID)
 					return
 				}
-				delete(w.retry, r.ID)
-				w.removeReceipt(r.ID)
+				link := w.link
+				w.confirm(tr("Dismiss receipt"), tr("This task may have been accepted. Sending again after dismissal creates a separate submission."), tr("Dismiss receipt"), func() {
+					if link.Err() != nil {
+						return
+					}
+					if err := w.journal.Forget(r.Reference); err != nil {
+						w.notice.Set(err.Error())
+						return
+					}
+					delete(w.retry, r.ID)
+					w.removeReceipt(r.ID)
+				})
 			}).Disabled(func() bool { return w.checking.Get() || w.sending.Get() })
 		})
 	})

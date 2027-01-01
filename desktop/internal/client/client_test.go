@@ -209,7 +209,7 @@ func TestJournalStoresOnlyIdentityAndNeverBlindlyRetries(t *testing.T) {
 	root := t.TempDir()
 	j := NewJournal(root, "wss://example.org/v1/runtime", "abc")
 	private := rand.Text()
-	ref := Reference{Action: "turn.submit", ID: ID(), Source: "source"}
+	ref := Reference{Action: "turn.submit", ID: ID(), Source: "s"}
 	calls := 0
 	transport := caller(func(_ context.Context, method string, p, out any) error {
 		calls++
@@ -266,5 +266,28 @@ func TestInboxIsBounded(t *testing.T) {
 	}
 	if events, ok := b.take(); ok || len(events) > 0 {
 		t.Fatal("buffer must fail instead of dropping an event")
+	}
+}
+
+func TestSubmitRequiresMatchingAcceptance(t *testing.T) {
+	j := NewJournal(t.TempDir(), "", "scope")
+	for _, response := range []string{`{}`, `{"executionId":"exec","sessionId":"different"}`} {
+		ref := Reference{Action: "turn.submit", ID: ID(), Source: "s"}
+		var submits, checks int
+		transport := caller(func(_ context.Context, method string, _ any, out any) error {
+			if method == "turn.lookupSubmission" {
+				checks++
+				return json.Unmarshal([]byte(`{"status":"accepted","sessionId":"different","executionId":"exec"}`), out)
+			}
+			submits++
+			return json.Unmarshal([]byte(response), out)
+		})
+		r, err := j.Submit(t.Context(), transport, ref, Params{"input": "original"})
+		if err == nil || r.Status != "unknown" || r.Reference != ref || submits != 1 || checks != 1 {
+			t.Fatal("unverified acceptance", r.Status, submits, checks)
+		}
+	}
+	if pending, err := j.Pending(); err != nil || len(pending) != 2 {
+		t.Fatal("missing identities", err)
 	}
 }

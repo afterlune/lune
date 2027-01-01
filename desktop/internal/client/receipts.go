@@ -108,7 +108,7 @@ func Lookup(ctx context.Context, c Caller, r Reference) Receipt {
 		p["sourceSessionId"] = r.Source
 	}
 	if err := c.Call(ctx, "turn.lookupSubmission", p, &v); err == nil {
-		if v.Status == "accepted" && v.SessionID != "" && v.ExecutionID != "" {
+		if v.Status == "accepted" && v.SessionID != "" && v.ExecutionID != "" && (r.Action != "turn.submit" || v.SessionID == r.Source) {
 			out.Status, out.SessionID, out.ExecutionID = v.Status, v.SessionID, v.ExecutionID
 		} else if v.Status == "unavailable" {
 			out.Status = v.Status
@@ -134,18 +134,21 @@ func (j Journal) Submit(ctx context.Context, c Caller, r Reference, p Params) (R
 		Session                                      struct{ ID string }
 	}
 	err := c.Call(ctx, r.Action, args, &result)
+	if result.Session.ID != "" {
+		result.SessionID = result.Session.ID
+	}
+	if result.SessionID == "" {
+		result.SessionID = r.Source
+	}
+	if err == nil && r.Action == "turn.submit" && (result.ExecutionID == "" || result.SessionID != r.Source) {
+		err = errors.New("invalid submission acknowledgement")
+	}
 	if err != nil {
 		found := Lookup(ctx, c, r)
 		if found.Status != "accepted" {
 			return found, err
 		}
 		return found, nil
-	}
-	if result.Session.ID != "" {
-		result.SessionID = result.Session.ID
-	}
-	if result.SessionID == "" {
-		result.SessionID = r.Source
 	}
 	rec := Receipt{Reference: r, Status: "accepted", SessionID: result.SessionID, ExecutionID: result.ExecutionID, Mode: result.Mode, PermissionMode: result.PermissionMode}
 	if r.Action == "review.start" && result.Changed != nil && !*result.Changed {

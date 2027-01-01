@@ -73,7 +73,7 @@ func (w *Window) recoveryCenter() {
 		w.notice.Set(tr("Open workspace"))
 		return
 	}
-	w.backupDraft("")
+	w.backupDraft(nil)
 	w.backupEditors()
 	scope, ctx := w.scope, w.link
 	w.show(tr("Recovery center"), 710, func() { ui.Text(tr("Loading…")).Style(muted) })

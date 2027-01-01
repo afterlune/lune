@@ -19,10 +19,10 @@ import (
 )
 
 type storedDraft struct {
-	Key, Text, Submission string
-	Plan                  bool
-	Files                 []attachment
-	Refs                  []reference
+	Key, Text, Submission, Mode string
+	Plan                        bool
+	Files                       []attachment
+	Refs                        []reference
 }
 type unsavedFile struct {
 	Name, Text, Version, Original string
@@ -106,6 +106,16 @@ func (w *Window) queueBackup(job backupJob) {
 		q.done.Add(1)
 		go w.writeBackups()
 	}
+}
+
+// afterBackup runs on the single writer after the snapshot for target.
+// The caller may start work or release a receipt only on success.
+func (w *Window) afterBackup(target *backupTarget, done func(bool)) {
+	w.queueBackup(backupJob{capture: func() (any, error) {
+		_, failed := w.writer.failures[target]
+		done(!failed)
+		return nil, nil
+	}})
 }
 func (w *Window) writeBackups() {
 	q := &w.writer
@@ -218,7 +228,7 @@ func (w *Window) loadDraftBackup(key string) *draftBackup {
 	w.recoveries[key] = r
 	return r
 }
-func (w *Window) backupDraft(submission string) bool {
+func (w *Window) backupDraft(ticket *submission) bool {
 	if w.private == nil || w.draftKey == "" {
 		return false
 	}
@@ -227,8 +237,12 @@ func (w *Window) backupDraft(submission string) bool {
 	if r.target == nil {
 		return false
 	}
-	d := storedDraft{key, w.input.Peek(), submission, w.task.plan.Peek(), w.files.Peek(), w.refs.Peek()}
-	if submission == "" && r.data.Text == d.Text && r.data.Plan == d.Plan && sameFiles(r.data.Files, d.Files) && sameReferences(r.data.Refs, d.Refs) {
+	d := storedDraft{Key: key, Text: w.input.Peek(), Plan: w.task.plan.Peek(), Files: w.files.Peek(), Refs: w.refs.Peek()}
+	if ticket != nil {
+		d.Submission = ticket.ref.ID
+		d.Mode, _ = ticket.params["mode"].(string)
+	}
+	if ticket == nil && r.data.Text == d.Text && r.data.Plan == d.Plan && sameFiles(r.data.Files, d.Files) && sameReferences(r.data.Refs, d.Refs) {
 		return true
 	}
 	if d.Text == "" && !d.Plan && len(d.Files) == 0 && len(d.Refs) == 0 {
@@ -357,7 +371,7 @@ func (w *Window) flushRecovery() bool {
 		q.cancel = nil
 		q.firstChange = time.Time{}
 	}
-	ok := w.draftKey == "" || w.backupDraft("")
+	ok := w.draftKey == "" || w.backupDraft(nil)
 	w.backupEditors()
 	q.done.Wait()
 	for _, job := range maps.Clone(q.failures) {
@@ -393,7 +407,7 @@ func (w *Window) recoveryChanged() {
 	q.cancel = w.ui.After(delay, func() {
 		w.writer.cancel = nil
 		if w.life.Err() == nil {
-			w.backupDraft("")
+			w.backupDraft(nil)
 			w.backupEditors()
 		}
 	})
