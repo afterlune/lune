@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/tools"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/afterlune/lune/app/internal/filelock"
+	"github.com/afterlune/lune/app/tools"
 )
 
 type Change struct {
@@ -22,6 +24,7 @@ type Change struct {
 	Staged, Conflict   bool
 }
 type Repository struct {
+	root                   os.FileInfo
 	Branch, Head, Upstream string
 	Ahead, Behind          int
 	Changes                []Change
@@ -168,6 +171,7 @@ func (w *Workspace) Status(ctx context.Context) (Repository, error) {
 	if err != nil {
 		return Repository{}, err
 	}
+	r.root = w.identity
 	r.revision = sha256.Sum256(raw)
 	return r, nil
 }
@@ -186,6 +190,7 @@ func (w *Workspace) paths(c Change) ([]string, error) {
 }
 
 type Preview struct {
+	root             os.FileInfo
 	Patch, Untracked string
 	Binary           bool
 	Change           Change
@@ -198,6 +203,7 @@ func (w *Workspace) Diff(ctx context.Context, c Change) (Preview, error) {
 	if err := w.repository(ctx); err != nil {
 		return v, err
 	}
+	v.root = w.identity
 	paths, err := w.paths(c)
 	if err != nil {
 		return v, err
@@ -237,13 +243,34 @@ func (w *Workspace) Diff(ctx context.Context, c Change) (Preview, error) {
 
 var errRefresh = errors.New("repository changed; refresh and review again")
 
+// Keep the status check and mutation together across local Lune windows.
+// Git also takes its own index lock during the mutation.
+func (w *Workspace) lockReviewedIndex(repo Repository) (*filelock.FileLock, error) {
+	if w == nil || w.identity == nil || repo.root == nil || !os.SameFile(repo.root, w.identity) || !filepath.IsAbs(w.state) {
+		return nil, errRefresh
+	}
+	lock, err := filelock.AcquireFileLock(filepath.Join(w.state, "git-write.lock"))
+	if errors.Is(err, filelock.ErrFileLockInUse) {
+		return nil, errRefresh
+	}
+	return lock, err
+}
+
 // ToggleStage operates on the exact file and side the user reviewed.
 // Unstaging never restores or removes a working tree file.
 func (w *Workspace) ToggleStage(ctx context.Context, repo Repository, shown Preview) error {
 	c := shown.Change
+	if shown.root == nil || repo.root == nil || !os.SameFile(shown.root, repo.root) {
+		return errRefresh
+	}
 	if c.Conflict {
 		return errors.New("resolve conflicts before staging")
 	}
+	lock, err := w.lockReviewedIndex(repo)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	current, err := w.Status(ctx)
 	if err != nil {
 		return err
@@ -293,6 +320,11 @@ func (w *Workspace) CommitStaged(ctx context.Context, repo Repository, message s
 	if strings.TrimSpace(message) == "" || strings.IndexByte(message, 0) >= 0 || len(message) > 64<<10 {
 		return errors.New("invalid commit message")
 	}
+	lock, err := w.lockReviewedIndex(repo)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	current, err := w.Status(ctx)
 	if err != nil {
 		return err

@@ -1,14 +1,18 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -415,5 +419,182 @@ func TestIsolationReviewAndPublication(t *testing.T) {
 	}
 	if _, err := os.Stat(tree.Tree); !os.IsNotExist(err) {
 		t.Fatal("tree not removed")
+	}
+}
+
+// Parallel tasks edit both disjoint files and one common file. Reviewers may
+// independently accept a file, but must re-read conflicting proposals.
+func TestIndependentCheckoutTasks(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git unavailable")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	var turns [2]atomic.Int32
+	both := make(chan struct{})
+	var arrived atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		i := 0
+		if bytes.Contains(raw, []byte("right-job")) {
+			i = 1
+		}
+		name := []string{"left", "right"}[i]
+		var output []Params
+		switch turns[i].Add(1) {
+		case 1:
+			if arrived.Add(1) == 2 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-r.Context().Done():
+				return
+			case <-time.After(6 * time.Second):
+				t.Error("checkouts did not run concurrently")
+				return
+			}
+			for j, path := range []string{"shared.txt", name + ".txt"} {
+				args, _ := json.Marshal(Params{"path": path, "edits": []Params{{"old_text": "baseline", "new_text": name}}})
+				output = append(output, Params{"type": "function_call", "name": "edit_file", "call_id": fmt.Sprint("edit-", j), "arguments": string(args)})
+			}
+		case 2:
+			output = []Params{{"type": "message", "role": "assistant", "content": []Params{{"type": "output_text", "text": "ready"}}}}
+		default:
+			t.Error("unexpected extra task request")
+			http.Error(w, "unexpected", 400)
+			return
+		}
+		data, _ := json.Marshal(Params{"type": "response.completed", "response": Params{"status": "completed", "id": "r", "output": output, "usage": Params{"input_tokens": 8, "output_tokens": 2}}})
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", data)
+	}))
+	t.Cleanup(server.Close)
+	svc := testservice.Start(t, server.URL)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(svc.Home, "cache"))
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	for _, name := range []string{"shared.txt", "left.txt", "right.txt"} {
+		if err := os.WriteFile(filepath.Join(svc.Workspace, name), []byte("baseline\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"}} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = svc.Workspace
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origin, err := DialLocal(ctx, svc.Core, svc.Workspace, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Close()
+	source := origin.Local()
+	var checkouts [2]local.Isolation
+	var targets [2]*Client
+	var reviews [2]map[string]local.FileReview
+	for i := range checkouts {
+		tree, err := source.CreateIsolation(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkouts[i] = tree
+		c, err := DialLocal(ctx, svc.Core, tree.Tree, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		targets[i] = c
+		defer c.Close()
+	}
+	var work sync.WaitGroup
+	for i, name := range []string{"left", "right"} {
+		work.Go(func() {
+			c := targets[i]
+			var s Session
+			if err := c.Call(ctx, "session.create", Params{"interactive": true}, &s); err != nil {
+				t.Error(err)
+				return
+			}
+			var r struct{ ExecutionID string }
+			if err := c.Call(ctx, "turn.submit", Params{"input": name + "-job", "sessionId": s.ID, "submissionId": ID()}, &r); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := c.Call(ctx, "turn.wait", Params{"sessionId": s.ID, "executionId": r.ExecutionID}, nil); err != nil {
+				t.Error(err)
+				return
+			}
+			var files Changes
+			if err := c.Call(ctx, "turn.changes", Params{"sessionId": s.ID, "executionId": r.ExecutionID}, &files); err != nil || files.ExecutionID != r.ExecutionID || len(files.Files) != 2 || files.Unverified {
+				t.Error("incorrect task attribution", err)
+			}
+		})
+	}
+	work.Wait()
+	if t.Failed() {
+		return
+	}
+	for i, tree := range checkouts {
+		items, err := source.IsolationChanges(ctx, tree.ID)
+		if err != nil || len(items) != 2 {
+			t.Fatal("checkout changes", err, len(items))
+		}
+		reviews[i] = map[string]local.FileReview{}
+		for _, row := range items {
+			v, err := source.PreviewIsolation(ctx, tree.ID, row)
+			if err != nil || v.Before != "baseline\n" || v.Reason != "" {
+				t.Fatal("missing baseline", err)
+			}
+			reviews[i][row.Path] = v
+		}
+	}
+	if err := source.ApplyIsolation(ctx, checkouts[1].ID, reviews[0]["shared.txt"]); err == nil {
+		t.Fatal("accepted cross-checkout review")
+	}
+	var applied atomic.Int32
+	for i, name := range []string{"left", "right"} {
+		work.Go(func() {
+			if err := source.ApplyIsolation(ctx, checkouts[i].ID, reviews[i][name+".txt"]); err != nil {
+				t.Error(err)
+			}
+			if err := source.ApplyIsolation(ctx, checkouts[i].ID, reviews[i]["shared.txt"]); err == nil {
+				applied.Add(1)
+			}
+		})
+	}
+	work.Wait()
+	if applied.Load() != 1 {
+		t.Fatalf("expected one shared publication, got %d", applied.Load())
+	}
+	read := func(root, name string) string {
+		b, err := os.ReadFile(filepath.Join(root, name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	winner := read(svc.Workspace, "shared")
+	if !slices.Contains([]string{"left", "right"}, winner) {
+		t.Fatal("no winner")
+	}
+	for i, name := range []string{"left", "right"} {
+		if read(checkouts[i].Tree, "shared") != name || read(svc.Workspace, name) != name || turns[i].Load() != 2 {
+			t.Fatal("lost proposal or disjoint file")
+		}
+		if name != winner {
+			items, err := source.IsolationChanges(ctx, checkouts[i].ID)
+			if err != nil || len(items) != 1 || items[0].Kind != "conflict" {
+				t.Fatal("missing conflict", err)
+			}
+			v, err := source.PreviewIsolation(ctx, checkouts[i].ID, items[0])
+			if err != nil || v.Before != winner+"\n" || v.After != name+"\n" || v.Reason == "" {
+				t.Fatal("incomplete conflict comparison", err)
+			}
+			if source.ApplyIsolation(ctx, checkouts[i].ID, v) == nil {
+				t.Fatal("published conflicting result")
+			}
+		}
 	}
 }

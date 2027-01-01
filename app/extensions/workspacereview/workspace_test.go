@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -203,5 +204,57 @@ func TestDesktopGitUntrackedBinaryAndLiteralPaths(t *testing.T) {
 	out, err := w.git(ctx, nil, "ls-files", "-z")
 	if err != nil || string(out) != "-x[1].bin\x00" {
 		t.Fatal("unexpected staged file", err)
+	}
+}
+
+func TestGitStageBindsWorkspaceAndSerializesWriters(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git unavailable")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	ctx := t.Context()
+	fixture := func() (*Workspace, Repository, Preview) {
+		w := desktopFixture(t)
+		if _, err := w.git(ctx, nil, "init", "-b", "main"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w.dir, "a.txt"), []byte("review me"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		repo, err := w.Status(ctx)
+		if err != nil || len(repo.Changes) != 1 {
+			t.Fatal(err)
+		}
+		preview, err := w.Diff(ctx, repo.Changes[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w, repo, preview
+	}
+	first, reviewed, preview := fixture()
+	second, _, other := fixture()
+	if err := second.ToggleStage(ctx, reviewed, other); !errors.Is(err, errRefresh) {
+		t.Error("used decision from another repository", err)
+	}
+	another := NewWorkspace(first.dir, first.state, first.identity)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, host := range []*Workspace{first, another} {
+		wg.Go(func() { errs <- host.ToggleStage(ctx, reviewed, preview) })
+	}
+	wg.Wait()
+	close(errs)
+	applied := 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			applied++
+		case !errors.Is(err, errRefresh):
+			t.Error("competing write did not request a new review", err)
+		}
+	}
+	if applied != 1 {
+		t.Fatalf("applied %d competing decisions", applied)
 	}
 }

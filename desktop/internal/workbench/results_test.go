@@ -182,6 +182,22 @@ func TestIsolationDesktop(t *testing.T) {
 	if b, _ := os.ReadFile(file); string(b) != "edited" {
 		t.Fatal("not applied")
 	}
+	w.dismiss()
+	trees, err := svc.Core.Isolations(t.Context())
+	if err != nil || len(trees) != 1 {
+		t.Fatal("missing checkouts", err)
+	}
+	if err := os.WriteFile(filepath.Join(trees[0].Tree, "note.md"), []byte("conflicting proposal"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.compareIsolation(trees[0])
+	waitUI(t, w, tt, func() bool { _, ok := tt.Find("Change preview"); return ok })
+	if _, enabled := tt.Find("Select file"); enabled {
+		t.Fatal("conflict offered one-click publication")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "edited" {
+		t.Fatal("preview overwrote source")
+	}
 }
 
 type wrongChangePage struct{}

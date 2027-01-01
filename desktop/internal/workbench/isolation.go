@@ -259,9 +259,13 @@ func (w *Window) compareIsolation(tree local.Isolation) {
 		return
 	}
 	w.show(tr("Compare & apply"), 500, func() { ui.Text(tr("Comparing working files…")).Style(muted) })
+	pending := w.dialog.Peek()
 	go func() {
 		rows, err := s.IsolationChanges(ctx, tree.ID)
 		w.post(ctx, func() {
+			if w.dialog.Peek() != pending {
+				return
+			}
 			if err != nil {
 				w.dismiss()
 				w.notice.Set(err.Error())
@@ -332,7 +336,7 @@ func (w *Window) reviewFiles(set reviewSet) {
 			current.Set(row.Path)
 			preview.Set(nil)
 			notice.Set(tr("Loading…"))
-			if row.Reason != "" {
+			if row.Reason != "" && row.Kind != "conflict" {
 				notice.Set(tr(row.Reason))
 				return
 			}
@@ -356,7 +360,14 @@ func (w *Window) reviewFiles(set reviewSet) {
 						notice.Set(tr("Version changed or unverifiable · skipped"))
 						return
 					}
-					notice.Set("")
+					notice.Set(tr(pair.Reason))
+					if pair.Kind == "conflict" {
+						notice.Set(tr("Conflict · compare both versions and resolve in the source workspace"))
+						if pair.Before == "" && pair.After == "" {
+							notice.Set(tr("no complete text preview"))
+							return
+						}
+					}
 					preview.Set(&pair)
 				})
 			}()
@@ -384,7 +395,11 @@ func (w *Window) reviewFiles(set reviewSet) {
 						return " "
 					}).Style(style.Width(15), style.TextColor(accent))
 					ui.Text(row.Path).Style(ellipsis, style.Grow(1), style.FontSize(12.5)).Tooltip(row.Path)
-					ui.Text(fmt.Sprintf("+%d −%d", row.Added, row.Removed)).Style(muted)
+					if row.Kind == "conflict" {
+						ui.Text(tr("Conflict")).Style(muted, style.TextColor(warnColor))
+					} else if row.Reason == "" {
+						ui.Text(fmt.Sprintf("+%d −%d", row.Added, row.Removed)).Style(muted)
+					}
 				})
 			}).Style(style.Width(254), style.Background(subtle), style.Radius(12))
 			ui.Column().Style(fill, style.Gap(5)).Children(func() {
@@ -399,6 +414,9 @@ func (w *Window) reviewFiles(set reviewSet) {
 					}
 					st := &editor.DiffState{Old: readOnlyEditor(v.Path, v.Before).Buffer, New: readOnlyEditor(v.Path, v.After).Buffer}
 					editor.DiffView(st).Label(tr("Change preview")).Style(fill, style.MinHeight(128))
+					if v.Reason != "" || v.Kind == "conflict" {
+						return
+					}
 					ui.Button(func() string {
 						if _, ok := picked.Get()[v.Path]; ok {
 							return tr("Deselect file")
