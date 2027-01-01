@@ -64,6 +64,7 @@ func (w *Window) leave() {
 	w.tree.indexing = false
 	w.tree.readPending = false
 	clear(w.tree.loading)
+	clear(w.tree.loaded)
 	clear(w.tree.dirs)
 	clear(w.tree.expanded)
 	w.processes.reset()

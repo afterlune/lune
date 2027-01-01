@@ -59,11 +59,13 @@ func (w *Window) refreshGit(force bool) {
 			g.loading = false
 			if g.again {
 				g.again = false
-				defer w.refreshGit(false)
+				if !w.desktop.hidden.Peek() && (w.panelVisible("files") || w.panelVisible("git")) {
+					defer w.refreshGit(false)
+				}
 			}
 			if err != nil {
 				g.problem.Set(tr(err.Error()))
-			} else if force {
+			} else if force || g.repo.Peek() == nil {
 				g.problem.Set("")
 			}
 			if r.Head == "" {
@@ -149,7 +151,9 @@ func (w *Window) gitHistory() {
 			g.loading = false
 			if g.again {
 				g.again = false
-				defer w.refreshGit(false)
+				if !w.desktop.hidden.Peek() && (w.panelVisible("files") || w.panelVisible("git")) {
+					defer w.refreshGit(false)
+				}
 			}
 			if err != nil {
 				g.problem.Set(tr(err.Error()))

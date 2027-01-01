@@ -25,6 +25,7 @@ type fileTree struct {
 	info     *ui.Signal[client.Location]
 	dirs     map[string]*client.Directory
 	loading  map[string]bool
+	loaded   map[string]int
 	expanded map[string]bool
 	filter   *ui.Signal[string]
 	entries  *ui.Signal[[]treeRow]
@@ -45,7 +46,7 @@ type treeRow struct {
 
 func newFileTree() *fileTree {
 	return &fileTree{problem: ui.NewSignal(""), docs: ui.NewSignalFunc[[]*document](nil, nil), width: ui.NewSignal(float32(172)), hidden: ui.NewSignal(false), info: ui.NewSignal(client.Location{}),
-		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, expanded: map[string]bool{"": true},
+		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, loaded: map[string]int{}, expanded: map[string]bool{"": true},
 		filter: ui.NewSignal(""), entries: ui.NewSignalFunc[[]treeRow](nil, slices.Equal),
 		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil),
 		index: ui.NewSignal[*pathIndex](nil), matches: ui.NewSignalFunc[[]string](nil, slices.Equal), choice: ui.NewSignal(0),
@@ -74,8 +75,19 @@ func (w *Window) folder(dir string, offset int) {
 	}
 	f.loading[dir] = true
 	version := f.version
+	// Keep explicit pagination across invalidations, even if another
+	// notification arrives before the first reload completes.
+	keep := f.loaded[dir]
 	go func() {
 		page, err := directory(ctx, c, dir, offset)
+		for err == nil && page.More && page.NextOffset < keep {
+			var next *client.Directory
+			next, err = directory(ctx, c, dir, page.NextOffset)
+			if err == nil {
+				page.Items = append(page.Items, next.Items...)
+				page.NextOffset, page.More = next.NextOffset, next.More
+			}
+		}
 		w.post(ctx, func() {
 			if f.version != version {
 				return
@@ -89,8 +101,11 @@ func (w *Window) folder(dir string, offset int) {
 				page.Items = slices.Concat(prev.Items, page.Items)
 			}
 			f.dirs[dir] = page
-			w.watchFolders()
+			if offset > 0 || keep > 0 {
+				f.loaded[dir] = len(page.Items)
+			}
 			f.rebuild()
+			w.watchFolders()
 			for _, e := range page.Items {
 				p := path.Join(dir, e.Name)
 				if e.Kind == "directory" && f.expanded[p] && f.dirs[p] == nil {
@@ -219,8 +234,8 @@ func (w *Window) fileBrowser() {
 						return
 					}
 					f.expanded[e.path] = !e.open
-					w.watchFolders()
 					f.rebuild()
+					w.watchFolders()
 					if !e.open && f.dirs[e.path] == nil {
 						w.folder(e.path, 0)
 					}

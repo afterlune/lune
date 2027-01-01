@@ -45,9 +45,6 @@ func (w *Window) refreshVisible(list bool) {
 			w.refreshGit(false)
 		}
 	}
-	if list {
-		w.tree.index.Set(nil)
-	}
 	if files {
 		if list {
 			w.refreshFiles()
@@ -55,6 +52,10 @@ func (w *Window) refreshVisible(list bool) {
 			w.checkDocument()
 		}
 	} else if list {
+		w.tree.version++
+		w.tree.index.Set(nil)
+		w.tree.indexing = false
+		clear(w.tree.loading)
 		clear(w.tree.dirs)
 	}
 }
@@ -66,14 +67,16 @@ func (w *Window) watchFolders() {
 		return
 	}
 	dirs := []string{".", ".git"}
-	if file := w.tree.file.Peek(); file != "" {
-		if dir := path.Dir(file); dir != "." {
-			dirs = append(dirs, dir)
-		}
+	activeDir := path.Dir(w.tree.file.Peek())
+	if activeDir != "." {
+		dirs = append(dirs, activeDir)
 	}
-	for dir, open := range w.tree.expanded {
-		if open && dir != "" && len(dirs) < 128 {
-			dirs = append(dirs, dir)
+	for _, row := range w.tree.entries.Peek() {
+		if len(dirs) >= 128 {
+			break
+		}
+		if row.open && row.kind == "directory" && row.path != activeDir {
+			dirs = append(dirs, row.path)
 		}
 	}
 	select {
@@ -129,7 +132,8 @@ func watchWorkspace(ctx context.Context, root string, updates <-chan []string, r
 				_ = watcher.Remove(left)
 			}
 		case <-fallback.C:
-			refresh(false)
+			// A dropped create/rename needs a directory reload, not just an editor check.
+			refresh(true)
 		case event, ok := <-events:
 			if !ok {
 				events = nil
