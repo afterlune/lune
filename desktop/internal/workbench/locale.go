@@ -18,6 +18,12 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Unsaved settings":      "设置尚未保存",
+	"Reload saved settings": "重新加载已保存的设置",
+	"Another client saved changes. Your draft is still here.":          "其他客户端已更新设置，本地草稿已保留。",
+	"Changes in this settings draft have not been saved.":              "当前设置草稿中的修改尚未保存。",
+	"Discard unsaved settings?":                                        "放弃未保存的设置？",
+	"Endpoint changed · enter a new credential or explicitly clear it": "服务地址已更改，请重新填写凭据或明确清空",
 	"Agent finished": "子代理结束",
 	"Agent started":  "子代理开始",
 	"1 line":         "1 行",

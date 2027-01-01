@@ -17,6 +17,7 @@ import (
 
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/testservice"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestLocalSettingsRoundTrip(t *testing.T) {
@@ -160,4 +161,78 @@ func TestModelSourceDialogDoesNotContactProvider(t *testing.T) {
 	w.selection.defaults.Set(&client.Session{Settings: client.SessionSettings{ModelProfile: "not-configured"}})
 	w.showModelSource()
 	waitUI(t, w, tt, func() bool { return slices.Contains(tt.Texts(), "Model unavailable · check settings and sign-in") })
+}
+
+func TestSettingsConflictAndDiscard(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	fetch := func() client.Config {
+		var cfg client.Config
+		if err := svc.Core.Request(t.Context(), "config/get", client.Params{"scope": ""}, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	d := editorFor(w, "", fetch())
+	section(d.doc, "runtime")["recovery"] = "safe"
+	d.open()
+	tt.Advance(350 * time.Millisecond)
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(350 * time.Millisecond)
+	if page := w.dialog.Peek(); page == nil || page.title != "Discard unsaved settings?" {
+		t.Fatal("escape lost draft")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(350 * time.Millisecond)
+	if page := w.dialog.Peek(); page == nil || page.settings != d {
+		t.Fatal("escape on discard did not return to draft")
+	}
+	other := editorFor(w, "", fetch())
+	section(other.doc, "runtime")["recovery"] = "off"
+	if err := svc.Core.Request(t.Context(), "config/save", client.Params{"scope": "", "revision": other.view.Revision, "document": other.doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d.save(false)
+	waitUI(t, w, tt, func() bool { return !d.saving })
+	tt.Advance(350 * time.Millisecond)
+	if !d.conflict || value(object(d.doc, "runtime"), "recovery") != "safe" || value(object(fetch().Document, "runtime"), "recovery") != "off" {
+		t.Fatal("concurrent settings edit lost")
+	}
+	if err := tt.Click("Reload saved settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool {
+		return w.dialog.Peek() != nil && w.dialog.Peek().settings != nil && w.dialog.Peek().settings != d
+	})
+	if w.dialog.Peek().settings.changed() {
+		t.Fatal("fresh settings marked as modified")
+	}
+}
+
+func TestProviderFormPinsPendingCredential(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	d := editorFor(w, "", client.Config{})
+	d.providers["p"] = client.Params{"apiKey": rand.Text(), "protocol": "responses", "baseURL": "https://old.invalid"}
+	d.provider("p")
+	tt.Advance(360 * time.Millisecond)
+	if err := tt.Focus("Base URL"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("https://new.invalid")
+	tt.Frame()
+	if err := tt.Click("Apply to draft"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if value(object(d.providers, "p"), "baseURL") != "https://old.invalid" || w.task.errorText.Peek() == "" {
+		t.Fatal("pending credential followed another endpoint")
+	}
 }

@@ -8,6 +8,7 @@ import (
 )
 
 type dialog struct {
+	resume   *dialog
 	settings *configEditor
 	wait     string
 	title    string
@@ -22,6 +23,18 @@ func (w *Window) show(title string, width float32, body func()) {
 func (w *Window) dismiss() { w.dialog.Set(nil) }
 
 func (w *Window) dialogs() {
+	ui.Watch(w.dialog.Get, func(next, prev *dialog) {
+		if next != nil || prev == nil || w.life.Err() != nil || w.link != nil && w.link.Err() != nil {
+			return
+		}
+		if prev.resume != nil {
+			w.dialog.Set(prev.resume)
+			return
+		}
+		if d := prev.settings; d != nil && !d.saving && d.changed() {
+			d.confirmDiscard(prev, nil)
+		}
+	})
 	ui.DialogFor(w.dialog, func(d *dialog, panel ui.Element) {
 		if d.settings != nil {
 			d.settings.settingsView(panel, d)

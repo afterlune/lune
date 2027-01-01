@@ -14,7 +14,11 @@ import (
 	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/settings"
 )
+
+// ErrConfigConflict identifies a save based on an obsolete settings revision.
+var ErrConfigConflict = settings.ErrConfigConflict
 
 // Host is the process-local workspace owner.
 type Host = app.LocalHost

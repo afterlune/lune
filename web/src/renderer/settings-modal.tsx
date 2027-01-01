@@ -291,6 +291,17 @@ export function SettingsModal({
   const [checkedModelIds, setCheckedModelIds] = useState<Set<string>>(() => new Set())
   const [modelFilter, setModelFilter] = useState('')
 
+  // A slow catalog response belongs only to the form that requested it.
+  const probeRevision = useRef(0)
+  useEffect(() => {
+    probeRevision.current++
+    setTestingProvider(false)
+    setProviderTestMessage('')
+    setPickerOpen(false)
+    setDiscoveredModels([])
+    setCheckedModelIds(new Set())
+  }, [scope, editorMode, editingProviderId, provId, provBaseURL, provProtocol, provAPIKey, provClearKey])
+
   // Remote connections state
   const [connections, setConnections] = useState<SavedConnection[]>([])
   const [remoteURL, setRemoteURL] = useState(activeRemoteURL)
@@ -561,6 +572,7 @@ export function SettingsModal({
       return
     }
     const previousProvider = catalog.providers[provider]
+    const revision = ++probeRevision.current
     setTestingProvider(true)
     setProviderTestMessage('')
     setError('')
@@ -579,6 +591,7 @@ export function SettingsModal({
               : provClearKey ? { apiKey: '' } : {}),
         }
         const result = await api.testProvider(scope, input)
+        if (revision !== probeRevision.current) return
         durationMs = result.durationMs
         if (!result.ok) {
           setProviderTestOK(false)
@@ -597,10 +610,11 @@ export function SettingsModal({
       setModelFilter('')
       setPickerOpen(true)
     } catch (err) {
+      if (revision !== probeRevision.current) return
       setProviderTestOK(false)
       setProviderTestMessage(err instanceof Error ? err.message : t('Provider connection failed. Check the URL, credentials, and network.'))
     } finally {
-      setTestingProvider(false)
+      if (revision === probeRevision.current) setTestingProvider(false)
     }
   }
 
@@ -1163,7 +1177,13 @@ export function SettingsModal({
               </select>
             </label>
             <label className={formFieldCls}>{t('Base URL')}
-              <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => setProvBaseURL(e.target.value)} placeholder={provProtocol === 'anthropic-messages' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'} />
+              <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => {
+                if (provAPIKey && providerOriginsDiffer(provBaseURL, e.target.value)) {
+                  setProvAPIKey('')
+                  setError(t(providerOriginCredentialMessage))
+                }
+                setProvBaseURL(e.target.value)
+              }} placeholder={provProtocol === 'anthropic-messages' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'} />
             </label>
           </div>
         )}
@@ -1424,7 +1444,13 @@ export function SettingsModal({
                   </select>
                 </label>
                 <label className={formFieldCls}>{t('Base URL')}
-                  <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => setProvBaseURL(e.target.value)} />
+                  <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => {
+                if (provAPIKey && providerOriginsDiffer(provBaseURL, e.target.value)) {
+                  setProvAPIKey('')
+                  setError(t(providerOriginCredentialMessage))
+                }
+                setProvBaseURL(e.target.value)
+              }} />
                 </label>
               </div>
             )}
@@ -2187,7 +2213,7 @@ export function SettingsModal({
                   <h3 className="m-0 text-[14px] font-semibold text-ink">{t('Remote Core endpoint')}</h3>
                 </div>
                 <label className={formFieldCls}>{t('Core WebSocket URL')}
-                  <input required className={fieldInput} disabled={busy} value={remoteURL} onChange={(e) => setRemoteURL(e.target.value)} placeholder="wss://core.example.com:18092/v1/runtime" autoCapitalize="none" spellCheck={false} />
+                  <input required className={fieldInput} disabled={busy} value={remoteURL} onChange={(e) => { setRemoteToken(''); setRemoteURL(e.target.value) }} placeholder="wss://core.example.com:18092/v1/runtime" autoCapitalize="none" spellCheck={false} />
                 </label>
                 <div className={formGridCls}>
                   <label className={formFieldCls}>{t('Connection name')}

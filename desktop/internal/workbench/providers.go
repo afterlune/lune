@@ -37,6 +37,7 @@ func (d *configEditor) provider(original string) {
 		compaction.Set("default")
 	}
 	result := ui.NewSignal("")
+	var revision uint64
 	document := func() (string, client.Params, error) {
 		id := strings.TrimSpace(name.Peek())
 		if id == "" || strings.TrimSpace(base.Peek()) == "" {
@@ -68,6 +69,8 @@ func (d *configEditor) provider(original string) {
 			p["apiKeyEnv"] = strings.TrimSpace(env.Peek())
 			delete(p, "apiKey")
 			delete(p, "apiKeyKeyringRef")
+		case value(existing, "apiKey") != "" && (value(existing, "baseURL") != p["baseURL"] || value(existing, "protocol") != p["protocol"]):
+			return "", nil, errors.New(tr("Endpoint changed · enter a new credential or explicitly clear it"))
 		case value(existing, "apiKeyEnv") != "":
 			return "", nil, errors.New(tr("enter a credential or explicitly clear it"))
 		}
@@ -89,6 +92,7 @@ func (d *configEditor) provider(original string) {
 		result.Set("")
 		w.task.errorText.Set("")
 		form := w.dialog.Peek()
+		version := revision
 		go func() {
 			var report client.TestResult
 			err := w.bundle.Core.Request(w.life, "providers/test", req, &report)
@@ -97,6 +101,9 @@ func (d *configEditor) provider(original string) {
 					return
 				}
 				busy.Set(false)
+				if version != revision {
+					return
+				}
 				if err != nil || !report.OK {
 					w.task.errorText.Set(tr("Provider test failed · check the address and credentials"))
 					return
@@ -106,6 +113,23 @@ func (d *configEditor) provider(original string) {
 		}()
 	}
 	w.show(tr("Model provider"), 575, func() {
+		ui.Watch(func() [2]string { return [2]string{strings.TrimSpace(base.Get()), proto.Get()} }, func(_, _ [2]string) {
+			if key.Peek() != "" || env.Peek() != "" {
+				key.Set("")
+				env.Set("")
+				w.task.errorText.Set(tr("Endpoint changed · enter a new credential or explicitly clear it"))
+			}
+		})
+		ui.Effect(func() {
+			_ = name.Get()
+			_ = proto.Get()
+			_ = base.Get()
+			_ = key.Get()
+			_ = env.Get()
+			_ = clearKey.Get()
+			revision++
+			result.Set("")
+		})
 		ui.ScrollView().Style(s.MaxHeight(400)).Children(func() {
 			ui.Column().Style(s.Gap(10), s.Padding(4)).Children(func() {
 				if original == "" {

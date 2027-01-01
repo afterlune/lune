@@ -150,7 +150,7 @@ func (w *Window) remoteFields(old platform.Remote, inline bool) (func(), func())
 	body := func() {
 		ui.OnCleanup(cancel)
 		ui.Text(tr("Core WebSocket URL")).Style(muted, strong)
-		ui.TextInput(address).Placeholder("wss://host/v1/runtime").Label(tr("Remote address")).Disabled(busy).Style(field)
+		ui.TextInput(address).OnChange(func() { secret.Set("") }).Placeholder("wss://host/v1/runtime").Label(tr("Remote address")).Disabled(busy).Style(field)
 		ui.Text(tr("Access token")).Style(muted, strong)
 		ui.TextInput(secret).Password(true).Placeholder(tr("Access token")).OnSubmit(connect).Label(tr("Access token")).Disabled(busy).Style(field)
 		ui.Checkbox(remember, tr("Remember token in the system credential store")).Disabled(busy)

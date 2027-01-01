@@ -1,6 +1,8 @@
 package workbench
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/egoist/mygo"
@@ -19,6 +22,8 @@ import (
 // Only an unsaved editor draft lives here. The service resolves scope,
 // validates the whole project, protects credentials and commits atomically.
 type configEditor struct {
+	baseline                     []byte
+	conflict                     bool
 	w                            *Window
 	scope, importID              string
 	view                         client.Config
@@ -70,7 +75,32 @@ func editorFor(w *Window, scope string, v client.Config) *configEditor {
 		}
 		servers[name] = item
 	}
-	return &configEditor{w: w, scope: scope, doc: v.Document, view: v, providers: section(models, "providers"), profiles: section(models, "profiles"), servers: servers}
+	d := &configEditor{w: w, scope: scope, doc: v.Document, view: v, providers: section(models, "providers"), profiles: section(models, "profiles"), servers: servers}
+	d.baseline, _ = json.Marshal(d.doc)
+	return d
+}
+
+func (d *configEditor) changed() bool {
+	current, err := json.Marshal(d.doc)
+	return d.importID != "" || err != nil || !bytes.Equal(current, d.baseline)
+}
+
+func (d *configEditor) confirmDiscard(previous *dialog, next func()) {
+	w := d.w
+	w.show(tr("Discard unsaved settings?"), 480, func() {
+		ui.Text(tr("Changes in this settings draft have not been saved.")).Style(muted)
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button(tr("Keep editing")).OnClick(func() { w.dialog.Set(previous) }).AutoFocus()
+			ui.Button(tr("Discard")).Style(flat, s.TextColor(danger)).OnClick(func() {
+				w.dialog.Peek().resume = nil
+				w.dismiss()
+				if next != nil {
+					next()
+				}
+			})
+		})
+	})
+	w.dialog.Peek().resume = previous
 }
 
 func (w *Window) localSettings(scope string) {
@@ -198,8 +228,11 @@ func (d *configEditor) save(reset bool) {
 			if err != nil {
 				w.notice.Set(err.Error())
 				if w.dialog.Peek() == nil {
+					d.conflict = errors.Is(err, local.ErrConfigConflict)
 					d.open()
-					w.task.errorText.Set(tr("Save failed · check model settings, credential origin and workspace overrides."))
+					if !d.conflict {
+						w.task.errorText.Set(tr("Save failed · check model settings, credential origin and workspace overrides."))
+					}
 				}
 				return
 			}
@@ -433,6 +466,14 @@ func (d *configEditor) settingsView(panel ui.Element, page *dialog) {
 					ui.Box().Style(s.Height(1), s.Background(hairline))
 				}
 				ui.Text(tr(page.title)).Style(s.FontSize(15.5), strong, s.LetterSpacing(-.2))
+				if d.conflict {
+					ui.Column().Style(s.Padding(12), s.Gap(8), s.Background(subtle), s.Radius(10)).Children(func() {
+						ui.Text(tr("Another client saved changes. Your draft is still here.")).Style(s.TextColor(warnColor))
+						ui.Button(tr("Reload saved settings")).OnClick(func() { d.confirmDiscard(page, func() { w.localSettings(d.scope) }) })
+					})
+				} else if d.changed() {
+					ui.Text(tr("Unsaved settings")).Style(muted, s.TextColor(warnColor))
+				}
 				page.body()
 				w.dialogError()
 			})
@@ -456,7 +497,12 @@ func (d *configEditor) scopeBar(page string) {
 					case "MCP":
 						open = (*configEditor).mcp
 					}
-					w.editSettings(scope, open)
+					replace := func() { w.editSettings(scope, open) }
+					if d.changed() {
+						d.confirmDiscard(w.dialog.Peek(), replace)
+					} else {
+						replace()
+					}
 				})
 			}
 			tab(tr("Defaults"), "")
