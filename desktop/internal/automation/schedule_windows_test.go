@@ -1,0 +1,111 @@
+package automation
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
+	"github.com/afterlune/lune/desktop/internal/testservice"
+)
+
+func TestCompetingSchedulers(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: "+`{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"scheduled"}]}],"usage":{"input_tokens":3,"output_tokens":5}}}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	svc := testservice.Start(t, server.URL)
+	dir := t.TempDir()
+	store := func() Store {
+		db, err := platform.OpenPrivate(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return Store{db}
+	}
+	a, b := store(), store()
+	identity, err := workspace.FilesystemIdentity(svc.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r := Rule{ID: "r1", Name: "Scheduled task", Workspace: svc.Workspace, Identity: identity, Model: "fixture", Prompt: "go", Frequency: "daily", Permission: "read-only", Budget: 100000, Enabled: true, Next: now}
+	if err := a.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, s := range []Store{a, b} {
+		wg.Go(func() {
+			_, err := s.Dispatch(t.Context(), svc.Core, "test", "", now.Add(-time.Hour), now)
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	c, _, err := a.Load()
+	if err != nil || len(c.Runs) != 1 || c.Runs[0].Execution == "" || !c.Rules[0].Next.After(now) {
+		t.Fatal("unexpected claim", err)
+	}
+	peer, err := client.DialLocal(svc.Context, svc.Core, svc.Workspace, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	p := client.Params{"sessionId": c.Runs[0].Session, "executionId": c.Runs[0].Execution}
+	if err := peer.Call(svc.Context, "turn.wait", p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("expected one model request, got %d", requests.Load())
+	}
+	var perm client.Permission
+	if err := peer.Call(svc.Context, "session.permission.get", client.Params{"sessionId": c.Runs[0].Session}, &perm); err != nil || perm.Mode != "read-only" {
+		t.Fatal("wrong permission", err, perm.Mode)
+	}
+	rows, err := svc.Core.Tasks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Reconcile(t.Context(), rows, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	catalog, _, _ := b.Load()
+	if catalog.Runs[0].Status != "completed" {
+		t.Fatal(catalog.Runs[0].Status)
+	}
+	// Simulate a crash after Core committed the turn but before the UI
+	// wrote the execution ID. A different task may have appeared since.
+	if err := a.change(func(c *Catalog) error { c.Runs[0].Status = "unknown"; c.Runs[0].Execution = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	expected := rows[0].ExecutionID
+	rows[0].ExecutionID = "unrelated"
+	if err := b.Reconcile(t.Context(), rows, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	catalog, _, _ = b.Load()
+	if catalog.Runs[0].Execution != expected || catalog.Runs[0].Status != "completed" || requests.Load() != 1 {
+		t.Fatal("incorrect recovered receipt")
+	}
+	r.ID = "missed"
+	r.Next = now.Add(-2 * time.Hour)
+	r.Frequency = "once"
+	if err := a.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	missed, err := a.Dispatch(t.Context(), svc.Core, "test", "", now.Add(-time.Minute), now)
+	if err != nil || missed.Status != "missed" || requests.Load() != 1 {
+		t.Fatal("missed run submitted", err)
+	}
+}

@@ -2,10 +2,14 @@
 package local
 
 import (
+	"context"
+	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
+	"github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/app"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
+	"path/filepath"
 )
 
 // Host is the process-local workspace owner.
@@ -28,4 +32,13 @@ func EstimateMessage(text string, images int) int64 {
 		parts = append(parts, model.InputImage{})
 	}
 	return modelruntime.EstimateInputItemTokens(model.InputMessage{Role: "user", Content: model.NewMessageContentParts(parts...)})
+}
+
+// TaskReceipt reads an exact local submission without submitting or recovering it.
+func TaskReceipt(ctx context.Context, dir, id, submission string) (string, string, error) {
+	state, err := workspace.StateDir(dir)
+	if err != nil {
+		return "", "", err
+	}
+	return session.ReadTaskReceipt(ctx, filepath.Join(state, sqlite.DatabaseFile), dir, id, submission)
 }

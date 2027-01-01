@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -43,7 +44,7 @@ func ReadTasks(ctx context.Context, path, workspace string) ([]TaskSummary, erro
  u.payload
  FROM tasks t JOIN sessions s ON s.id=t.session_id
  LEFT JOIN usage_log u ON u.session_id=t.session_id AND u.execution_id=t.execution_id
- WHERE s.workspace=? ORDER BY t.updated_at DESC,t.session_id,t.execution_id,u.seq`, workspace)
+ WHERE s.workspace=? AND json_type(CAST(s.data AS TEXT),'$.delegation') IS NULL ORDER BY t.updated_at DESC,t.session_id,t.execution_id,u.seq`, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -90,4 +91,23 @@ func ReadTasks(ctx context.Context, path, workspace string) ([]TaskSummary, erro
 		}
 	}
 	return out, rows.Err()
+}
+
+// ReadTaskReceipt reconciles a local scheduler claim without opening a
+// runtime or mistaking a later turn in the same session for this request.
+func ReadTaskReceipt(ctx context.Context, path, workspace, id, submission string) (string, string, error) {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer db.Close()
+	var exec, status string
+	err = db.QueryRowContext(ctx, `SELECT json_extract(CAST(d.result AS TEXT),'$.executionId'),coalesce(t.status,'accepted')
+ FROM turn_submission_dedup d JOIN sessions s ON s.id=d.session_id
+ LEFT JOIN turn_results t ON t.session_id=s.id AND t.execution_id=json_extract(CAST(d.result AS TEXT),'$.executionId')
+ WHERE s.workspace=? AND s.id=? AND d.submission_id=?`, workspace, id, submission).Scan(&exec, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return exec, status, err
 }
