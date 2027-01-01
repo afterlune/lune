@@ -1,6 +1,7 @@
 """Measure the Windows package in isolated profiles, then reopen each draft.
 Ready means a visible MyGo surface and an existing workspace database.
-Use --baseline to interleave both packages on the same machine.
+Each trial opens, minimizes, restores and closes two visible windows per
+package. Use --baseline to interleave both packages on the same machine.
 """
 
 import argparse
@@ -152,11 +153,16 @@ def main():
     parser.add_argument("--baseline", type=Path, help="reference package on the same machine")
     parser.add_argument("--out", type=Path, help="new JSON file for measurements")
     parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--visible", action="store_true", help="run on the active Windows desktop")
     parser.add_argument("--stress", action="store_true", help="also create a temporary 100,000-file workspace")
     parser.add_argument("--soak", default="90s", help="minimum duration of stress session switching")
     args = parser.parse_args()
     if os.name != "nt" or args.trials < 1:
         parser.error("requires Windows and at least one trial")
+    if not args.visible:
+        launches = args.trials * 2 * (2 if args.baseline else 1)
+        parser.error(f"this benchmark opens {launches} visible windows in sequence. "
+                     "Use --visible on an idle desktop to run it.")
     if args.out and args.out.exists():
         parser.error("choose a new report path")
     ctypes.windll.user32.SetProcessDPIAware()
