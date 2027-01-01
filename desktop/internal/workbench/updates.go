@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 )
 
 type taskUpdates struct {
+	rows                       *ui.Signal[[]local.Task]
+	problem                    *ui.Signal[string]
 	start                      time.Time
 	active, again, initialized bool
 	seen                       map[string]string
@@ -23,7 +26,7 @@ type taskUpdates struct {
 }
 
 func newTaskUpdates() taskUpdates {
-	return taskUpdates{unreadSessions: ui.NewSignalFunc(map[string]bool{}, maps.Equal), live: ui.NewSignalFunc(map[string]local.Task{}, maps.Equal), count: ui.NewSignal(0), alerts: map[string]*mygo.Notification{}}
+	return taskUpdates{rows: ui.NewSignalFunc[[]local.Task](nil, slices.Equal), problem: ui.NewSignal(""), unreadSessions: ui.NewSignalFunc(map[string]bool{}, maps.Equal), live: ui.NewSignalFunc(map[string]local.Task{}, maps.Equal), count: ui.NewSignal(0), alerts: map[string]*mygo.Notification{}}
 }
 func noticeKey(dir, id string) string { return dir + "\x00" + id }
 func (w *Window) unread(dir, id string) bool {
@@ -67,7 +70,7 @@ func (w *Window) startServices() {
 		if w.life.Err() != nil {
 			return
 		}
-		w.recoveryTick()
+		w.startClock()
 		w.updateTasks(true)
 	})
 }
@@ -76,7 +79,11 @@ func (w *Window) updateTasks(periodic bool) {
 		return
 	}
 	if periodic {
-		w.ui.After(8*time.Second, func() { w.updateTasks(true) })
+		delay := 30 * time.Second
+		if w.updates.count.Peek() > 0 {
+			delay = 6 * time.Second
+		}
+		w.ui.After(delay, func() { w.updateTasks(true) })
 	}
 	if w.updates.active {
 		w.updates.again = true
@@ -89,16 +96,20 @@ func (w *Window) updateTasks(periodic bool) {
 		defer w.jobWorkers.Done()
 		defer cancel()
 		tasks, err := w.bundle.Core.Tasks(ctx)
-		if err == nil && w.private != nil {
-			err = (automation.Store{Private: w.private}).Reconcile(ctx, tasks, time.Now())
+		var reconcileErr error
+		if w.private != nil && ctx.Err() == nil {
+			reconcileErr = (automation.Store{Private: w.private}).Reconcile(ctx, tasks, time.Now())
 		}
 		w.post(w.life, func() {
 			w.updates.active = false
 			if err == nil {
+				w.updates.problem.Set("")
 				w.observeTasks(tasks)
+			} else if w.life.Err() == nil {
+				w.updates.problem.Set(err.Error())
 			}
-			if periodic && w.private != nil {
-				w.dispatchAutomation("")
+			if reconcileErr != nil {
+				w.recoveryError(reconcileErr)
 			}
 			if w.updates.again {
 				w.updates.again = false
@@ -160,6 +171,7 @@ func (w *Window) observeTasks(tasks []local.Task) {
 		u.alerts[k] = n
 		go func() { _ = n.ShowContext(w.life) }()
 	}
+	u.rows.Set(tasks)
 	u.initialized = true
 	u.seen = seen
 	u.count.Set(active)

@@ -31,3 +31,28 @@ func TestNextDeadlineAndLimit(t *testing.T) {
 		t.Fatal("completed task blocked scheduling")
 	}
 }
+
+func TestCalendarAndIntervalZoneChanges(t *testing.T) {
+	oldZone := time.FixedZone("old", -5*3600)
+	date := time.Date(2027, 3, 13, 9, 15, 0, 0, oldZone)
+	r := Rule{Frequency: "daily", Next: date}
+	if d := r.Deadline(); d.Hour() != 9 || d.Minute() != 15 || d.Day() != 13 || d.Location() != time.Local {
+		t.Fatal(d)
+	}
+	r.Frequency = "interval"
+	if !r.Deadline().Equal(date) {
+		t.Fatal("shifted absolute interval")
+	}
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	orig := time.Local
+	time.Local = ny
+	defer func() { time.Local = orig }()
+	r.Frequency = "daily"
+	r.advance(date)
+	if r.Next.Hour() != 9 || r.Next.Sub(date) != 23*time.Hour {
+		t.Fatal("DST", r.Next)
+	}
+}

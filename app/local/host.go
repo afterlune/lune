@@ -3,6 +3,10 @@ package local
 
 import (
 	"context"
+	"errors"
+	"io"
+	"path/filepath"
+
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/extensions/workspace"
@@ -10,8 +14,6 @@ import (
 	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
-	"io"
-	"path/filepath"
 )
 
 // Host is the process-local workspace owner.
@@ -46,7 +48,15 @@ func TaskReceipt(ctx context.Context, dir, id, submission string) (string, strin
 }
 
 // TryScheduleOwner elects a single clock per local application profile.
+// A nil closer without an error means another process owns the clock.
 // Claims still require the durable store transaction.
 func TryScheduleOwner(dir string) (io.Closer, error) {
-	return filelock.AcquireFileLock(filepath.Join(dir, "scheduler.lock"))
+	lock, err := filelock.AcquireFileLock(filepath.Join(dir, "scheduler.lock"))
+	if errors.Is(err, filelock.ErrFileLockInUse) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return lock, nil
 }

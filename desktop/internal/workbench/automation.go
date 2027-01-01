@@ -21,7 +21,36 @@ var clockIcon = shape("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2")
 
 const dateLayout = "2006-01-02 15:04"
 
-func (w *Window) dispatchAutomation(id string) {
+func (w *Window) startClock() {
+	if w.private == nil || w.bundle.Core == nil || w.scheduleWake != nil {
+		return
+	}
+	w.scheduleWake = make(chan struct{}, 1)
+	store := automation.Store{Private: w.private}
+	w.jobWorkers.Add(1)
+	go func() {
+		defer w.jobWorkers.Done()
+		store.RunClock(w.life, w.profile, w.bundle.Core, w.version, w.updates.start, w.scheduleWake, func(run automation.Run, err error) {
+			w.post(w.life, func() {
+				if err != nil {
+					w.notice.Set(tr(err.Error()))
+				}
+				if run.Session != "" {
+					w.loadSpaces(false)
+				}
+				w.updateTasks(false)
+			})
+		})
+	}()
+}
+func (w *Window) schedulesChanged() {
+	select {
+	case w.scheduleWake <- struct{}{}:
+	default:
+	}
+	w.automations()
+}
+func (w *Window) dispatchAutomation(rule automation.Rule) {
 	if w.private == nil || w.life.Err() != nil {
 		return
 	}
@@ -32,7 +61,7 @@ func (w *Window) dispatchAutomation(id string) {
 		defer w.jobWorkers.Done()
 		ctx, cancel := context.WithTimeout(w.life, 45*time.Second)
 		defer cancel()
-		run, err := store.Dispatch(ctx, w.bundle.Core, w.version, id, started, time.Now())
+		run, err := store.Dispatch(ctx, w.bundle.Core, w.version, &rule, started, time.Now())
 		if run.ID == "" && err == nil {
 			return
 		}
@@ -43,9 +72,7 @@ func (w *Window) dispatchAutomation(id string) {
 			if run.Session != "" {
 				w.loadSpaces(false)
 			}
-			if id != "" {
-				w.automations()
-			}
+			w.automations()
 			w.updateTasks(false)
 		})
 	}()
@@ -77,7 +104,7 @@ func (w *Window) automations() {
 						ui.Text(r.Name).Style(strong, ellipsis, s.Grow(1)).Tooltip(r.Workspace)
 						badge := "Paused"
 						if r.Enabled {
-							badge = r.Next.Local().Format(dateLayout)
+							badge = r.Deadline().Format(dateLayout)
 						}
 						ui.Text(tr(badge)).Style(muted)
 						toggle := "Enable"
@@ -85,22 +112,26 @@ func (w *Window) automations() {
 							toggle = "Pause"
 						}
 						ui.Button(tr(toggle)).Style(flat).OnClick(func() {
-							if err := store.SetEnabled(r.ID, !r.Enabled, time.Now()); err != nil {
+							if err := store.SetEnabled(r, !r.Enabled, time.Now()); err != nil {
 								w.task.errorText.Set(tr(err.Error()))
 								return
 							}
-							w.automations()
+							w.schedulesChanged()
+						})
+						menuIcon(tr("Schedule actions"), moreIcon, func(m *ui.Menu) {
+							m.Item(tr("Edit schedule")).OnClick(func() { w.editSchedule(r, false) })
+							m.Item(tr("Duplicate schedule")).OnClick(func() { w.editSchedule(r, true) })
 						})
 						ui.Button(tr("Run now")).OnClick(func() {
-							w.confirm(tr("Run now"), r.Name+"\n"+r.Workspace+"\n"+tr(r.Permission)+" · "+r.Model, tr("Run now"), func() { w.dispatchAutomation(r.ID) })
+							w.confirm(tr("Run now"), r.Name+"\n"+r.Workspace+"\n"+tr(r.Permission)+" · "+r.Model+"\n"+r.Prompt, tr("Run now"), func() { w.dispatchAutomation(r) })
 						})
 						iconButton(tr("Delete"), closeIcon, func() {
 							w.confirm(tr("Delete schedule"), r.Name+"\n"+tr("Existing sessions are kept."), tr("Delete"), func() {
-								if err := store.Remove(r.ID); err != nil {
+								if err := store.Remove(r); err != nil {
 									w.recoveryError(err)
 									return
 								}
-								w.automations()
+								w.schedulesChanged()
 							})
 						})
 					})
@@ -120,6 +151,9 @@ func (w *Window) automations() {
 					ui.Text(r.Started.Local().Format(dateLayout)).Style(muted)
 					ui.Text(r.Name).Style(ellipsis, s.Grow(1))
 					ui.Text(tr(r.Status)).Style(muted)
+					if r.Reason != "" {
+						ui.Text(tr(r.Reason)).Style(muted, ellipsis, s.TextColor(danger), s.MaxWidth(225)).Tooltip(tr(r.Reason))
+					}
 					if r.Session != "" {
 						ui.Button(tr("Open")).Style(flat).OnClick(func() {
 							w.visitTask(local.Task{Workspace: r.Workspace, SessionID: r.Session, ExecutionID: r.Execution}, "")
@@ -130,9 +164,14 @@ func (w *Window) automations() {
 		})
 	})
 }
-func (w *Window) newSchedule() {
+func (w *Window) newSchedule() { w.editSchedule(automation.Rule{}, false) }
+func (w *Window) editSchedule(previous automation.Rule, duplicate bool) {
 	dir := w.target.dir
-	if dir == "" || w.peer.Workspace() == nil {
+	if previous.ID != "" {
+		dir = previous.Workspace
+	}
+	if dir == "" || w.peer.Workspace() == nil || w.target.dir != dir {
+		w.task.errorText.Set(tr("Open the schedule's workspace first"))
 		return
 	}
 	models := []string{}
@@ -154,7 +193,31 @@ func (w *Window) newSchedule() {
 	at := ui.NewSignal(time.Now().Add(5 * time.Minute).Format(dateLayout))
 	interval, budget := ui.NewSignal("60"), ui.NewSignal("100000")
 	mode, freq := ui.NewSignal("read-only"), ui.NewSignal("once")
-	w.show(tr("New schedule"), 660, func() {
+	heading, save := "New schedule", "Save & enable"
+	if previous.ID != "" {
+		title.Set(previous.Name)
+		prompt.Set(previous.Prompt)
+		mode.Set(previous.Permission)
+		freq.Set(previous.Frequency)
+		if previous.Deadline().After(time.Now()) {
+			at.Set(previous.Deadline().Format(dateLayout))
+		}
+		interval.Set(strconv.Itoa(previous.Minutes))
+		budget.Set(strconv.FormatInt(previous.Budget, 10))
+		if !slices.Contains(models, previous.Model) {
+			models = append(models, previous.Model)
+		}
+		model.Set(previous.Model)
+		if duplicate {
+			heading = "Duplicate schedule"
+			title.Set(previous.Name + " · " + tr("Copy"))
+			mode.Set("read-only")
+		} else {
+			heading = "Edit schedule"
+			save = "Save"
+		}
+	}
+	w.show(tr(heading), 660, func() {
 		ui.Text(dir).Style(muted, ellipsis).Tooltip(dir)
 		ui.TextInput(title).Label(tr("Schedule name")).Placeholder(tr("Schedule name")).Focus()
 		ui.TextArea(prompt).Lines(3, 6).Placeholder(tr("Task prompt")).Label(tr("Task prompt"))
@@ -179,9 +242,9 @@ func (w *Window) newSchedule() {
 		ui.Text(tr("Each run creates a separate session. Approvals require your response.")).Style(muted)
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Justify(s.End)).Children(func() {
 			ui.Button(tr("Cancel")).OnClick(w.automations)
-			ui.PrimaryButton(tr("Save & enable")).OnClick(func() {
+			ui.PrimaryButton(tr(save)).OnClick(func() {
 				first, err := time.ParseInLocation(dateLayout, strings.TrimSpace(at.Peek()), time.Local)
-				if err != nil || !first.After(time.Now()) {
+				if err != nil || first.Format(dateLayout) != strings.TrimSpace(at.Peek()) || !first.After(time.Now()) {
 					w.task.errorText.Set(tr("Enter a future date as YYYY-MM-DD HH:MM"))
 					return
 				}
@@ -197,11 +260,19 @@ func (w *Window) newSchedule() {
 					return
 				}
 				r := automation.Rule{ID: client.ID(), Name: strings.TrimSpace(title.Peek()), Workspace: dir, Identity: identity, Model: model.Peek(), Permission: mode.Peek(), Budget: limit, Prompt: prompt.Peek(), Frequency: freq.Peek(), Next: first, Minutes: n, Enabled: true}
-				if err := (automation.Store{Private: w.private}).Add(r); err != nil {
+				store := automation.Store{Private: w.private}
+				if previous.ID != "" && !duplicate {
+					r.ID = previous.ID
+					r.Enabled = previous.Enabled
+					err = store.Replace(previous, r)
+				} else {
+					err = store.Add(r)
+				}
+				if err != nil {
 					w.task.errorText.Set(tr(err.Error()))
 					return
 				}
-				w.automations()
+				w.schedulesChanged()
 			})
 		})
 	})

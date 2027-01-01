@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/afterlune/lune/desktop/internal/testservice"
@@ -168,4 +169,24 @@ func TestScheduleClockAndEdits(t *testing.T) {
 	if err != nil || end.rules != after.rules || end.runs == after.runs {
 		t.Fatal("rewrote schedule", err)
 	}
+}
+
+func TestClockOwnership(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := local.TryScheduleOwner(dir)
+	if err != nil || owner == nil {
+		t.Fatal(err)
+	}
+	other, err := local.TryScheduleOwner(dir)
+	if err != nil || other != nil {
+		t.Error("second owner", err)
+	}
+	if err = owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := local.TryScheduleOwner(dir)
+	if err != nil || next == nil {
+		t.Fatal("failed to take over released lock", err)
+	}
+	next.Close()
 }

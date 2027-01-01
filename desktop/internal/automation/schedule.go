@@ -154,11 +154,11 @@ func (r Rule) same(other Rule) bool {
 }
 func (s Store) SetEnabled(previous Rule, enabled bool, now time.Time) error {
 	r := previous
-	if enabled && r.Frequency == "once" && !r.Next.After(now) {
+	if enabled && r.Frequency == "once" && !r.Deadline().After(now) {
 		return errors.New("choose Run now for an elapsed one-time schedule")
 	}
 	r.Enabled = enabled
-	if enabled && !r.Next.After(now) {
+	if enabled && !r.Deadline().After(now) {
 		r.advance(now)
 	}
 	return s.Replace(previous, r)
@@ -174,8 +174,18 @@ func (s Store) Remove(previous Rule) error {
 		return platform.ErrStale
 	})
 }
+
+// Deadline follows the system calendar for daily and weekly schedules.
+// Intervals and one-time runs retain their absolute instants.
+func (r Rule) Deadline() time.Time {
+	if r.Frequency == "daily" || r.Frequency == "weekly" {
+		t := r.Next
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.Local)
+	}
+	return r.Next.In(time.Local)
+}
 func (r *Rule) advance(now time.Time) {
-	r.Next = r.Next.In(time.Local)
+	r.Next = r.Deadline()
 	switch r.Frequency {
 	case "once":
 		r.Enabled = false
@@ -187,7 +197,7 @@ func (r *Rule) advance(now time.Time) {
 		if r.Frequency == "weekly" {
 			days = 7
 		}
-		for !r.Next.After(now) {
+		for !r.Deadline().After(now) {
 			r.Next = r.Next.AddDate(0, 0, days)
 		}
 	}
@@ -234,10 +244,10 @@ func (s Store) claim(now, started time.Time, manual *Rule) (Rule, Run, error) {
 				if !r.same(*manual) {
 					continue
 				}
-			} else if !r.Enabled || r.Next.After(now) {
+			} else if !r.Enabled || r.Deadline().After(now) {
 				continue
 			}
-			missed := manual == nil && (r.Next.Before(started) || now.Sub(r.Next) > time.Minute)
+			missed := manual == nil && (r.Deadline().Before(started) || now.Sub(r.Deadline()) > time.Minute)
 			if !missed && c.busy(r.ID) {
 				if manual != nil {
 					return errors.New("another automation is still active")

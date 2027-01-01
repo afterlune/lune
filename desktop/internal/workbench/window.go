@@ -19,11 +19,12 @@ import (
 )
 
 type Window struct {
-	updates    taskUpdates
-	jobWorkers sync.WaitGroup
-	private    *platform.PrivateStore
-	recoveries map[string]*draftBackup
-	editors    map[string]*editorBackup
+	scheduleWake chan struct{}
+	updates      taskUpdates
+	jobWorkers   sync.WaitGroup
+	private      *platform.PrivateStore
+	recoveries   map[string]*draftBackup
+	editors      map[string]*editorBackup
 
 	refs                      *ui.Signal[[]reference]
 	verifying                 *ui.Signal[bool]

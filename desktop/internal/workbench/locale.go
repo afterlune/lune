@@ -18,6 +18,16 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"could not label automation":                 "无法设置自动化任务名称",
+	"application closed before admission":        "任务受理前应用已关闭",
+	"saved state changed in another window":      "其他窗口已修改保存的内容",
+	"No successful execution receipt":            "未找到成功执行的回执",
+	"Task failed · open the session for details": "任务失败，打开会话查看详情",
+	"Open the schedule's workspace first":        "请先打开计划所属的工作区",
+	"Duplicate schedule":                         "复制计划",
+	"Edit schedule":                              "编辑计划",
+	"Schedule actions":                           "计划操作",
+
 	"Delegated by ": "委派自",
 	"admission unconfirmed · check task center":       "提交结果待确认，请检查任务中心",
 	"permission not available":                        "所选权限不可用",

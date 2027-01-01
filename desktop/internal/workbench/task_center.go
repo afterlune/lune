@@ -52,39 +52,27 @@ func (w *Window) taskCenter() {
 	w.show(tr("Task center"), 880, func() {
 		ctx, cancel := context.WithCancel(w.life)
 		ui.OnCleanup(cancel)
-		rows := ui.NewSignalFunc[[]local.Task](nil, nil)
-		query, filter, problem := ui.NewSignal(""), ui.NewSignal("All"), ui.NewSignal("")
-		loading := ui.NewSignal(false)
+		rows := w.updates.rows
+		query, filter, problem := ui.NewSignal(""), ui.NewSignal("All"), w.updates.problem
 		refresh := func() {
-			if loading.Peek() || ctx.Err() != nil {
-				return
+			if ctx.Err() == nil {
+				w.updateTasks(false)
 			}
-			loading.Set(true)
-			go func() {
-				tasks, err := w.bundle.Core.Tasks(ctx)
-				w.post(ctx, func() {
-					loading.Set(false)
-					if err != nil {
-						problem.Set(err.Error())
-						return
-					}
-					problem.Set("")
-					rows.Set(tasks)
-				})
-			}()
 		}
 		refresh()
 		var tick func()
 		tick = func() {
 			if ctx.Err() == nil {
-				refresh()
+				if !w.desktop.hidden.Peek() {
+					refresh()
+				}
 				w.ui.After(3*time.Second, tick)
 			}
 		}
 		w.ui.After(3*time.Second, tick)
 		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 			ui.SearchField(query).Placeholder(tr("Project, session or tool")).Label(tr("Search tasks")).Style(field, s.MinWidth(0), s.Grow(1))
-			iconButton(tr("Refresh"), refreshIcon, refresh).Disabled(loading)
+			iconButton(tr("Refresh"), refreshIcon, refresh)
 		})
 		ui.Row().Style(s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
 			for _, status := range []string{"All", "running", "Waiting", "queued", "paused", "completed", "failed"} {
@@ -110,7 +98,7 @@ func (w *Window) taskCenter() {
 			}
 			return out
 		}, slices.Equal)
-		ui.Show(func() bool { return !loading.Get() && len(matches.Get()) == 0 }, func() { ui.Text(tr("No matching tasks")).Style(muted) })
+		ui.Show(func() bool { return len(matches.Get()) == 0 }, func() { ui.Text(tr("No matching tasks")).Style(muted) })
 		ui.List(matches, func(row local.Task) string { return row.Workspace + "\x00" + row.SessionID + "\x00" + row.ExecutionID }, func(row local.Task, _ ui.ListRow) {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(11, 12), s.Gap(7), s.BorderWidth(0, 0, 1, 0), s.BorderColor(hairline)).Children(func() {
 				color := quiet

@@ -15,13 +15,21 @@ func (c Catalog) delay(now time.Time) time.Duration {
 		if !r.Enabled || !r.valid() {
 			continue
 		}
-		left := r.Next.Sub(now)
-		if left <= 0 && c.busy(r.ID) {
+		left := r.Deadline().Sub(now)
+		if left <= 0 && left >= -time.Minute && c.busy(r.ID) {
 			left = 5 * time.Second
 		}
 		d = min(d, left)
 	}
 	return max(0, d)
+}
+func (c Catalog) blocked(now time.Time) bool {
+	for _, r := range c.Rules {
+		if r.Enabled && !r.Deadline().After(now) && c.busy(r.ID) {
+			return true
+		}
+	}
+	return false
 }
 func (s Store) RunClock(ctx context.Context, dir string, host *local.Host, version string, started time.Time, wake <-chan struct{}, report func(Run, error)) {
 	timer := time.NewTimer(0)
@@ -40,6 +48,11 @@ func (s Store) RunClock(ctx context.Context, dir string, host *local.Host, versi
 		if !owner {
 			lock, err := local.TryScheduleOwner(dir)
 			if err != nil {
+				report(Run{}, err)
+				timer.Reset(30 * time.Second)
+				continue
+			}
+			if lock == nil {
 				timer.Reset(3 * time.Second)
 				continue
 			}
@@ -53,6 +66,16 @@ func (s Store) RunClock(ctx context.Context, dir string, host *local.Host, versi
 			continue
 		}
 		now := time.Now()
+		// A blocked deadline must be able to advance even when the dashboard
+		// cannot load an unrelated workspace. Only exact receipts count.
+		if c.blocked(now) {
+			lookup, stop := context.WithTimeout(ctx, 3*time.Second)
+			err = s.Reconcile(lookup, nil, now)
+			stop()
+			if err != nil {
+				report(Run{}, err)
+			}
+		}
 		if wait := c.delay(now); wait > 0 {
 			timer.Reset(wait)
 			continue
