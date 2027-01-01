@@ -267,8 +267,9 @@ func (w *Window) terminalPane(tab *console) {
 				w.activeShell.Set(tab)
 			}
 		})
-		if w.activeShell.Peek() == tab {
-			tab.view.Focus()
+		if w.activeShell.Peek() == tab && !tab.searching.Peek() {
+			// The split may still be collapsed when this branch is built.
+			tab.view.AutoFocus()
 		}
 	})
 }

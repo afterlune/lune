@@ -213,9 +213,19 @@ func TestTerminalTabs(t *testing.T) {
 	svc := testservice.Start(t, "http://127.0.0.1:1")
 	w, tt := testerWindow(t, svc)
 	waitUI(t, w, tt, w.canSubmit)
-	w.openPanel("terminal")
+	if err := tt.Focus("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackquote)
 	waitUI(t, w, tt, func() bool { return w.activeShell.Peek() != nil })
 	first := w.activeShell.Peek()
+	if !first.focused {
+		t.Fatal("terminal shortcut left keyboard focus in the composer")
+	}
+	tt.Type("echo shell")
+	if w.input.Peek() != "" {
+		t.Fatal("terminal text reached the chat draft")
+	}
 	w.newShell(nil)
 	second := w.activeShell.Peek()
 	if second == nil || first == second {
