@@ -21,6 +21,7 @@ var actions = []action{
 	{"/files", "Open workspace files", "", "workspace.files"},
 	{"/git", "Git", "", ""},
 	{"/tasks", "Task center", "", ""},
+	{"/drafts", "Recovery center", "", ""},
 	{"/automations", "Automations", "", ""},
 	{"/isolate", "Execution location", "", ""},
 	{"/review", "Review changes", "", "review.workspace"},
@@ -72,13 +73,18 @@ func (w *Window) available(a action) bool {
 
 func (w *Window) actions(query string) []action {
 	query = strings.TrimPrefix(strings.ToLower(query), "/")
-	var out []action
+	var out, other []action
 	for _, a := range actions {
-		if w.available(a) && (strings.Contains(a.name, query) || strings.Contains(a.shortcut, query) || strings.Contains(strings.ToLower(tr(a.description)), query)) {
+		if !w.available(a) {
+			continue
+		}
+		if strings.HasPrefix(a.name, "/"+query) || strings.HasPrefix(a.shortcut, "/"+query) {
 			out = append(out, a)
+		} else if strings.Contains(a.name, query) || strings.Contains(a.shortcut, query) || strings.Contains(strings.ToLower(tr(a.description)), query) {
+			other = append(other, a)
 		}
 	}
-	return out
+	return append(out, other...)
 }
 
 func parseAction(text string) (action, string) {
@@ -317,6 +323,9 @@ func (w *Window) run(command, arg string) {
 		return
 	}
 	switch command {
+	case "/drafts":
+		w.recoveryCenter()
+		return
 	case "/automations":
 		w.automations()
 		return

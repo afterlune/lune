@@ -142,7 +142,7 @@ func (w *Window) listPage(initial bool, offset int) {
 		} else if t := w.tools(); t.scope != "" && t.scope == w.scope {
 			last, fresh = t.selected, t.selected == ""
 		} else if w.private != nil {
-			if pending := w.loadDraftBackup(w.scope + "\x00"); pending.rev != 0 {
+			if pending := w.loadDraftBackup(w.scope + "\x00"); pending.present {
 				last, fresh = "", true
 			}
 		}
@@ -374,6 +374,7 @@ func (w *Window) navigation() {
 					{"Search", searchIcon, func() { w.nav.searching.Set(true); w.loadSpaces(false) }},
 					{"Task center", pulseIcon, w.taskCenter},
 					{"Automations", clockIcon, w.automations},
+					{"Recovery center", refreshIcon, w.recoveryCenter},
 					{"Agent team", botIcon, func() {
 						if w.target.label() == "" {
 							w.choose()

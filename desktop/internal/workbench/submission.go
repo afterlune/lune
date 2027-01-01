@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -37,13 +38,8 @@ func (w *Window) restoreDraft() {
 	if w.private != nil {
 		if _, ok := w.drafts[w.draftKey]; !ok {
 			r := w.loadDraftBackup(w.draftKey)
-			if r.rev != 0 {
-				refs := slices.Clone(r.data.Refs)
-				for i := range refs {
-					if refs[i].Path != "" {
-						refs[i].Stale = true
-					}
-				}
+			if r.present {
+				refs := recoveredRefs(r.data.Refs)
 				w.drafts[w.draftKey] = draft{text: r.data.Text, refs: refs, files: r.data.Files, plan: r.data.Plan}
 				w.notice.Set(tr("Recovered draft · check before sending"))
 			}
@@ -181,7 +177,18 @@ func (w *Window) withSession(run func()) {
 			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
 			if w.backupDraft("") {
-				w.forgetDraft(oldKey, "")
+				// Keep the previous durable copy if the new draft cannot be published.
+				next := w.recoveries[w.draftKey].target
+				if old := w.recoveries[oldKey]; old != nil && old.present {
+					old.present = false
+					old.data = storedDraft{}
+					w.queueBackup(backupJob{old.target, func() (any, error) {
+						if _, failed := w.writer.failures[next]; failed {
+							return nil, platform.ErrVault
+						}
+						return nil, nil
+					}})
+				}
 			}
 			w.selection.draft.Set(nil)
 			w.resumeSelection()

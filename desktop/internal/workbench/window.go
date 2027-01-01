@@ -19,6 +19,7 @@ import (
 )
 
 type Window struct {
+	writer       recoveryWriter
 	scheduleWake chan struct{}
 	updates      taskUpdates
 	jobWorkers   sync.WaitGroup

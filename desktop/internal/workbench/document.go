@@ -27,12 +27,15 @@ type document struct {
 	checking                     bool
 }
 
-func newDocument(name string, ws *review.Workspace, data review.Document) *document {
+func (w *Window) newDocument(name string, ws *review.Workspace, data review.Document) *document {
 	d := &document{name: name, local: ws, saved: data, state: readOnlyEditor(name, data.Text), dirty: ui.NewSignal(false), busy: ui.NewSignal(false), changed: ui.NewSignal(false), pinned: ui.NewSignal(false)}
 	if ws != nil {
 		d.state.ReadOnly = false
 		d.state.DiffBase = editor.NewBuffer(data.Text)
-		d.state.Buffer.OnEdit(func(_, _ editor.Snapshot, _ []editor.Change) { d.dirty.Set(d.state.Buffer.Modified()) })
+		d.state.Buffer.OnEdit(func(_, _ editor.Snapshot, _ []editor.Change) {
+			d.dirty.Set(d.state.Buffer.Modified())
+			w.recoveryChanged()
+		})
 	}
 	return d
 }
@@ -103,7 +106,7 @@ func (w *Window) openDocument(name string, line int) {
 				w.replaceDocument(prev, data)
 				return
 			}
-			d := newDocument(name, ws, data)
+			d := w.newDocument(name, ws, data)
 			f.docs.Set(append(slices.Clone(f.docs.Peek()), d))
 			f.show(d)
 			if line > 0 {
@@ -163,10 +166,11 @@ func (w *Window) replaceDocument(d *document, data review.Document) {
 	if i < 0 {
 		return
 	}
-	next := newDocument(d.name, d.local, data)
+	next := w.newDocument(d.name, d.local, data)
 	next.pinned.Set(d.pinned.Peek())
 	next.state.GoTo(d.state.CursorPos())
 	docs[i] = next
+	w.recoveryChanged()
 	f.docs.Set(docs)
 	if f.file.Peek() == d.name {
 		f.show(next)
@@ -252,6 +256,7 @@ func (w *Window) saveDocuments(docs []*document, done func()) {
 				return
 			}
 			d.saved = saved
+			w.recoveryChanged()
 			d.state.Buffer.MarkSavedAt(snapshot)
 			d.state.DiffBase = editor.NewBuffer(saved.Text)
 			d.dirty.Set(d.state.Buffer.Modified())

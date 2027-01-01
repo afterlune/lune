@@ -100,3 +100,95 @@ func TestCreateScheduleFromDialog(t *testing.T) {
 		t.Fatal("did not create a read-only schedule", err, w.task.errorText.Peek())
 	}
 }
+
+func TestRecoveryConcurrentCopies(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Window {
+		db, err := platform.OpenPrivate(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := New(platform.Bundle{}, "test", "")
+		w.usePrivate(db)
+		w.scope = "local\x00workspace"
+		w.restoreDraft()
+		t.Cleanup(w.Close)
+		return w
+	}
+	a, b := open(), open()
+	for i, w := range []*Window{a, b} {
+		w.input.Set([]string{"first", "second"}[i])
+		if !w.flushRecovery() {
+			t.Fatal("flush")
+		}
+	}
+	items, err := recoveryItems(a.private, a.scope)
+	if err != nil || len(items) != 2 || items[0].At.IsZero() || items[0].Draft.Text != "second" || items[1].Draft.Text != "first" {
+		t.Fatal("lost competing draft", err)
+	}
+	if _, err = a.private.Put(items[0].bucket, items[0].ID, items[0].revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.input.Set("third")
+	if !b.flushRecovery() {
+		t.Fatal("edit after removal")
+	}
+	items, err = recoveryItems(a.private, a.scope)
+	if err != nil || len(items) != 2 || items[0].Draft.Text != "third" || items[1].Draft.Text != "first" {
+		t.Fatal("recreated conflict", err)
+	}
+	b.input.Set("")
+	if !b.flushRecovery() {
+		t.Fatal("clear conflict")
+	}
+	items, err = recoveryItems(a.private, a.scope)
+	if err != nil || len(items) != 1 || items[0].Draft.Text != "first" {
+		t.Fatal("removed other window", err)
+	}
+	items, err = recoveryItems(a.private, "other")
+	if err != nil || len(items) != 0 {
+		t.Fatal("workspace isolation")
+	}
+}
+func TestRecoveryIndependentFileWrites(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	db, err := platform.OpenPrivate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(platform.Bundle{Core: svc.Core}, "test", svc.Workspace)
+	w.usePrivate(db)
+	tt := ui.NewTester(w.View, 1240, 760)
+	defer tt.Close()
+	defer w.Close()
+	waitUI(t, w, tt, w.canSubmit)
+	first := w.restoreBuffer(unsavedFile{Name: "a.txt", Text: "unsaved"})
+	w.restoreBuffer(unsavedFile{Name: "b.txt", Text: "unchanged"})
+	if !w.flushRecovery() {
+		t.Fatal("edits")
+	}
+	before, err := recoveryItems(db, w.scope)
+	if err != nil || len(before) != 2 {
+		t.Fatal("files", err)
+	}
+	first.state.Buffer.Edit(editor.Edit{Text: "new "})
+	w.input.Set("pending")
+	tt.Advance(500 * time.Millisecond)
+	w.writer.done.Wait()
+	after, err := recoveryItems(db, w.scope)
+	if err != nil || len(after) != 3 || after[1].revision == before[0].revision || after[2].revision != before[1].revision {
+		t.Fatal("unchanged editor rewritten or draft missing", err, len(after))
+	}
+	w.recoveryCenter()
+	pending := w.dialog.Peek()
+	waitUI(t, w, tt, func() bool { return w.dialog.Peek() != pending })
+	w.reviewRecovery(after[0])
+	tt.Advance(400 * time.Millisecond)
+	if err := tt.Click("Restore in new session"); err != nil {
+		t.Fatal(err)
+	}
+	waitUI(t, w, tt, func() bool { return w.selected.Peek() != "" && w.input.Peek() == "pending" })
+	if tasks, err := svc.Core.Tasks(t.Context()); err != nil || len(tasks) > 0 {
+		t.Fatal("implicit submission", err)
+	}
+}

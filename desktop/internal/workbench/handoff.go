@@ -60,13 +60,13 @@ func (w *Window) transferMessage(m *message, rerun bool) {
 					w.task.errorText.Set(tr("Check the attachments before continuing"))
 					return
 				}
-				w.createFromSelection(nil, draft.Peek(), files)
+				w.createFromSelection(nil, storedDraft{Text: draft.Peek(), Files: files})
 			})
 		})
 	})
 }
 
-func (w *Window) createFromSelection(history []client.Params, text string, files []attachment) {
+func (w *Window) createFromSelection(history []client.Params, data storedDraft) {
 	if w.sending.Peek() || !w.ready.Peek() {
 		return
 	}
@@ -90,8 +90,10 @@ func (w *Window) createFromSelection(history []client.Params, text string, files
 				return
 			}
 			w.selectSession(created.ID)
-			w.input.Set(text)
-			w.files.Set(files)
+			w.input.Set(data.Text)
+			w.files.Set(data.Files)
+			w.refs.Set(recoveredRefs(data.Refs))
+			w.task.plan.Set(data.Plan)
 			w.backupDraft("")
 			w.list(false)
 		})
@@ -135,7 +137,7 @@ func (w *Window) forkThrough(m *message) {
 				w.task.errorText.Set(tr("History changed · try again"))
 				return
 			}
-			w.createFromSelection(history, "", nil)
+			w.createFromSelection(history, storedDraft{})
 		})
 	})
 }

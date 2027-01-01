@@ -89,6 +89,15 @@ func (w *Window) Bind(win *mygo.Window) {
 				return
 			}
 		}
+		if !w.flushRecovery() {
+			event.PreventDefault()
+			approved = false
+			for _, doc := range w.allDocuments() {
+				doc.discarding = false
+			}
+			w.notice.Set(tr("Cannot save or read private recovery data"))
+			return
+		}
 		if d.startupError == "" {
 			p := w.preferences()
 			if p != d.prefs.Peek() {

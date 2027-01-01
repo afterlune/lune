@@ -75,6 +75,7 @@ func (w *Window) View() {
 		return
 	}
 	w.desktop.mounted = true
+	w.startRecovery()
 	w.startServices()
 	w.ui.Post(func() {
 		if w.desktop.startupError != "" {
