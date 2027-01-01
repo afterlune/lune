@@ -29,7 +29,23 @@ function Invoke-WebRequest {
         throw "Unexpected download URL: $Uri"
     }
 }
-$originalPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+# Keep the real process PATH local to this child, and simulate persisted
+# user PATH in memory. A failed installer must never edit a developer's PATH.
+class FixturePath {
+    static [string] $UserPath = 'C:\fixture'
+    static [string] GetEnvironmentVariable([string] $name, [string] $scope) {
+        if ($name -ne 'Path') { throw 'Unexpected variable' }
+        if ($scope -eq 'User') { return [FixturePath]::UserPath }
+        if ($scope -ne 'Process') { throw 'Unexpected scope' }
+        return $env:Path
+    }
+    static [void] SetEnvironmentVariable([string] $name, [string] $value, [string] $scope) {
+        if ($name -ne 'Path') { throw 'Unexpected variable' }
+        if ($scope -eq 'User') { [FixturePath]::UserPath = $value; return }
+        if ($scope -ne 'Process') { throw 'Unexpected scope' }
+        $env:Path = $value
+    }
+}
 $helperLock = $null
 try {
     $bin = Join-Path $env:LOCALAPPDATA 'Programs\lune\bin'
@@ -37,16 +53,18 @@ try {
         $helperLock = [IO.File]::Open((Join-Path $bin 'lune-sandbox.exe'), 'Open', 'Read', 'None')
     }
     $installer = [IO.File]::ReadAllText($env:LUNE_TEST_INSTALLER)
+    foreach ($method in @('GetEnvironmentVariable', 'SetEnvironmentVariable')) {
+        $installer = $installer.Replace("[Environment]::$method", "[FixturePath]::$method")
+    }
     & ([scriptblock]::Create($installer))
     foreach ($scope in @('Process', 'User')) {
-        $path = [Environment]::GetEnvironmentVariable('Path', $scope)
+        $path = [FixturePath]::GetEnvironmentVariable('Path', $scope)
         if (@($path -split ';' | Where-Object { $_ -eq $bin }).Count -ne 1) {
             throw "Expected the install directory once in $scope PATH."
         }
     }
 } finally {
     if ($helperLock) { $helperLock.Dispose() }
-    [Environment]::SetEnvironmentVariable('Path', $originalPath, 'User')
 }
 """
 
@@ -176,6 +194,9 @@ def check_target(release, target, native):
         run()
         names = ["lune" + EXE, "lune-sandbox" + EXE, "engram" + EXE]
         installed = [(bin_dir / name).read_bytes() for name in names]
+        state = config.parent / "native" / "retained"
+        state.parent.mkdir(exist_ok=True)
+        state.write_bytes(b"fixture")
         assert '"models"' in config.read_text()
         backup.rename(legacy)
         config.write_text('{"preserved":true}\n')
@@ -206,6 +227,11 @@ def check_target(release, target, native):
             actual = subprocess.check_output([str(bin_dir / names[0]), "--version"], env=install_env, text=True, timeout=10)
             assert actual.strip() == f"lune {version} ({target.replace('-', '/')})", actual
             subprocess.run([sys.executable, str(SCRIPTS / "smoke-lune.py"), str(bin_dir / names[0])], check=True, timeout=90)
+        # CLI removal only unlinks the three installed programs.
+        for name in names:
+            (bin_dir / name).unlink()
+        assert state.read_bytes() == b"fixture"
+        assert config.read_text() == '{"preserved":true}\n'
     print(f"Installer checks passed for {target}.")
 
 
