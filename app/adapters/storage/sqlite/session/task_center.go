@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -29,22 +28,28 @@ func ReadTasks(ctx context.Context, path, workspace string) ([]TaskSummary, erro
 		return nil, err
 	}
 	defer db.Close()
-	// Include the entire live queue independently of the recent history limit.
+	// Resolve session metadata and live tools once per task before expanding
+	// usage attempts. A long turn can have hundreds of usage records.
 	rows, err := db.QueryContext(ctx, `WITH recent AS (
  SELECT session_id,execution_id,status,updated_at FROM turn_results
  WHERE status IN ('completed','failed','cancelled','discarded') ORDER BY updated_at DESC LIMIT 100
  ), tasks AS (
  SELECT session_id,execution_id,status,updated_at FROM queued_turn_inputs
  UNION ALL SELECT * FROM recent
- )
+ ), summaries AS MATERIALIZED (
  SELECT t.session_id,t.execution_id,t.status,t.updated_at,
- COALESCE(json_extract(CAST(s.data AS TEXT),'$.title'),''),
- COALESCE((SELECT min(created_at) FROM execution_log WHERE session_id=t.session_id AND execution_id=t.execution_id AND status='active'),0),
- COALESCE((SELECT name FROM tool_invocations WHERE session_id=t.session_id AND execution_id=t.execution_id AND status IN ('running','waiting','unknown') ORDER BY updated_at DESC LIMIT 1),''),
- u.payload
+ COALESCE(json_extract(CAST(s.data AS TEXT),'$.title'),'') AS title,
+ COALESCE((SELECT min(created_at) FROM execution_log WHERE session_id=t.session_id AND execution_id=t.execution_id AND status='active'),0) AS started,
+ COALESCE((SELECT name FROM tool_invocations WHERE session_id=t.session_id AND execution_id=t.execution_id AND status IN ('running','waiting','unknown') ORDER BY updated_at DESC LIMIT 1),'') AS tool
  FROM tasks t JOIN sessions s ON s.id=t.session_id
- LEFT JOIN usage_log u ON u.session_id=t.session_id AND u.execution_id=t.execution_id
- WHERE s.workspace=? AND json_type(CAST(s.data AS TEXT),'$.delegation') IS NULL ORDER BY t.updated_at DESC,t.session_id,t.execution_id,u.seq`, workspace)
+ WHERE s.workspace=? AND json_type(CAST(s.data AS TEXT),'$.delegation') IS NULL
+ )
+ SELECT t.*,coalesce(json_extract(CAST(u.payload AS TEXT),'$.model'),''),
+ coalesce(json_extract(CAST(u.payload AS TEXT),'$.available'),0),
+ coalesce(json_extract(CAST(u.payload AS TEXT),'$.usage.total_tokens'),0)
+ FROM summaries t LEFT JOIN usage_log u ON u.session_id=t.session_id AND u.execution_id=t.execution_id
+ AND json_valid(CAST(u.payload AS TEXT))
+ ORDER BY t.updated_at DESC,t.session_id,t.execution_id,u.seq`, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -52,9 +57,11 @@ func ReadTasks(ctx context.Context, path, workspace string) ([]TaskSummary, erro
 	var out []TaskSummary
 	for rows.Next() {
 		var t TaskSummary
-		var updated, start int64
-		var usage []byte
-		if err := rows.Scan(&t.SessionID, &t.ExecutionID, &t.Status, &updated, &t.Title, &start, &t.Tool, &usage); err != nil {
+		var updated, start, tokens int64
+		var model string
+		var measured bool
+
+		if err := rows.Scan(&t.SessionID, &t.ExecutionID, &t.Status, &updated, &t.Title, &start, &t.Tool, &model, &measured, &tokens); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].SessionID != t.SessionID || out[len(out)-1].ExecutionID != t.ExecutionID {
@@ -68,26 +75,13 @@ func ReadTasks(ctx context.Context, path, workspace string) ([]TaskSummary, erro
 			}
 			out = append(out, t)
 		}
-		if len(usage) == 0 {
-			continue
-		}
-		var record struct {
-			Model     string
-			Available bool
-			Usage     struct {
-				Total int64 `json:"total_tokens"`
-			}
-		}
-		if json.Unmarshal(usage, &record) != nil {
-			continue
-		}
 		row := &out[len(out)-1]
-		if record.Model != "" {
-			row.Model = record.Model
+		if model != "" {
+			row.Model = model
 		}
-		if record.Available {
+		if measured {
 			row.Measured = true
-			row.Tokens += record.Usage.Total
+			row.Tokens += tokens
 		}
 	}
 	return out, rows.Err()
