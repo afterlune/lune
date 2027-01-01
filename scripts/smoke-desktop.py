@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start a packaged Lune window against an offline, disposable session service."""
+"""Start a packaged Lune window with a disposable, embedded runtime."""
 
 import argparse
 from contextlib import closing
@@ -33,7 +33,7 @@ class Model(fixture["Model"]):
             raise RuntimeError("window did not close")
         if self.run_after_close and len(self.requests) == 1:
             return {"type": "function_call", "call_id": "post-close",
-                    "name": "command", "arguments": json.dumps({"command": "printf completed >> owned.txt"})}
+                    "name": "command", "arguments": json.dumps({"command": "printf completed >> owned.txt", "yield_time_ms": 5000})}
         return super().output(request)
 
 
@@ -64,7 +64,7 @@ def interact(gui, project, env):
     def window():
         tree = subprocess.check_output(["xwininfo", "-root", "-tree"], env=env, text=True)
         return next((int(line.split()[0], 16) for line in tree.splitlines()
-                     if '"Lune"' in line and "1340x860" in line), None)
+                     if '"Lune"' in line and "1440x960" in line), None)
 
     wid = wait(gui, window, "the native window")
     x, test = c.CDLL("libX11.so.6"), c.CDLL("libXtst.so.6")
@@ -84,11 +84,13 @@ def interact(gui, project, env):
             key(value, 0)
         x.XSync(display, 0)
 
-    # Give the native controls a frame to mount after the workspace opens.
+    # Empty and resumed sessions lay out the composer at different heights.
     time.sleep(.25)
-    test.XTestFakeMotionEvent(display, 0, 670, 813, 0)
-    for down in (1, 0):
-        test.XTestFakeButtonEvent(display, 1, down, 10)
+    key(0xffe3, 1)
+    key(0xffe1, 1)
+    send("m")
+    key(0xffe1, 0)
+    key(0xffe3, 0)
     send("verify native work\n")
     wait(gui, Model.waiting.is_set, "the admitted request")
     key(0xffe3, 1)
@@ -110,8 +112,6 @@ def interact(gui, project, env):
     x.XSendEvent(display, wid, 0, 0, c.byref(ev))
     x.XSync(display, 0)
     x.XCloseDisplay(display)
-    if gui.wait(10) != 0:
-        raise RuntimeError("desktop did not close cleanly")
     wait_for_exit = time.monotonic() + 5
     while time.monotonic() < wait_for_exit:
         try:
@@ -125,102 +125,86 @@ def interact(gui, project, env):
         raise RuntimeError("manual shell survived window closure")
 
 
-def scenario(root, project, env, model, core, exe):
-    kwargs = dict(env=env, cwd=project)
-    service = subprocess.Popen([core, "__local-service"], **kwargs)
-    try:
-        endpoint = root / ".lune/local" / ("access" if windows else "service.sock")
-        wait(service, endpoint.exists, "the isolated service")
-        client = subprocess.Popen([core, "local", project], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, text=True, encoding="utf-8", **kwargs)
-        try:
-            def call(method, **params):
-                request = dict(jsonrpc="2.0", id=1, method=method, params=params)
-                client.stdin.write(json.dumps(request) + "\n")
-                client.stdin.flush()
-                reply = json.loads(client.stdout.readline())
-                if "result" not in reply:
-                    raise RuntimeError(f"smoke fixture failed at {method}")
-                return reply["result"]
-
-            call("runtime.hello", clientName="desktop-smoke", clientVersion="1")
-            session = call("session.create", interactive=True)["id"]
-
-            def active():
-                data = subprocess.check_output([core, "local-request", "index"], input=b"{}", timeout=8, **kwargs)
-                return any(item.get("lastSessionId") == session for item in json.loads(data))
-
-            if active():
-                raise RuntimeError("fixture already marked its own session active")
-            gui = subprocess.Popen([exe, "--workspace", project], **kwargs)
-            try:
-                wait(gui, active, "the installed UI selecting a real session")
-                if linux:
-                    interact(gui, project, env)
-                else:
-                    # No accessibility permission or keystroke injection on
-                    # native runners. Exercise actual widgets in the Go tests.
-                    wait(gui, lambda: call("runtime.state", sessionId=session)["task"]["status"] == "idle",
-                         "the idle runtime")
-            finally:
-                stop(gui)
-            if linux:
-                model.proceed.set()
-
-                def complete():
-                    view = call("session.view", sessionId=session)
-                    return (view.get("lastResult", {}).get("status") == "completed"
-                            and fixture["REPLY"] in json.dumps(view["entries"]))
-
-                wait(service, complete, "the turn completing after window close")
-                if len(model.requests) != 1:
-                    raise RuntimeError("duplicate provider request")
-        finally:
-            client.stdin.close()
-            stop(client)
-    finally:
-        model.proceed.set()
-        stop(service)
-
-
-def appimage_scenario(home, project, env, exe):
-    # Start with no client or daemon. Only the AppImage may activate the
-    # service. No observer can accidentally restart it after unmount.
-    local = home / ".lune/local"
-    marker = local / "access"
+def scenario(home, project, env, exe):
     gui = subprocess.Popen([exe, "--workspace", project], env=env, cwd=project)
     try:
-        wait(gui, marker.exists, "automatic service activation")
-        generation = marker.stat().st_mtime_ns
-        dbpath, = wait(gui, lambda: list((home / ".lune/workspaces").glob("*/*.db")), "workspace initialization")
-        time.sleep(.6)
-        interact(gui, project, env)
-        if exe.name == "AppRun":
-            exe.parent.rename(home / "unmounted")
-        Model.proceed.set()
-        deadline = time.monotonic() + 25
-        while len(Model.requests) < 2 and time.monotonic() < deadline:
-            time.sleep(.1)
-        result = project / "owned.txt"
-        if len(Model.requests) != 2 or not result.exists() or result.read_text() != "completed":
-            raise RuntimeError("the service did not start a new command after unmount")
-        if marker.stat().st_mtime_ns != generation:
-            raise RuntimeError("unexpected daemon restart")
+        dbfile, = wait(gui, lambda: list((home / ".lune/workspaces").glob("*/lune-v8.db")), "embedded workspace")
+        if (home / ".lune/local").exists():
+            raise RuntimeError("unexpected local service")
+        if linux:
+            interact(gui, project, env)
+            if gui.poll() is not None:
+                raise RuntimeError("process abandoned an accepted turn")
+            if exe.name == "AppRun":
+                exe.parent.rename(home / "unmounted")
+            Model.proceed.set()
+            if gui.wait(35) != 0:
+                raise RuntimeError("embedded runtime failed to finish")
+            with closing(sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)) as db:
+                rows = db.execute("SELECT status,response FROM turn_results").fetchall()
+            if len(rows) != 1 or rows[0][0] != "completed" or fixture["REPLY"].encode() not in (rows[0][1] or b""):
+                raise RuntimeError("expected one durable completion after close")
+            if len(Model.requests) != (2 if Model.run_after_close else 1):
+                raise RuntimeError("unexpected number of model requests")
+            if Model.run_after_close and (project / "owned.txt").read_text() != "completed":
+                raise RuntimeError("missing post-close command result")
+        elif windows:
+            # Target only the disposable process, never another Lune window.
+            user = c.windll.user32
+            def window():
+                found = []
+                @c.WINFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p)
+                def visit(hwnd, _):
+                    pid = c.c_ulong()
+                    user.GetWindowThreadProcessId(c.c_void_p(hwnd), c.byref(pid))
+                    if pid.value == gui.pid and user.IsWindowVisible(c.c_void_p(hwnd)):
+                        found.append(hwnd)
+                    return 1
+                user.EnumWindows(visit, 0)
+                return found[0] if found else None
+            hwnd = wait(gui, window, "desktop window")
+            time.sleep(.6)
+            frame = c.c_void_p(hwnd)
+            user.FindWindowExW.restype = c.c_void_p
+            target = c.c_void_p(wait(gui, lambda: user.FindWindowExW(frame, None, "MyGoSurface", None), "the MyGo surface"))
+            class Rect(c.Structure):
+                _fields_ = [(name, c.c_long) for name in ("left", "top", "right", "bottom")]
+            rect = Rect()
+            if not user.GetClientRect(target, c.byref(rect)):
+                raise RuntimeError("missing client bounds")
+            pos = (rect.right * 3 // 5) | ((rect.bottom // 2) << 16)
+
+            def post(msg, code=0, arg=0):
+                if not user.PostMessageW(target, msg, code, arg):
+                    raise RuntimeError("fixture window closed unexpectedly")
+
+            post(0x201, 1, pos)
+            post(0x202, 0, pos)
+            time.sleep(.15)
+            for char in 'verify embedded task':
+                post(0x102, ord(char), 1)
+            time.sleep(.15)
+            post(0x100, 13, 0x1c0001)
+            post(0x101, 13, 0xc01c0001)
+            wait(gui, Model.waiting.is_set, "a submitted turn")
+            user.PostMessageW(frame, 0x0010, 0, 0)
+            wait(gui, lambda: not user.IsWindow(frame), "the window to detach")
+            if (home / ".lune/local").exists():
+                raise RuntimeError("unexpected local service")
+            Model.proceed.set()
+            if gui.wait(20) != 0 or len(Model.requests) != 1:
+                raise RuntimeError("expected one successful turn after close")
+            with closing(sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)) as db:
+                records = db.execute("SELECT status FROM turn_results").fetchall()
+            if records != [("completed",)]:
+                raise RuntimeError("no durable completion after closing the desktop")
+        else:
+            time.sleep(1)
+            if gui.poll() is not None:
+                raise RuntimeError("unexpected desktop exit")
     finally:
         Model.proceed.set()
         stop(gui)
-        deadline = time.monotonic() + 90
-        while marker.exists() and time.monotonic() < deadline:
-            time.sleep(.5)
-        if marker.exists():
-            raise RuntimeError("idle service did not exit")
-    # Inspect the disposable workspace only after its sole service has exited.
-    with closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
-        results = db.execute("SELECT status, response FROM turn_results").fetchall()
-    if len(results) != 1 or results[0][0] != "completed" or fixture["REPLY"].encode() not in (results[0][1] or b""):
-        raise RuntimeError("expected one durable completion after unmount")
-    if len(Model.requests) != 2 or result.read_text() != "completed":
-        raise RuntimeError("work was duplicated after unmount")
 
 
 def main():
@@ -230,7 +214,7 @@ def main():
     opts = parser.parse_args()
     out = opts.package.resolve()
     if linux and os.environ.get("LUNE_SMOKE_DISPLAY") != "private":
-        subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1440x960x24 -nolisten tcp",
+        subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1600x1100x24 -nolisten tcp",
                         sys.executable, *sys.argv], env=dict(os.environ, LUNE_SMOKE_DISPLAY="private"), check=True)
         return
     with tempfile.TemporaryDirectory(dir=None if windows else "/tmp", prefix="ln-") as tmp:
@@ -248,21 +232,23 @@ def main():
             deb, = out.glob("*.deb")
             subprocess.run(["dpkg-deb", "-x", deb, root / "deb"], check=True)
             extracted = root / "deb/opt/lune-desktop"
-            core = extracted / "bin/lune-core"
+            resources = extracted
             packages = [extracted / "lune-desktop", image]
         elif windows:
             installer, = out.glob("*-setup-*.exe")
             app = root / "unpacked"
             subprocess.run(["7z", "x", "-y", installer, "-o" + str(app)], check=True, stdout=subprocess.DEVNULL)
             exe, = app.rglob("Lune.exe")
-            core, packages = exe.parent / "bin/lune-core.exe", [exe]
+            resources, packages = exe.parent, [exe]
         else:
             app = out / "Lune.app"
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
             dmg, = out.glob("*.dmg")
             subprocess.run(["hdiutil", "verify", dmg], check=True)
-            core, packages = app / "Contents/Resources/bin/lune-core", [app / "Contents/MacOS/Lune"]
-        verify_desktop_files(core.parent.parent)
+            resources, packages = app / "Contents/Resources", [app / "Contents/MacOS/Lune"]
+        verify_desktop_files(resources)
+        if any(resources.rglob("lune-core*")):
+            raise RuntimeError("desktop must not bundle a Core executable")
         for num, path in enumerate(packages):
             home = root / str(num)
             project = home / "Smoke workspace"
@@ -288,17 +274,14 @@ def main():
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    if Model.run_after_close:
-                        appimage_scenario(home, project, env, path)
-                    else:
-                        scenario(home, project, env, Model, core, path)
+                    scenario(home, project, env, path)
                 finally:
                     server.shutdown()
                     worker.join()
             if linux and num:
-                caches = list((home / ".lune/native/helpers").glob("*/lune-core"))
-                if len(caches) != 1 or caches[0].read_bytes() != core.read_bytes():
-                    raise RuntimeError("AppImage did not retain a matching service")
+                caches = list((home / ".lune/native/helpers").glob("*/lune-sandbox"))
+                if len(caches) != 1 or caches[0].read_bytes() != (resources / "bin/lune-sandbox").read_bytes():
+                    raise RuntimeError("AppImage did not retain a matching sandbox helper")
         print("Native package smoke passed")
 
 

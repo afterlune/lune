@@ -19,6 +19,9 @@ var actions = []action{
 	{"/new", "New session", "", ""},
 	{"/plan", "Plan mode", "", "turn.plan"},
 	{"/files", "Open workspace files", "", "workspace.files"},
+	{"/git", "Git", "", ""},
+	{"/tasks", "Task center", "", ""},
+	{"/isolate", "Execution location", "", ""},
 	{"/review", "Review changes", "", "review.workspace"},
 	{"/task-diff", "Task changes", "", "turn.changes"},
 	{"/diagnose", "Diagnose task", "", "task.diagnose"},
@@ -54,6 +57,12 @@ var actions = []action{
 }
 
 func (w *Window) available(a action) bool {
+	if a.name == "/tasks" {
+		return w.bundle.Core != nil
+	}
+	if a.name == "/git" || a.name == "/isolate" {
+		return w.peer.Workspace() != nil
+	}
 	if a.name == "/terminal" {
 		return !w.remote.Get()
 	}
@@ -307,6 +316,19 @@ func (w *Window) run(command, arg string) {
 		return
 	}
 	switch command {
+	case "/tasks":
+		w.taskCenter()
+		return
+	case "/isolate":
+		w.isolations()
+		return
+	case "/git":
+		if arg != "" {
+			invalid()
+			return
+		}
+		w.openPanel("git")
+		return
 	case "/help":
 		w.palette()
 		return
@@ -476,7 +498,7 @@ func (w *Window) run(command, arg string) {
 		case "/task-diff":
 			w.changeExecution = arg
 			w.loadChanges()
-			w.panel.Set("changes")
+			w.activateTab("changes")
 		case "/agents":
 			w.agents(arg)
 		case "/ps":

@@ -133,22 +133,38 @@ func (w *Window) chooseModel() {
 					matches = append(matches, m)
 				}
 			}
+			slices.SortStableFunc(matches, func(a, b client.Model) int { return strings.Compare(a.Provider, b.Provider) })
 			return matches
 		}, slices.Equal)
-		ui.List(found, func(m client.Model) string { return m.Profile }, func(m client.Model, _ ui.ListRow) {
-			label := m.DisplayName
-			if label == "" {
-				label = m.Profile
-			}
-			ui.Button("").Label(m.Profile).Style(flat, s.MinWidth(0), s.Grow(1), s.Justify(s.Start), s.When(func() bool { return w.settings().ModelProfile == m.Profile }, s.Background(tint))).
-				OnClick(func() { w.setOption("modelProfile", m.Profile) }).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-					ui.Text(label).Style(strong, ellipsis)
-					ui.Text(m.Provider+"  ·  "+m.Model).Style(muted, ellipsis)
-				})
-				if m.ContextWindow > 0 {
-					ui.Text(tokens(m.ContextWindow)).Style(muted)
+		ui.List(found, func(m client.Model) string { return m.Profile }, func(m client.Model, row ui.ListRow) {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				i := row.Index()
+				if i == 0 || found.Get()[i-1].Provider != m.Provider {
+					ui.Text(m.Provider).Style(muted, strong, s.Padding(10, 8, 3, 8))
 				}
+				label := m.DisplayName
+				if label == "" {
+					label = m.Profile
+				}
+				ui.Button("").Label(m.Profile).Style(flat, s.MinWidth(0), s.Grow(1), s.Justify(s.Start), s.When(func() bool { return w.settings().ModelProfile == m.Profile }, s.Background(tint))).
+					OnClick(func() { w.setOption("modelProfile", m.Profile) }).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+						ui.Text(label).Style(strong, ellipsis)
+						ui.Text(m.Provider+"  ·  "+m.Model).Style(muted, ellipsis)
+					})
+					if m.SupportsInputImages {
+						ui.Text(tr("Images")).Style(muted)
+					}
+					if m.SupportsInputAudio {
+						ui.Text(tr("Audio")).Style(muted)
+					}
+					if m.SupportsInputVideo {
+						ui.Text(tr("Video")).Style(muted)
+					}
+					if m.ContextWindow > 0 {
+						ui.Text(tokens(m.ContextWindow)).Style(muted)
+					}
+				})
 			})
 		}).RowStyle(s.Padding(2)).Style(s.Height(290))
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -250,7 +266,7 @@ func (w *Window) workspacePermission(mode string) {
 	}
 	w.confirm(tr("Workspace permissions"), tr("Use ")+mode+tr(" for new sessions in this workspace?"), tr("Save"), func() {
 		go func() {
-			err := client.Local(ctx, w.bundle.Core, "workspaces/permission", client.Params{"path": dir, "permissionMode": mode}, nil)
+			err := w.bundle.Core.Request(ctx, "workspaces/permission", client.Params{"path": dir, "permissionMode": mode}, nil)
 			w.post(ctx, func() {
 				if err != nil {
 					w.notice.Set(err.Error())
@@ -347,65 +363,66 @@ func tokens(n int64) string {
 }
 
 func (w *Window) usage() {
-	w.show(tr("Usage and status"), 650, func() {
-		ui.ScrollView().Style(s.MaxHeight(420)).Children(func() {
-			ui.Dynamic(func() {
-				v := w.view.Get()
-				if v == nil {
-					ui.Text(tr("No session selected"))
-					return
+	w.show(tr("Usage and status"), 650, w.usageDetails)
+}
+func (w *Window) usageDetails() {
+	ui.ScrollView().Style(s.MaxHeight(420)).Children(func() {
+		ui.Dynamic(func() {
+			v := w.view.Get()
+			if v == nil {
+				ui.Text(tr("No session selected"))
+				return
+			}
+			t, session := v.State.Task, v.Session
+			gap := float32(10)
+			if w.desktop.prefs.Get().CompactUsage {
+				gap = 4
+			}
+			ui.Column().Style(s.Gap(gap), s.Padding(8)).Children(func() {
+				ui.Text(sessionTitle(session)).Style(strong)
+				ui.Text(fmt.Sprintf("%s  ·  %s  ·  %s", t.Status, session.Settings.ModelProfile, session.Settings.PermissionMode)).Selectable()
+				if t.ExecutionID != "" {
+					ui.Text(t.ExecutionID).Selectable().Style(muted)
+					ui.Text(fmt.Sprintf(tr("Running · %s / %s · %s · context %d · output %d"), t.Provider, t.Model, t.ReasoningEffort, t.ContextWindow, t.MaxOutputTokens))
 				}
-				t, session := v.State.Task, v.Session
-				gap := float32(10)
-				if w.desktop.prefs.Get().CompactUsage {
-					gap = 4
+				policy := t.Execution.Recovery
+				if policy == "" {
+					policy = session.Settings.Recovery
 				}
-				ui.Column().Style(s.Gap(gap), s.Padding(8)).Children(func() {
-					ui.Text(sessionTitle(session)).Style(strong)
-					ui.Text(fmt.Sprintf("%s  ·  %s  ·  %s", t.Status, session.Settings.ModelProfile, session.Settings.PermissionMode)).Selectable()
-					if t.ExecutionID != "" {
-						ui.Text(t.ExecutionID).Selectable().Style(muted)
-						ui.Text(fmt.Sprintf(tr("Running · %s / %s · %s · context %d · output %d"), t.Provider, t.Model, t.ReasoningEffort, t.ContextWindow, t.MaxOutputTokens))
+				if policy == "" {
+					policy = session.RecoveryDefault
+				}
+				ui.Text(tr("Recovery · ") + policy)
+				if r := session.Roles; r != nil {
+					for _, entry := range []struct {
+						name string
+						role client.Role
+					}{{tr("Planning"), r.Planning}, {tr("Execution"), r.Execution}, {tr("Subagent"), r.Subagent}} {
+						ui.Text(fmt.Sprintf("%s · %s / %s · %s / %s", entry.name, entry.role.Profile, entry.role.Effort, tokens(entry.role.Context), tokens(entry.role.Output))).Style(muted)
 					}
-					policy := t.Execution.Recovery
-					if policy == "" {
-						policy = session.Settings.Recovery
-					}
-					if policy == "" {
-						policy = session.RecoveryDefault
-					}
-					ui.Text(tr("Recovery · ") + policy)
-					if r := session.Roles; r != nil {
-						for _, entry := range []struct {
-							name string
-							role client.Role
-						}{{tr("Planning"), r.Planning}, {tr("Execution"), r.Execution}, {tr("Subagent"), r.Subagent}} {
-							ui.Text(fmt.Sprintf("%s · %s / %s · %s / %s", entry.name, entry.role.Profile, entry.role.Effort, tokens(entry.role.Context), tokens(entry.role.Output))).Style(muted)
+				}
+				ui.Divider()
+				if r := session.LastRequest(); r != nil {
+					ui.Text(fmt.Sprintf(tr("Last request · %s / %s · %s · context %d · output %d"), r.Provider, r.Model, r.Effort, r.Context, r.MaxOutput))
+				}
+				ui.Textf(tr("Committed context estimate · %d"), session.ContextEstimate)
+				usageLine(tr("Task"), session.TaskUsage)
+				usageLine(tr("Session"), session.SessionUsage)
+				for _, id := range slices.Sorted(maps.Keys(session.AgentUsage)) {
+					usageLine(id, session.AgentUsage[id])
+				}
+				ui.Divider()
+				if w.peer != nil {
+					w.fold(tr("Core capabilities"), func() {
+						if w.peer != nil {
+							ui.Text(strings.Join(w.peer.Hello.Capabilities, "  ·  ")).Selectable().Style(muted)
 						}
-					}
-					ui.Divider()
-					if r := session.LastRequest(); r != nil {
-						ui.Text(fmt.Sprintf(tr("Last request · %s / %s · %s · context %d · output %d"), r.Provider, r.Model, r.Effort, r.Context, r.MaxOutput))
-					}
-					ui.Textf(tr("Committed context estimate · %d"), session.ContextEstimate)
-					usageLine(tr("Task"), session.TaskUsage)
-					usageLine(tr("Session"), session.SessionUsage)
-					for _, id := range slices.Sorted(maps.Keys(session.AgentUsage)) {
-						usageLine(id, session.AgentUsage[id])
-					}
-					ui.Divider()
-					if w.peer != nil {
-						w.fold(tr("Core capabilities"), func() {
-							if w.peer != nil {
-								ui.Text(strings.Join(w.peer.Hello.Capabilities, "  ·  ")).Selectable().Style(muted)
-							}
-						})
-					}
-					ui.Text(tr("Recent requests")).Style(strong)
-					for _, r := range slices.Backward(session.UsageRequests) {
-						ui.Text(fmt.Sprintf(tr("%s · %s / %s · %s · %d in · %d cached · %d out"), r.Purpose, r.Provider, r.Model, r.Effort, r.Usage.Input, r.Usage.InputDetails.Cached, r.Usage.Output)).Selectable().Style(muted)
-					}
-				})
+					})
+				}
+				ui.Text(tr("Recent requests")).Style(strong)
+				for _, r := range slices.Backward(session.UsageRequests) {
+					ui.Text(fmt.Sprintf(tr("%s · %s / %s · %s · %d in · %d cached · %d out"), r.Purpose, r.Provider, r.Model, r.Effort, r.Usage.Input, r.Usage.InputDetails.Cached, r.Usage.Output)).Selectable().Style(muted)
+				}
 			})
 		})
 	})
@@ -425,12 +442,24 @@ func usageLine(label string, u client.Usage) {
 	ui.Text(cache).Style(muted)
 }
 
-func (w *Window) selectionLabel() string {
+func (w *Window) currentEffort() string {
 	cfg := w.settings()
 	effort := cfg.ReasoningEffort
 	if v := w.view.Get(); v != nil && v.State.Task.Model != "" {
 		effort = v.State.Task.ReasoningEffort
 	}
+	return effort
+}
+func (w *Window) effortLabel() string { return displayOption(w.currentEffort()) }
+func displayOption(value string) string {
+	label := tr(value)
+	if label != "" && label == value && label[0] >= 'a' && label[0] <= 'z' {
+		return strings.ToUpper(label[:1]) + label[1:]
+	}
+	return label
+}
+func (w *Window) selectionLabel() string {
+	effort := w.currentEffort()
 	label := w.modelLabel()
 	if effort != "" {
 		label += " · " + effort
@@ -445,5 +474,5 @@ func (w *Window) permissionLabel() string {
 	if mode == "" {
 		return tr("Permissions")
 	}
-	return tr(mode)
+	return displayOption(mode)
 }

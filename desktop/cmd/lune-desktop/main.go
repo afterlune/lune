@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"github.com/afterlune/lune/app/local"
 	"log"
 	"path/filepath"
 
@@ -31,6 +33,7 @@ func main() {
 	}
 	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
+	var host *local.Host
 	mygo.App.WhenReady(func() {
 		version := mygo.App.Version()
 		if version == "" {
@@ -40,15 +43,26 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		host, err = local.Open(bundle.Sandbox, bundle.Engram)
+		if err != nil {
+			log.Fatal(err)
+		}
+		bundle.Core = host
 		app := workbench.New(bundle, version, dir)
 		app.Prepare()
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Lune", Width: 1340, Height: 860, MinWidth: 760, MinHeight: 520,
+			Title: "Lune", Width: 1440, Height: 960, MinWidth: 980, MinHeight: 680,
 			Content: ui.View(app.View),
 		})
 		app.Bind(win)
 	})
-	if err := mygo.App.Run(); err != nil {
+	err := mygo.App.Run()
+	if host != nil {
+		if closeErr := host.Close(context.Background()); closeErr != nil {
+			log.Print(closeErr)
+		}
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }

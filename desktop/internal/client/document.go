@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afterlune/lune/app/local"
 	"io"
 	"os"
 )
 
 type Config struct {
+	Revision                                           string
 	Document                                           Params
 	SavedKeys, AvailableCredentials, InheritedProfiles []string
 	HasMCP, CanSaveSecrets                             bool
@@ -38,7 +40,7 @@ type TestResult struct {
 	Models     []ProviderModel
 }
 
-func Import(ctx context.Context, helper, path string) (ConfigImport, error) {
+func Import(ctx context.Context, host *local.Host, path string) (ConfigImport, error) {
 	var out ConfigImport
 	f, err := os.Open(path)
 	if err != nil {
@@ -49,8 +51,8 @@ func Import(ctx context.Context, helper, path string) (ConfigImport, error) {
 	if err != nil || len(data) > 1<<20 || !json.Valid(data) {
 		return out, errors.New("choose a valid JSON configuration up to 1 MiB")
 	}
-	// Only the service extracts credentials. The editor receives a sanitized
+	// Only the host extracts credentials. The editor receives a sanitized
 	// document and an opaque, expiring reference to the pending import.
-	err = Local(ctx, helper, "config/import", Params{"text": string(data)}, &out)
+	err = host.Request(ctx, "config/import", Params{"text": string(data)}, &out)
 	return out, err
 }

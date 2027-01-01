@@ -27,6 +27,7 @@ type attachment struct {
 	Data      []byte `json:"data"`
 }
 type draft struct {
+	refs     []reference
 	settings map[string]any
 	plan     bool
 	text     string
@@ -192,5 +193,3 @@ func sameFiles(x, y []attachment) bool {
 		return a.Name == b.Name && a.MediaType == b.MediaType && bytes.Equal(a.Data, b.Data)
 	})
 }
-
-var clipIcon = shape("M8 12l7-7c4-4 9 1 5 5L10 20c-6 5-12-3-7-8l9-9M9 11l-2 2c-2 2 0 4 2 2l7-7")

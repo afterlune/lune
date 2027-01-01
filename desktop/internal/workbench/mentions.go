@@ -33,10 +33,13 @@ type pathIndex struct{ paths, files []string }
 // Build a small breadth-first index only on demand. The full, paged tree
 // remains available for entries below the suggestion budget.
 func indexPaths(ctx context.Context, c client.Caller) (*pathIndex, error) {
+	return collectPaths(ctx, c, 600, 4)
+}
+func collectPaths(ctx context.Context, c client.Caller, limit, depth int) (*pathIndex, error) {
 	ignore := map[string]bool{".git": true, ".lune": true, "node_modules": true, "vendor": true, "build": true, "dist": true, "out": true, "target": true, "__pycache__": true, ".next": true, ".nuxt": true, ".venv": true, "venv": true, ".cache": true, ".turbo": true}
 	index := &pathIndex{}
 	dirs := []string{""}
-	for len(dirs) > 0 && len(index.paths) < 600 {
+	for len(dirs) > 0 && len(index.paths) < limit {
 		dir := dirs[0]
 		dirs = dirs[1:]
 		for offset := 0; ; {
@@ -53,7 +56,7 @@ func indexPaths(ctx context.Context, c client.Caller) (*pathIndex, error) {
 					if ignore[item.Name] {
 						continue
 					}
-					if strings.Count(p, "/") < 4 {
+					if strings.Count(p, "/") < depth {
 						dirs = append(dirs, p)
 					}
 				}
@@ -61,7 +64,7 @@ func indexPaths(ctx context.Context, c client.Caller) (*pathIndex, error) {
 				if item.Kind == "file" {
 					index.files = append(index.files, p)
 				}
-				if len(index.paths) == 600 {
+				if len(index.paths) == limit {
 					return index, nil
 				}
 			}
@@ -125,11 +128,21 @@ func (w *Window) candidates() {
 		f.matches.Set(nil)
 		return
 	}
-	if index := f.index.Peek(); index != nil {
-		f.matches.Set(matchPaths(index.paths, query))
-		return
+	var items []string
+	for _, s := range w.sessions.Peek() {
+		if s.ID != "" && !s.Archived && strings.Contains(strings.ToLower(sessionTitle(s)), strings.ToLower(query)) {
+			items = append(items, "\x00"+s.ID)
+			if len(items) == 3 {
+				break
+			}
+		}
 	}
-	w.loadPathIndex()
+	if index := f.index.Peek(); index != nil {
+		items = append(items, matchPaths(index.paths, query)...)
+	} else {
+		w.loadPathIndex()
+	}
+	f.matches.Set(items)
 }
 
 func (w *Window) loadPathIndex() {
@@ -160,6 +173,11 @@ func (w *Window) insertMention(p string) {
 	field := w.composerInput
 	_, end := field.TextSelection()
 	if start, _, ok := mention(w.input.Peek(), end); ok {
+		if id, ok := strings.CutPrefix(p, "\x00"); ok {
+			w.tree.matches.Set(nil)
+			w.quoteSession(id, start, end)
+			return
+		}
 		field.SetTextSelection(start, end)
 		w.insertPath(p)
 	}
@@ -198,7 +216,63 @@ func (w *Window) mentions() {
 		i := f.choice.Get()
 		first := max(0, min(len(paths)-4, i-2))
 		for j := first; j < min(first+4, len(paths)); j++ {
-			ui.Button(paths[j]).Style(flat, s.Justify(s.Start), s.When(i == j, s.Background(tint))).OnClick(func() { w.insertMention(paths[j]) })
+			label := paths[j]
+			if id, ok := strings.CutPrefix(label, "\x00"); ok {
+				for _, item := range w.sessions.Get() {
+					if item.ID == id {
+						label = tr("Chat") + " · " + sessionTitle(item)
+						break
+					}
+				}
+			}
+			ui.Button(label).Style(flat, s.Justify(s.Start), s.When(i == j, s.Background(tint))).OnClick(func() { w.insertMention(paths[j]) })
 		}
 	})
+}
+
+func (w *Window) quoteSession(id string, start, end int) {
+	ctx, c, text := w.session, w.peer, w.input.Peek()
+	if ctx == nil || c == nil {
+		return
+	}
+	go func() {
+		v, err := client.CommittedHistory(ctx, c, id)
+		w.post(ctx, func() {
+			if err != nil {
+				w.notice.Set(err.Error())
+				return
+			}
+			if w.input.Peek() != text {
+				return
+			}
+			w.show(tr("Quote a message"), 620, func() {
+				ui.Text(sessionTitle(v.Session)).Style(strong)
+				ui.ScrollView().Style(s.MaxHeight(410)).Children(func() {
+					for _, e := range slices.Backward(v.Entries) {
+						if e.Item.Type != "message" || e.Item.Role != "user" && e.Item.Role != "assistant" {
+							continue
+						}
+						body := content(e.Item.Content)
+						if body == "" {
+							body = content(e.Item.Parts)
+						}
+						if body == "" || internalPrompt(body) {
+							continue
+						}
+						ui.Button(body).Style(flat, s.MaxLines(3), s.Justify(s.Start), s.MinHeight(32)).OnClick(func() {
+							w.dismiss()
+							if w.input.Peek() != text || w.composerInput == nil || !w.composerInput.Valid() {
+								return
+							}
+							if !w.addReference(reference{Title: sessionTitle(v.Session), Text: body}) {
+								return
+							}
+							w.composerInput.ReplaceText(start, end, "")
+							w.composerInput.Focus()
+						})
+					}
+				})
+			})
+		})
+	}()
 }

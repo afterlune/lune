@@ -1,0 +1,266 @@
+package workbench
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
+	"github.com/afterlune/lune/desktop/internal/testservice"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestDockMoveIsExclusive(t *testing.T) {
+	var d dockLayout
+	d.place("files", 0, "")
+	d.place("changes", 0, "files")
+	d.place("terminal", 1, "")
+	if !slices.Equal(d.Panes[0].Tabs, []string{"changes", "files"}) || d.Panes[1].Active != "terminal" {
+		t.Fatal(d)
+	}
+	d.place("files", 1, "terminal")
+	if d.current() != "changes" || !slices.Equal(d.Panes[1].Tabs, []string{"files", "terminal"}) {
+		t.Fatal(d)
+	}
+	d.remove("changes")
+	d.compact()
+	if d.current() != "files" || len(d.Panes[1].Tabs) > 0 {
+		t.Fatal(d)
+	}
+}
+
+func TestTrajectoryRetainedCallsAndNavigation(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set("fixture")
+	w.ready.Set(true)
+	w.selected.Set("one")
+	v := &client.View{Entries: []client.Entry{{ID: "call", ExecutionID: "e", InvocationID: "inv"}}}
+	req := client.UsageRecord{ExecutionID: "e", RequestID: "req", Model: "fixture", Available: true}
+	req.Timing.StartedAtMs = 120
+	req.Timing.RequestDurationMs = 100
+	v.Session.UsageRequests = []client.UsageRecord{req}
+	w.view.Set(v)
+	w.rows.Set([]*message{{key: "a", role: "user", execution: "e", text: ui.NewSignal("Question"), done: ui.NewSignal(true)}, {key: "b", role: "tools", execution: "e", tools: []*toolCall{{id: "call", name: "read_file", output: "Hello"}}}, {key: "c", role: "assistant", execution: "e", streamID: "e:reply:req:1", text: ui.NewSignal("Answer"), done: ui.NewSignal(true)}})
+	events := []client.TraceEvent{{Kind: "task_started", Execution: "e", At: 100}, {Kind: "tool_finished", Execution: "e", Invocation: "inv", At: 321, Duration: 33}, {Kind: "tool_finished", Execution: "other", Invocation: "inv", At: 999, Duration: 777}, {Kind: "task_finished", Execution: "e", At: 410, Status: "completed"}}
+	var log traceLog
+	log.appendPage(events)
+	w.studio.trace.log.Set(log)
+	turns := projectTrace(w.rows.Peek(), v, log)
+	if len(turns) != 1 || turns[0].duration() != 310 || len(turns[0].steps) != 4 || turns[0].steps[1].ms != 33 || turns[0].steps[2].ms != 100 {
+		t.Fatal(turns)
+	}
+	tt := ui.NewTester(w.View, 1320, 820)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("Trajectory"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !slices.Contains(tt.Texts(), "read_file") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("Collapse all"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if slices.Contains(tt.Texts(), "read_file") {
+		t.Fatal("collapse retained tool rows")
+	}
+	if err := tt.Click("Expand all"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("User Question"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), "\nHello") {
+		t.Error("closing one step collapsed a different tool's details", tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("Hello")
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), "read_file") || slices.Contains(tt.Texts(), "Answer") {
+		t.Fatal("search did not filter by tool output", tt.Texts())
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	tt.Frame()
+	if w.studio.trajectory.Peek() {
+		t.Fatal("shortcut did not return to chat")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	tt.Frame()
+	if w.studio.trace.query.Peek() != "Hello" || !slices.Contains(tt.Texts(), "\nHello") {
+		t.Fatal("lost filter or open details after switching tabs")
+	}
+	if err := tt.Click("Chat"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if w.studio.trajectory.Peek() {
+		t.Fatal("failed to return to conversation")
+	}
+}
+
+func TestWorkspaceRetainsLiveTerminal(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	if os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires terminal renderer")
+	}
+	other := filepath.Join(svc.Home, "other")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.input.Set("draft A")
+	w.openPanel("files")
+	w.openPanel("terminal")
+	tt.Advance(time.Second)
+	shell := w.activeShell.Peek()
+	if shell == nil {
+		t.Fatal("terminal not created", w.notice.Peek())
+	}
+	w.moveTab("terminal", 1, "")
+	tt.Frame()
+	w.open(other)
+	waitUI(t, w, tt, func() bool { return w.canSubmit() && w.target.dir == other })
+	if w.activeShell.Peek() != nil || w.input.Peek() != "" || w.panel.Peek() != "" {
+		t.Fatal("workspace state leaked")
+	}
+	select {
+	case <-shell.term.Done():
+		t.Fatal("workspace change stopped the PTY")
+	default:
+	}
+	w.open(svc.Workspace)
+	waitUI(t, w, tt, func() bool { return w.canSubmit() && w.target.dir == svc.Workspace })
+	if w.activeShell.Peek() != shell || w.studio.dock.Peek().Panes[1].Active != "terminal" || w.input.Peek() != "draft A" {
+		t.Fatal("workspace state did not survive")
+	}
+	w.open(other)
+	waitUI(t, w, tt, w.canSubmit)
+	w.releaseTools(svc.Workspace)
+	select {
+	case <-shell.term.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing workspace left PTY running")
+	}
+}
+
+func TestWorkspaceReturnsToUnsubmittedDraft(t *testing.T) {
+	other := t.TempDir()
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	var saved client.Session
+	if err := w.peer.Call(t.Context(), "session.create", client.Params{"interactive": true}, &saved); err != nil {
+		t.Fatal(err)
+	}
+	w.selectSession(saved.ID)
+	waitUI(t, w, tt, func() bool { return w.ready.Peek() && w.view.Peek() != nil })
+	w.input.Set("existing conversation")
+	w.newSession()
+	w.input.Set("unsent draft")
+	w.task.plan.Set(true)
+	w.open(other)
+	waitUI(t, w, tt, w.canSubmit)
+	if w.input.Peek() != "" {
+		t.Fatal("draft escaped its workspace")
+	}
+	w.open(svc.Workspace)
+	waitUI(t, w, tt, w.canSubmit)
+	if w.selected.Peek() != "" || w.input.Peek() != "unsent draft" || !w.task.plan.Peek() {
+		t.Fatal("switching back picked a saved session instead of the new draft")
+	}
+	w.open(other)
+	waitUI(t, w, tt, w.canSubmit)
+	w.openSession(svc.Workspace, saved.ID)
+	waitUI(t, w, tt, w.canSubmit)
+	if w.selected.Peek() != saved.ID || w.input.Peek() != "existing conversation" || w.task.plan.Peek() {
+		t.Fatal("explicit selection did not override the saved draft")
+	}
+}
+
+func TestWorkspaceReturnsToFilePreview(t *testing.T) {
+	other := t.TempDir()
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	file := filepath.Join(svc.Workspace, "notes.txt")
+	if err := os.WriteFile(file, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.openPanel("files")
+	w.tree.filter.Set("note")
+	w.previewFile("notes.txt")
+	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
+	w.open(other)
+	waitUI(t, w, tt, w.canSubmit)
+	if w.tree.file.Peek() != "" || w.tree.preview.Peek() != nil || w.tree.filter.Peek() != "" {
+		t.Fatal("preview crossed workspace boundary")
+	}
+	if err := os.WriteFile(file, []byte("after"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.open(svc.Workspace)
+	waitUI(t, w, tt, w.canSubmit)
+	if w.tree.file.Peek() != "notes.txt" || w.tree.filter.Peek() != "note" {
+		t.Fatal("lost preview selection or filter")
+	}
+	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
+	if w.tree.preview.Peek().Buffer.String() != "after" {
+		t.Fatal("restored stale file contents")
+	}
+}
+
+func TestQuickWindowAlwaysShowsComposer(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set("fixture")
+	w.selected.Set("session")
+	w.ready.Set(true)
+	w.studio.trajectory.Set(true)
+	tt := ui.NewTester(w.View, 1320, 820)
+	defer tt.Close()
+	for _, maximize := range []bool{false, true} {
+		if maximize {
+			w.activateTab("agents")
+			w.studio.maximized.Set(true)
+		}
+		tt.Frame()
+		w.desktop.quick.Set(true)
+		tt.Resize(440, 440)
+		tt.Advance(time.Second)
+		if err := tt.Focus("Message"); err != nil {
+			t.Fatal("quick window lost the composer", err)
+		}
+		w.desktop.quick.Set(false)
+		tt.Resize(1320, 820)
+		tt.Advance(time.Second)
+		if !w.studio.trajectory.Peek() || w.studio.maximized.Peek() != maximize {
+			t.Fatal("quick window changed the workspace layout")
+		}
+	}
+}
+
+func TestTraceTimingAndLiveText(t *testing.T) {
+	var log traceLog
+	log.appendPage([]client.TraceEvent{{Execution: "e", Kind: "task_started", At: 100}, {Execution: "e", Kind: "task_finished", Status: "paused", At: 120}})
+	log.appendPage([]client.TraceEvent{{Execution: "e", Kind: "task_started", At: 300}})
+	if task := log.tasks["e"]; task.status != "running" || task.duration() != 0 {
+		t.Fatalf("stale pause after resume: %+v", task)
+	}
+	log.appendPage([]client.TraceEvent{{Execution: "e", Kind: "task_finished", At: 320, Status: "completed"}})
+	text := ui.NewSignal("start")
+	rows := []*message{{key: "reply", execution: "e", role: "assistant", text: text}}
+	turns := projectTrace(rows, &client.View{}, log)
+	text.Set("streaming reply")
+	if len(turns) != 1 || turns[0].duration() != 220 || turns[0].steps[0].caption() != "streaming reply" || !turns[0].steps[0].matches("streaming") {
+		t.Fatal("projection lost timing or live updates")
+	}
+}

@@ -33,6 +33,13 @@ func TestLocalSettingsRoundTrip(t *testing.T) {
 		t.Skip("encrypted local credential test uses isolated Linux file storage")
 	}
 	ctx, core := svc.Context, svc.Core
+	revision := func(scope string) string {
+		var v client.Config
+		if err := core.Request(ctx, "config/get", client.Params{"scope": scope}, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Revision
+	}
 	doc := client.Params{
 		"models": client.Params{
 			"providers":      client.Params{"catalog": client.Params{"protocol": "responses", "baseURL": provider.URL, "apiKey": key}},
@@ -54,11 +61,11 @@ func TestLocalSettingsRoundTrip(t *testing.T) {
 	if bytes.Contains(b, []byte(key)) || imported.ID == "" {
 		t.Fatal("credentials reached import preview")
 	}
-	if err = client.Local(ctx, core, "config/save", client.Params{"scope": "", "document": imported.Document, "importId": imported.ID}, nil); err != nil {
+	if err = core.Request(ctx, "config/save", client.Params{"revision": revision(""), "scope": "", "document": imported.Document, "importId": imported.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var v client.Config
-	if err = client.Local(ctx, core, "config/get", client.Params{"scope": ""}, &v); err != nil {
+	if err = core.Request(ctx, "config/get", client.Params{"scope": ""}, &v); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = json.Marshal(v)
@@ -67,25 +74,25 @@ func TestLocalSettingsRoundTrip(t *testing.T) {
 	}
 	d := editorFor(nil, "", v)
 	section(d.doc, "runtime")["recovery"] = "safe"
-	if err = client.Local(ctx, core, "config/save", client.Params{"document": d.doc}, nil); err != nil {
+	if err = core.Request(ctx, "config/save", client.Params{"revision": d.view.Revision, "document": d.doc}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var models struct{ Models []client.ProviderModel }
-	if err = client.Local(ctx, core, "providers/models", client.Params{"provider": "catalog"}, &models); err != nil || len(models.Models) != 1 || models.Models[0].ID != "fixture" {
+	if err = core.Request(ctx, "providers/models", client.Params{"provider": "catalog"}, &models); err != nil || len(models.Models) != 1 || models.Models[0].ID != "fixture" {
 		t.Fatal("provider discovery after settings change", err)
 	}
 	var test client.TestResult
-	if err = client.Local(ctx, core, "providers/test", client.Params{"provider": "catalog", "protocol": "responses", "baseURL": provider.URL}, &test); err != nil || !test.OK {
+	if err = core.Request(ctx, "providers/test", client.Params{"provider": "catalog", "protocol": "responses", "baseURL": provider.URL}, &test); err != nil || !test.OK {
 		t.Fatal("provider test", err)
 	}
-	if err = client.Local(ctx, core, "config/save", client.Params{"scope": svc.Workspace, "document": client.Params{"runtime": client.Params{"recovery": "off"}}}, nil); err != nil {
+	if err = core.Request(ctx, "config/save", client.Params{"revision": revision(svc.Workspace), "scope": svc.Workspace, "document": client.Params{"runtime": client.Params{"recovery": "off"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var workspace client.Config
-	if err = client.Local(ctx, core, "config/get", client.Params{"scope": svc.Workspace}, &workspace); err != nil || value(object(workspace.Document, "runtime"), "recovery") != "off" {
+	if err = core.Request(ctx, "config/get", client.Params{"scope": svc.Workspace}, &workspace); err != nil || value(object(workspace.Document, "runtime"), "recovery") != "off" {
 		t.Fatal("workspace recovery", err)
 	}
-	if err = client.Local(ctx, core, "config/reset", client.Params{"scope": svc.Workspace}, nil); err != nil {
+	if err = core.Request(ctx, "config/reset", client.Params{"revision": workspace.Revision, "scope": svc.Workspace}, nil); err != nil {
 		t.Fatal(err)
 	}
 }

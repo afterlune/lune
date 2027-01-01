@@ -22,9 +22,9 @@ func (w *Window) history() {
 			l := ui.List(w.rows, func(m *message) string { return m.key }, func(m *message, row ui.ListRow) {
 				w.reading.track(m, row)
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MaxWidth(820), s.MinWidth(0), s.Gap(5), s.When(func() bool { return w.reading.match.Get() == m.key }, s.Background(tint), s.Radius(10))).Children(func() { w.renderRow(m) })
+					ui.Column().Group().Style(s.Grow(1), s.MaxWidth(w.contentWidth), s.MinWidth(0), s.Margin(0, 8, 0, 0), s.When(func() bool { return row.Index() == 0 }, s.Margin(18, 8, 0, 0)), s.Gap(5), s.When(func() bool { return w.reading.match.Get() == m.key }, s.Background(tint), s.Radius(10))).Children(func() { w.renderRow(m) })
 				})
-			}).RowStyle(s.Padding(10, 26)).Style(fill).FollowEnd()
+			}).RowStyle(s.Padding(7, 20)).Style(fill).FollowEnd()
 			w.reading.list = l
 			ui.AfterFrame(w.readFrame)
 			ui.Show(func() bool { return !l.AtEnd() }, func() {
@@ -39,43 +39,41 @@ func (w *Window) history() {
 func (w *Window) renderRow(m *message) {
 	switch m.role {
 	case "user":
-		ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
-			iconButton(tr("Copy message"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(24), s.Height(24))
-			iconButton(tr("Edit and resend"), editIcon, func() { w.edit(m) }).Disabled(func() bool { return !w.canSubmit() || w.busy() }).Style(muted)
-			ui.Column().Style(s.MinWidth(0), s.MaxWidth(620), s.Background(tint), s.Padding(11, 15), s.Radius(14), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Justify(s.End)).Children(func() {
+			w.selectableMessage().Style(s.MinWidth(0), s.MaxWidth(func() float32 { return w.contentWidth() * .79 }), s.Background(userPill), s.Padding(8, 14), s.Radius(21), s.Gap(6)).Children(func() {
 				if m.text.Peek() != "" {
-					ui.Text(m.text).Selectable()
+					ui.DynamicOn(func() [2]int { p := w.desktop.prefs.Get(); return [2]int{p.BodySize, p.CodeSize} }, func([2]int) {
+						options := w.markdownOptions()
+						options.Theme.FontSize++
+						options.Theme.CodeSize = float32(w.desktop.prefs.Peek().CodeSize) / options.Theme.FontSize
+						options.Theme.LineHeight = 1.65
+						markdown.View(m.text, options)
+					})
 				}
 				w.attachmentRow(m.files, false)
 			})
 		})
-	case "reasoning":
-		w.fold(tr("Reasoning"), func() { ui.Text(m.text).Selectable().Style(muted) })
-	case "tools":
-		label := fmt.Sprintf(tr("%d tool calls"), len(m.tools))
-		if len(m.tools) == 1 {
-			label = m.tools[0].name + "  ·  " + m.tools[0].outcome
-		}
-		w.fold(label, func() {
-			for _, call := range m.tools {
-				ui.Text(call.name + "   " + tr(call.outcome)).Style(strong)
-				if call.args != "" {
-					ui.Text(call.args).Selectable().Style(muted)
-				}
-				if call.output != "" {
-					ui.Text(call.output).Selectable().Style(s.FontSize(13))
-				}
-			}
+		ui.Row().Style(reveal, s.Justify(s.End), s.Height(32), s.Align(s.Start), s.Gap(3)).Children(func() {
+			w.messageActions(m)
+			iconButton(tr("Copy message"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(26), s.Height(26))
+			iconButton(tr("Edit and resend"), editIcon, func() { w.edit(m) }).Disabled(func() bool { return !w.canSubmit() || w.busy() }).Style(muted, s.Width(26), s.Height(26))
 		})
+	case "reasoning":
+		w.disclosure(m.key, tr("Reasoning"), "", 0, false, func() { ui.Text(m.text).Selectable().Style(muted) })
+	case "tools":
+		w.toolGroup(m)
 	default:
 		if m.narration {
 			ui.Text(m.text).Selectable().Style(muted)
 			return
 		}
+		if m.execution != "" && m.done.Peek() {
+			w.turnSummary(m)
+		}
 		if w.planMessage(m) {
 			return
 		}
-		ui.Column().Selectable().CopyData(markdown.CopyData).Children(func() {
+		w.selectableMessage().Children(func() {
 			ui.DynamicOn(func() [2]int { p := w.desktop.prefs.Get(); return [2]int{p.BodySize, p.CodeSize} }, func([2]int) {
 				options := w.markdownOptions()
 				// Replaying text on remount would measure an empty row and
@@ -87,25 +85,81 @@ func (w *Window) renderRow(m *message) {
 			})
 		})
 		ui.Show(m.done, func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				iconButton(tr("Copy answer"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(23), s.Height(23))
+			w.resultCard(m)
+			ui.Row().Style(reveal).Children(func() {
+				w.messageActions(m)
+				iconButton(tr("Copy answer"), copyIcon, func() { w.ui.Clipboard().SetText(m.text.Peek()) }).Style(muted, s.Width(26), s.Height(26))
 			})
 		})
 	}
 }
 
-func (w *Window) fold(title string, body func()) {
-	open := ui.NewSignal(w.desktop.prefs.Peek().Details)
-	ui.Button(func() string {
-		if open.Get() {
-			return "⌄   " + title
+func (w *Window) toolGroup(m *message) {
+	calls := m.tools
+	var names []string
+	failed := false
+	for _, call := range calls {
+		if len(names) < 3 && !slices.Contains(names, call.name) {
+			names = append(names, call.name)
 		}
-		return "›   " + title
-	}).Style(flat, muted, s.Justify(s.Start)).OnClick(func() {
-		if w.reading.list != nil {
+		status, _, _ := strings.Cut(call.outcome, " · ")
+		failed = failed || status == "failed" || status == "failure"
+	}
+	title := fmt.Sprintf(tr("%d tool calls"), len(calls))
+	ui.Column().Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(line), s.When(failed, s.BorderColor(errorLine))).Children(func() {
+		w.disclosure(m.key, title, strings.Join(names, ", "), len(calls), failed, func() {
+			for _, call := range calls {
+				ui.Column().Style(s.Padding(10, 12), s.Gap(6), s.Background(canvas), s.Radius(7)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+						ui.Text(call.name).Style(strong, ellipsis, s.Grow(1), s.FontSize(13))
+						ui.Text(tr(call.outcome)).Style(muted, ellipsis)
+					})
+					if call.args != "" {
+						ui.Text(call.args).Selectable().Style(muted)
+					}
+					if call.output != "" {
+						ui.Text(call.output).Selectable().Style(s.FontSize(13))
+					}
+				})
+			}
+		})
+	})
+}
+
+func (w *Window) fold(title string, body func()) {
+	w.disclosure(title, title, "", 0, false, body)
+}
+
+func (w *Window) disclosure(key, title, detail string, count int, failed bool, body func()) {
+	open := w.disclosureState(key)
+	ui.Button("").Label(title).Style(flat, muted, s.Justify(s.Start), s.Gap(8), s.Padding(9, 11), s.MinHeight(39)).OnClick(func() {
+		if w.reading.list != nil && w.reading.list.Valid() {
 			w.reading.list.HoldPlace()
 		}
 		open.Set(!open.Peek())
+	}).Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if open.Get() {
+				return downIcon
+			}
+			return rightIcon
+		}).Style(s.Width(14), s.Height(14))
+		if count > 0 {
+			ui.Icon(terminalIcon).Style(s.Width(14), s.Height(14))
+			ui.Text(tr("Tool calls")).Style(strong)
+		} else {
+			ui.Text(title).Style(strong)
+		}
+		if detail != "" {
+			_, mono := fonts()
+			ui.Text(detail).Style(ellipsis, s.Grow(1), s.TextColor(quiet), s.Font(mono), s.FontSize(10.5))
+		}
+		if failed {
+			ui.Text(tr("failed")).Style(s.TextColor(danger), s.Background(errorBg), s.Radius(5), s.Padding(2, 5), strong)
+		}
+		if count > 0 {
+			ui.Text(fmt.Sprint(count)).Style(s.Background(canvas), s.BorderWidth(.5), s.BorderColor(line), s.Padding(2, 6), s.FontSize(11), s.Radius(10))
+		}
 	})
 	ui.Show(open, func() {
 		ui.ScrollView().Style(s.MaxHeight(320), s.Background(side), s.Radius(8)).Children(func() {

@@ -8,10 +8,11 @@ import (
 )
 
 type dialog struct {
-	wait  string
-	title string
-	width float32
-	body  func()
+	settings *configEditor
+	wait     string
+	title    string
+	width    float32
+	body     func()
 }
 
 func (w *Window) show(title string, width float32, body func()) {
@@ -22,13 +23,17 @@ func (w *Window) dismiss() { w.dialog.Set(nil) }
 
 func (w *Window) dialogs() {
 	ui.DialogFor(w.dialog, func(d *dialog, panel ui.Element) {
-		panel.Label(d.title).Style(s.Width(d.width), s.MaxWidth(s.Fill), s.MaxHeight(s.Fill), s.Padding(20), s.Gap(14), s.Background(canvas), s.Radius(16))
+		if d.settings != nil {
+			d.settings.settingsView(panel, d)
+			return
+		}
+		panel.Label(d.title).Material(frosted{surface}).Style(s.Width(d.width), s.MaxWidth(s.Fill), s.MaxHeight(s.Fill), s.Padding(20), s.Gap(14), raised, s.Radius(22))
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Text(d.title).Style(strong, s.FontSize(17), s.Grow(1), ellipsis)
 			iconButton(tr("Close"), closeIcon, w.dismiss)
 		})
 		d.body()
-		ui.Show(func() bool { return w.task.errorText.Get() != "" }, func() { ui.Text(w.task.errorText).Selectable().Style(muted, s.MaxLines(4)) })
+		w.dialogError()
 	})
 }
 
@@ -63,4 +68,8 @@ func (w *Window) prompt(title, description, value, action string, run func(strin
 			ui.PrimaryButton(action).Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(save)
 		})
 	})
+}
+
+func (w *Window) dialogError() {
+	ui.Show(func() bool { return w.task.errorText.Get() != "" }, func() { ui.Text(w.task.errorText).Selectable().Style(muted, s.MaxLines(4)) })
 }

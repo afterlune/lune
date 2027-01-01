@@ -34,6 +34,16 @@ type Usage struct {
 }
 
 type UsageRecord struct {
+	RequestID         string `json:"request_id"`
+	Attempt           int    `json:"request_attempt"`
+	Available, Unsent bool
+	Timing            struct {
+		StartedAtMs, RequestDurationMs, GenerationDurationMs int64
+		TTFTMs                                               *int64
+		GenerationTokens                                     float64
+		Estimated                                            bool
+	}
+
 	Provider, Model, Purpose string
 	Failed                   bool
 	Profile                  string `json:"model_profile"`

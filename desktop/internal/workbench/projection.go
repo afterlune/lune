@@ -198,7 +198,7 @@ func (w *Window) project(v *client.View) []*message {
 			}
 			call := &toolCall{id: e.ID, name: item.Name, args: pretty(args)}
 			row.role = "tools"
-			if len(rows) > 0 && rows[len(rows)-1].role == "tools" && rows[len(rows)-1].offset >= cut {
+			if len(rows) > 0 && rows[len(rows)-1].role == "tools" && rows[len(rows)-1].execution == e.ExecutionID && rows[len(rows)-1].offset >= cut {
 				group := rows[len(rows)-1]
 				group.tools = append(group.tools, call)
 				w.byCall[e.ID] = group

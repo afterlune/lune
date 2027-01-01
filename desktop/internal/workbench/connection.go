@@ -15,6 +15,7 @@ type target struct {
 	dir, name, endpoint, token string
 	// nil restores the previous session. An explicit empty ID opens a draft.
 	initialSession *string
+	onSelection    func()
 }
 
 func (t target) label() string {
@@ -38,11 +39,16 @@ func (w *Window) leave() {
 		w.peer.Close()
 		w.peer = nil
 	}
-	w.closeShells()
+	w.parkTools()
+	w.git = newGitPanel()
+	w.splitShell.Set(terminalPair{})
 	w.shells.Set(nil)
 	w.activeShell.Set(nil)
 	w.termCount = 0
 	w.tree.version++
+	w.tree.previous = ""
+	w.tree.reading++
+	w.tree.docs.Set(nil)
 	w.tree.file.Set("")
 	w.tree.info.Set(client.Location{})
 	w.tree.preview.Set(nil)
@@ -64,6 +70,8 @@ func (w *Window) leave() {
 	w.rows.Set(nil)
 	w.input.Set("")
 	w.files.Set(nil)
+	w.refs.Set(nil)
+	w.verifying.Set(false)
 	w.selection.draft.Set(nil)
 	w.selection.defaults.Set(nil)
 	w.selection.models.Set(nil)
@@ -73,6 +81,7 @@ func (w *Window) leave() {
 	w.workspace = nil
 	w.target = target{}
 	w.remote.Set(false)
+	w.isolated.Set("")
 	w.credentialWarning.Set("")
 	w.dir.Set("")
 	w.ready.Set(false)
@@ -85,8 +94,12 @@ func (w *Window) leave() {
 }
 
 func (w *Window) connect(to target) {
+	if w.publishing.Peek() {
+		return
+	}
 	w.leave()
 	w.target = to
+	w.restoreTools()
 	w.remote.Set(to.endpoint != "")
 	w.dir.Set(to.label())
 	w.workspace, w.disconnect = context.WithCancel(w.life)
@@ -156,17 +169,34 @@ func (w *Window) attach() {
 		}
 		var workspaces []client.Workspace
 		if to.endpoint == "" {
-			_ = client.Local(ctx, w.bundle.Core, "index", nil, &workspaces)
+			_ = w.bundle.Core.Request(ctx, "index", nil, &workspaces)
 		}
 		w.post(ctx, func() {
 			w.peer = peer
-			w.tree.indexing = false
-			clear(w.tree.loading)
-			if w.panel.Peek() == "files" {
-				w.refreshFiles()
-			}
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
 			w.tree.info.Set(location)
+			if t := w.tools(); scope == "" && t.scope == w.scope {
+				w.tree.docs.Set(t.docs)
+				t.docs = nil
+				w.tree.file.Set(t.file)
+				w.tree.filter.Set(t.filter)
+				for dir, open := range t.expanded {
+					if open {
+						w.tree.expanded[dir] = true
+					}
+				}
+			}
+			w.restoreFloats()
+			w.git.loading = false
+			if to.endpoint == "" {
+				w.monitorWorkspace(ctx)
+				w.loadOrigin()
+			}
+			w.tree.indexing = false
+			clear(w.tree.loading)
+			if w.panelVisible("files") {
+				w.refreshFiles()
+			}
 			if workspaces != nil {
 				w.nav.spaces.Set(workspaces)
 			}
@@ -212,6 +242,9 @@ func (w *Window) selectSession(id string) {
 	}
 	w.saveDraft()
 	w.dismiss()
+	w.studio.trajectory.Set(false)
+	w.studio.trace.reset()
+	w.verifying.Set(false)
 	w.selected.Set(id)
 	w.task.agents.Set(nil)
 	w.task.started = time.Time{}
@@ -232,8 +265,10 @@ func (w *Window) resumeSelection() {
 	if w.detach != nil {
 		w.detach()
 	}
+	w.studio.trace.loading = false
 	ctx, cancel := context.WithCancel(w.link)
 	w.session, w.detach = ctx, cancel
+	w.verifying.Set(false)
 	w.task.live.Set(nil)
 	w.task.busy.Set(false)
 	w.task.afterJoin = nil
@@ -264,8 +299,17 @@ func (w *Window) receive(u client.Update) {
 	if v := u.View; v != nil {
 		w.install(v)
 		w.view.Set(v)
+		if u.State == "occupied" {
+			w.studio.trace.reset()
+			w.task.live.Set(nil)
+			w.task.afterJoin = nil
+			w.ready.Set(false)
+			w.status.Set("In use")
+			return
+		}
+		w.refreshTrace()
 		w.reconcilePending()
-		if w.panel.Peek() == "changes" {
+		if w.panelVisible("changes") {
 			w.loadChanges()
 		}
 	}
@@ -287,7 +331,7 @@ func (w *Window) receive(u client.Update) {
 			w.loadInteractions()
 			w.subscription.Refresh()
 		case "command_started", "command_finished":
-			if w.panel.Peek() == "commands" {
+			if w.panelVisible("commands") {
 				w.loadCommands()
 			}
 		default:
@@ -299,12 +343,13 @@ func (w *Window) receive(u client.Update) {
 		w.ready.Set(false)
 		w.status.Set("Syncing")
 	case "ready":
-		if w.panel.Peek() == "commands" {
+		if w.panelVisible("commands") {
 			w.loadCommands()
 		}
 		w.loadInteractions()
 		w.ready.Set(true)
 		w.status.Set("Connected")
+		w.refreshTrace()
 		if run := w.task.afterJoin; run != nil {
 			w.task.afterJoin = nil
 			run()

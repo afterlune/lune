@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 type desktop struct {
@@ -24,16 +23,18 @@ type desktop struct {
 	shortcut     string
 	startupError string
 	mounted      bool
+	hidden       *ui.Signal[bool]
 }
 
 func newDesktop() desktop {
 	p := platform.Defaults()
-	return desktop{prefs: ui.NewSignal(p), quick: ui.NewSignal(false), sidebarWidth: ui.NewSignal(p.SidebarWidth)}
+	return desktop{hidden: ui.NewSignal(false), prefs: ui.NewSignal(p), quick: ui.NewSignal(false), sidebarWidth: ui.NewSignal(p.SidebarWidth)}
 }
 
 // Prepare is separate from constructing the view so tests never open a
 // user's profile or register a global shortcut.
 func (w *Window) Prepare() {
+	w.loadLayout()
 	p, err := platform.LoadPreferences(w.profile)
 	if err != nil {
 		w.desktop.startupError = err.Error()
@@ -51,12 +52,29 @@ func (w *Window) Prepare() {
 func (w *Window) Bind(win *mygo.Window) {
 	d := &w.desktop
 	d.window = win
+	win.OnHide(func() { d.hidden.Set(true) })
+	win.OnMinimize(func() { d.hidden.Set(true) })
+	win.OnShow(func() { d.hidden.Set(false) })
+	win.OnRestore(func() { d.hidden.Set(false) })
 	if err := w.register(d.prefs.Peek().Shortcut); err != nil {
 		d.startupError = err.Error()
 	} else {
 		d.shortcut = d.prefs.Peek().Shortcut
 	}
-	win.OnClose(func(*mygo.CloseEvent) {
+	approved := false
+	win.OnClose(func(event *mygo.CloseEvent) {
+		if w.publishing.Peek() {
+			event.PreventDefault()
+			return
+		}
+		if !approved {
+			docs := w.allDocuments()
+			if hasModified(docs) {
+				event.PreventDefault()
+				w.beforeCloseDocs(docs, func() { approved = true; win.Close() })
+				return
+			}
+		}
 		if d.startupError == "" {
 			p := w.preferences()
 			if p != d.prefs.Peek() {
@@ -128,7 +146,7 @@ func (w *Window) toggleQuick() {
 	}
 	if d.quick.Peek() {
 		win.SetAlwaysOnTop(false)
-		win.SetMinimumSize(760, 520)
+		win.SetMinimumSize(980, 680)
 		win.SetBounds(d.normal)
 		if d.maximized {
 			win.Maximize()
@@ -139,7 +157,6 @@ func (w *Window) toggleQuick() {
 		if d.maximized {
 			win.Unmaximize()
 		}
-		w.panel.Set("")
 		d.quick.Set(true)
 		win.SetMinimumSize(440, 440)
 		win.SetSize(680, 600)
@@ -153,7 +170,8 @@ func (w *Window) toggleQuick() {
 	}
 }
 
-func (w *Window) appearance() {
+func (w *Window) appearance() { w.show(tr("Appearance"), 520, w.appearanceBody()) }
+func (w *Window) appearanceBody() func() {
 	old := w.preferences()
 	theme := ui.NewSignal(old.Theme)
 	lang := "English"
@@ -166,18 +184,38 @@ func (w *Window) appearance() {
 	binding, _ := ui.ParseKeyShortcut(old.Shortcut)
 	shortcut := ui.NewSignal(binding)
 	enabled := ui.NewSignal(old.Shortcut != "" && w.desktop.shortcut != "")
-	w.show(tr("Appearance"), 520, func() {
-		ui.ScrollView().Style(s.MaxHeight(370)).Children(func() {
-			ui.Column().Style(s.Gap(10), s.Padding(2)).Children(func() {
-				optionRow(tr("Language"), func() { ui.Select(language, []string{"English", "简体中文"}) })
-				optionRow(tr("Theme"), func() { ui.Select(theme, []string{"system", "light", "dark"}) })
-				optionRow(tr("Text size"), func() { ui.Select(body, []string{"12", "13", "14", "15", "16", "17", "18"}) })
-				optionRow(tr("Code size"), func() { ui.Select(code, []string{"10", "11", "12", "13", "14", "15", "16"}) })
-				ui.Checkbox(enabled, tr("Use global shortcut"))
-				optionRow(tr("Quick window"), func() { ui.ShortcutRecorder(shortcut).Disabled(func() bool { return !enabled.Get() }) })
-				ui.Checkbox(steer, tr("Enter steers the running task"))
-				ui.Checkbox(details, tr("Expand tool and reasoning details"))
-				ui.Checkbox(compact, tr("Compact usage display"))
+	return func() {
+		section := func(label string, controls func()) {
+			ui.Text(label).Style(muted, strong)
+			ui.Column().Style(s.Background(subtle), s.BorderWidth(.5), s.BorderColor(hairline), s.Radius(14), s.Padding(12, 15), s.Gap(10)).Children(controls)
+		}
+		ui.ScrollView().Style(s.MaxHeight(func() float32 { return min(480, max(180, w.size.Get().Height-296)) })).Children(func() {
+			ui.Column().Style(s.Gap(12), s.Padding(1)).Children(func() {
+				ui.Text(tr("Configure personal appearance, typography, and interaction preferences.")).Style(muted)
+				section(tr("Appearance & language"), func() {
+					optionRow(tr("Appearance"), func() {
+						ui.Button(func() string { return themeName(theme.Get()) }).Menu(func(m *ui.Menu) {
+							for _, option := range []string{"system", "light", "dark"} {
+								m.Item(themeName(option)).Checked(theme.Peek() == option).OnClick(func() { theme.Set(option) })
+							}
+						}).Style(s.Width(174))
+					})
+					ui.Divider()
+					optionRow(tr("Interface language"), func() { ui.Select(language, []string{"English", "简体中文"}).Style(s.Width(174)) })
+				})
+				section(tr("Typography & display"), func() {
+					optionRow(tr("Message text size"), func() { ui.Select(body, []string{"12", "13", "14", "15", "16", "17", "18"}).Style(s.Width(174)) })
+					ui.Divider()
+					optionRow(tr("Code text size"), func() { ui.Select(code, []string{"10", "11", "12", "13", "14", "15", "16"}).Style(s.Width(174)) })
+					ui.Divider()
+					ui.Checkbox(compact, tr("Compact usage display"))
+				})
+				section(tr("Behavior"), func() {
+					ui.Checkbox(steer, tr("Enter steers the running task"))
+					ui.Checkbox(details, tr("Expand tool and reasoning details"))
+					ui.Checkbox(enabled, tr("Use global shortcut"))
+					optionRow(tr("Quick window"), func() { ui.ShortcutRecorder(shortcut).Disabled(func() bool { return !enabled.Get() }) })
+				})
 			})
 		})
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
@@ -207,7 +245,7 @@ func (w *Window) appearance() {
 				}
 			})
 		})
-	})
+	}
 }
 
 func optionRow(label string, control func()) {
@@ -215,11 +253,6 @@ func optionRow(label string, control func()) {
 		ui.Text(label).Style(s.Grow(1), ellipsis)
 		control()
 	})
-}
-
-func (w *Window) markdownOptions() *markdown.Options {
-	p := w.desktop.prefs.Peek()
-	return &markdown.Options{ShareSelection: true, Theme: &markdown.Theme{FontSize: float32(p.BodySize), CodeSize: float32(p.CodeSize) / float32(p.BodySize)}}
 }
 
 func (w *Window) screenshot() {
@@ -256,8 +289,4 @@ func (w *Window) screenshot() {
 	})
 }
 
-var (
-	quickIcon    = shape("M4 4h16v16H4ZM11 11h9v9h-9Z")
-	settingsIcon = shape("M3 6h4m4 0h10M7 4h4v4H7ZM3 17h10m4 0h4M13 15h4v4h-4Z")
-	cameraIcon   = shape("M3 7h5l2-3h4l2 3h5v13H3ZM8 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0")
-)
+var settingsIcon = shape("M3 6h4m4 0h10M7 4h4v4H7ZM3 17h10m4 0h4M13 15h4v4h-4Z")

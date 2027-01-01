@@ -22,11 +22,19 @@ type Conn struct {
 	writeMu   sync.Mutex
 }
 
-func Open(helper, dir string) (*Conn, error) {
+func Open(helper, dir string) (*Conn, error) { return OpenShell(helper, dir, "") }
+func OpenShell(helper, dir, shell string) (*Conn, error) {
 	if !filepath.IsAbs(dir) || !filepath.IsAbs(helper) {
 		return nil, errors.New("a local workspace is required")
 	}
-	child, err := platform.Start(helper, "--cwd", dir)
+	args := []string{"--cwd", dir}
+	if shell != "" {
+		if !filepath.IsAbs(shell) {
+			return nil, errors.New("shell must be an absolute path")
+		}
+		args = append(args, "--shell", shell)
+	}
+	child, err := platform.Start(helper, args...)
 	if err != nil {
 		return nil, err
 	}

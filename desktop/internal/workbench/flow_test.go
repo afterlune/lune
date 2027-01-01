@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +40,7 @@ func messageReply(w http.ResponseWriter, id int, text string) {
 
 func testerWindow(t *testing.T, svc testservice.Service) (*Window, *ui.Tester) {
 	t.Helper()
-	bundle := platform.Bundle{Core: svc.Core, PTY: filepath.Join(svc.Bin, "lune-pty"+filepath.Ext(svc.Core))}
+	bundle := platform.Bundle{Core: svc.Core, PTY: svc.PTY}
 	w := New(bundle, "test", svc.Workspace)
 	tt := ui.NewTester(w.View, 1240, 840)
 	t.Cleanup(func() { w.Close(); tt.Close() })
@@ -102,13 +102,25 @@ func TestDesktopApprovalQuestionAndReconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	click("Respond")
+	waitUI(t, w, tt, func() bool {
+		v := w.view.Peek()
+		return v != nil && len(v.Pending) == 1 && v.Pending[0].Approval != nil
+	})
+	tasks, err := svc.Core.Tasks(t.Context())
+	if err != nil || len(tasks) != 1 || tasks[0].Waiting != "Approval" || tasks[0].Occupied {
+		t.Fatalf("missing approval task: %+v %v", tasks, err)
+	}
+	w.visitTask(tasks[0], "respond")
 	waitUI(t, w, tt, func() bool { return w.dialog.Peek() != nil })
 	click("Deny")
 	waitUI(t, w, tt, func() bool {
 		v := w.view.Peek()
 		return v != nil && len(v.Pending) == 1 && v.Pending[0].UserQuestion != nil
 	})
+	tasks, err = svc.Core.Tasks(t.Context())
+	if err != nil || len(tasks) != 1 || tasks[0].Waiting != "Question" {
+		t.Fatalf("missing pending question: %+v %v", tasks, err)
+	}
 	click("Respond")
 	click("cobalt")
 	tt.Advance(500 * time.Millisecond)

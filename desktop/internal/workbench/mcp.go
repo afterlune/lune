@@ -25,53 +25,70 @@ type mcpEntry struct {
 }
 
 func (w *Window) mcpServers() {
-	request(w, w.link, func(ctx context.Context, c *client.Client) ([]mcpServer, error) {
-		var list []mcpServer
-		err := c.Call(ctx, "mcp.servers", nil, &list)
-		return list, err
-	}, func(items []mcpServer) {
-		w.show(tr("MCP servers"), 660, func() {
-			ui.ScrollView().Style(s.MaxHeight(365), s.MinHeight(70)).Children(func() {
-				if len(items) == 0 {
-					ui.Text(tr("No servers configured")).Style(muted)
-				}
-				for _, item := range items {
-					ui.Column().Style(s.Gap(6), s.Padding(8)).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Text(item.Name).Style(strong, ellipsis, s.Grow(1))
-							state := tr("Offline")
-							if item.Connected {
-								state = "Connected"
-							}
-							ui.Text(fmt.Sprintf(tr("%s · %s · %d tools"), item.Transport, state, item.ToolCount)).Style(muted)
-							action, method := tr("Enable"), "mcp.enable"
-							if item.Enabled {
-								action, method = tr("Disable"), "mcp.disable"
-							}
-							ui.Button(action).OnClick(func() {
-								w.dismiss()
-								request(w, w.link, func(ctx context.Context, c *client.Client) (bool, error) {
-									return true, c.Call(ctx, method, client.Params{"serverName": item.Name}, nil)
-								}, func(bool) { w.mcpServers() })
+	w.show(tr("MCP servers"), 660, w.mcpPanel)
+}
+func (w *Window) mcpPanel() {
+	ui.DynamicOn(w.ready.Get, func(ready bool) {
+		if !ready || w.peer == nil {
+			ui.Text(tr("Disconnected")).Style(muted)
+			return
+		}
+		ctx, cancel := context.WithCancel(w.link)
+		ui.OnCleanup(cancel)
+		servers := ui.NewSignalFunc[[]mcpServer](nil, nil)
+		refresh := func() {
+			request(w, ctx, func(ctx context.Context, c *client.Client) ([]mcpServer, error) {
+				var list []mcpServer
+				err := c.Call(ctx, "mcp.servers", nil, &list)
+				return list, err
+			}, func(list []mcpServer) { servers.Set(list) })
+		}
+		refresh()
+		ui.Column().Style(s.Gap(10), s.Padding(10)).Children(func() {
+			ui.Button(tr("Refresh")).OnClick(refresh)
+			ui.Dynamic(func() {
+				items := servers.Get()
+				ui.ScrollView().Style(s.MaxHeight(365), s.MinHeight(70)).Children(func() {
+					if len(items) == 0 {
+						ui.Text(tr("No servers configured")).Style(muted)
+					}
+					for _, item := range items {
+						ui.Column().Style(s.Gap(6), s.Padding(8)).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Overflow(s.ScrollX)).Children(func() {
+								ui.Text(item.Name).Style(strong, ellipsis, s.Grow(1))
+								state := tr("Offline")
+								if item.Connected {
+									state = "Connected"
+								}
+								ui.Text(fmt.Sprintf(tr("%s · %s · %d tools"), item.Transport, state, item.ToolCount)).Style(muted)
+								action, method := tr("Enable"), "mcp.enable"
+								if item.Enabled {
+									action, method = tr("Disable"), "mcp.disable"
+								}
+								ui.Button(action).OnClick(func() {
+									request(w, w.link, func(ctx context.Context, c *client.Client) (bool, error) {
+										return true, c.Call(ctx, method, client.Params{"serverName": item.Name}, nil)
+									}, func(bool) { refresh() })
+								})
 							})
+							if item.LastError != "" {
+								ui.Text(item.LastError).Style(muted, s.MaxLines(3))
+							}
+							if item.Enabled && w.selected.Peek() != "" {
+								ui.Row().Style(s.Gap(8)).Children(func() {
+									ui.Button(tr("Prompts")).OnClick(func() { w.mcpList(item.Name, "mcp.listPrompts") })
+									ui.Button(tr("Resources")).OnClick(func() { w.mcpList(item.Name, "mcp.listResources") })
+									ui.Button(tr("Templates")).OnClick(func() { w.mcpList(item.Name, "mcp.listResourceTemplates") })
+									ui.Button(tr("Read URI")).OnClick(func() { w.resource(item.Name, "") })
+								})
+							}
 						})
-						if item.LastError != "" {
-							ui.Text(item.LastError).Style(muted, s.MaxLines(3))
-						}
-						if item.Enabled && w.selected.Peek() != "" {
-							ui.Row().Style(s.Gap(8)).Children(func() {
-								ui.Button(tr("Prompts")).OnClick(func() { w.mcpList(item.Name, "mcp.listPrompts") })
-								ui.Button(tr("Resources")).OnClick(func() { w.mcpList(item.Name, "mcp.listResources") })
-								ui.Button(tr("Templates")).OnClick(func() { w.mcpList(item.Name, "mcp.listResourceTemplates") })
-								ui.Button(tr("Read URI")).OnClick(func() { w.resource(item.Name, "") })
-							})
-						}
-					})
+					}
+				})
+				if w.target.dir != "" {
+					ui.Button(tr("Configure servers")).OnClick(func() { w.dismiss(); w.localSettings(w.target.dir) })
 				}
 			})
-			if w.target.dir != "" {
-				ui.Button(tr("Configure servers")).OnClick(func() { w.dismiss(); w.localSettings(w.target.dir) })
-			}
 		})
 	})
 }

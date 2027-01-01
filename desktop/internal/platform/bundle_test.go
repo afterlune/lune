@@ -19,7 +19,7 @@ func TestRetainHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"lune-pty", "lune-core", "lune-sandbox", "engram"} {
+	for _, name := range []string{"lune-pty", "lune-sandbox", "engram"} {
 		write(src, name, name)
 	}
 	var wg sync.WaitGroup
@@ -44,7 +44,7 @@ func TestRetainHelpers(t *testing.T) {
 	if _, err := retainHelpers(src, root); err == nil {
 		t.Fatal("changed helper accepted")
 	}
-	write(src, "lune-core", "new version")
+	write(src, "lune-sandbox", "new version")
 	next, err := retainHelpers(src, root)
 	if err != nil || next == dirs[0] {
 		t.Fatal("release not isolated", err)

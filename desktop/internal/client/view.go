@@ -81,8 +81,11 @@ type Caller interface {
 // LoadView never publishes a partial page or mutates the installed prefix.
 // A revision only has meaning on the subscription that issued it.
 func LoadView(ctx context.Context, r Caller, session, subscription string, base *View) (*View, error) {
+	return loadView(ctx, r, session, subscription, base, false)
+}
+func loadView(ctx context.Context, r Caller, session, subscription string, base *View, committed bool) (*View, error) {
 	for attempt := 0; ; attempt++ {
-		v, err := loadPages(ctx, r, session, subscription, base)
+		v, err := loadPages(ctx, r, session, subscription, base, committed)
 		if err == nil || attempt >= 2 || !strings.Contains(err.Error(), "session view changed while loading") {
 			return v, err
 		}
@@ -90,8 +93,11 @@ func LoadView(ctx context.Context, r Caller, session, subscription string, base 
 	}
 }
 
-func loadPages(ctx context.Context, r Caller, session, sub string, base *View) (*View, error) {
+func loadPages(ctx context.Context, r Caller, session, sub string, base *View, committed bool) (*View, error) {
 	params := Params{"sessionId": session}
+	if committed {
+		params["committedOnly"] = true
+	}
 	if sub != "" {
 		params["subscriptionId"] = sub
 	}
@@ -145,4 +151,9 @@ type File struct {
 type DiffLine struct {
 	Kind, Text       string
 	OldLine, NewLine int
+}
+
+// CommittedHistory reads a saved conversation without taking its execution lease.
+func CommittedHistory(ctx context.Context, c Caller, id string) (*View, error) {
+	return loadView(ctx, c, id, "", nil, true)
 }

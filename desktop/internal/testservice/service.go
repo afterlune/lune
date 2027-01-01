@@ -1,11 +1,11 @@
-// Package testservice runs an isolated real Lune service for integration tests.
+// Package testservice runs an isolated embedded runtime for integration tests.
 package testservice
 
 import (
 	"context"
 	"fmt"
+	"github.com/afterlune/lune/app/local"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -13,8 +13,9 @@ import (
 )
 
 type Service struct {
-	Context                    context.Context
-	Workspace, Home, Core, Bin string
+	Context                   context.Context
+	Workspace, Home, Bin, PTY string
+	Core                      *local.Host
 }
 
 func Start(t *testing.T, url string) Service {
@@ -25,7 +26,7 @@ func Start(t *testing.T, url string) Service {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	t.Cleanup(cancel)
-	helper := filepath.Join(bin, "lune-core")
+	helper := filepath.Join(bin, "lune-sandbox")
 	tmp := "/tmp"
 	if runtime.GOOS == "windows" {
 		helper += ".exe"
@@ -52,25 +53,16 @@ func Start(t *testing.T, url string) Service {
 	if err = os.WriteFile(filepath.Join(home, ".lune", "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, helper, "__local-service")
-	cmd.Dir = workspace
-	if err = cmd.Start(); err != nil {
+	host, err := local.Open(helper, filepath.Join(bin, "engram"+filepath.Ext(helper)))
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	endpoint := "service.sock"
-	if runtime.GOOS == "windows" {
-		endpoint = "access"
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(home, ".lune", "local", endpoint)); err == nil {
-			break
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := host.Close(cleanup); err != nil {
+			t.Error(err)
 		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	return Service{ctx, workspace, home, helper, bin}
+	})
+	return Service{Context: ctx, Workspace: workspace, Home: home, Bin: bin, Core: host, PTY: filepath.Join(bin, "lune-pty"+filepath.Ext(helper))}
 }

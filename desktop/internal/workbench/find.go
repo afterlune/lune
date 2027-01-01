@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func (w *Window) findBar() {
@@ -25,7 +26,12 @@ func (w *Window) findBar() {
 		return matches
 	}, slices.Equal)
 	bar := ui.FindBar(open, query, func() int { return len(found.Get()) }, index)
-	ui.Shortcut(ui.Cmd, ui.KeyF, func() { open.Set(true); bar.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if !w.findInPanel() {
+			open.Set(true)
+			bar.Focus()
+		}
+	})
 	ui.Watch(func() int {
 		i, matches := index.Get(), found.Get()
 		if i < 0 || i >= len(matches) {
@@ -43,4 +49,16 @@ func (w *Window) findBar() {
 			l.ScrollTo(i, s.Start)
 		}
 	})
+}
+
+func (w *Window) findInPanel() bool {
+	if st := w.tree.preview.Peek(); st != nil && w.panelVisible("files") && st.Focused() {
+		st.Run(editor.Find)
+		return true
+	}
+	if t := w.activeShell.Peek(); t != nil && t.focused && t.view.Valid() && w.panelVisible("terminal") {
+		t.searching.Set(true)
+		return true
+	}
+	return false
 }

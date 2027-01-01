@@ -3,17 +3,16 @@
 package client
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"path/filepath"
+
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/desktop/internal/platform"
+	"github.com/afterlune/lune/app/extensions/workspacereview"
+	"github.com/afterlune/lune/app/local"
 )
 
 const MaxFrame = 32 << 20
@@ -73,6 +72,20 @@ func (c *Client) Close() {
 	close(c.done)
 	c.mu.Unlock()
 	c.transport.close()
+}
+
+// Detach waits for the embedded host to release its workspace reference.
+// Regular window teardown only needs Close and never blocks the UI thread.
+func (c *Client) Detach(ctx context.Context) error {
+	c.Close()
+	if p, ok := c.transport.(embedded); ok {
+		select {
+		case <-p.Done():
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func (c *Client) readLoop() {
@@ -193,31 +206,39 @@ func connect(ctx context.Context, w wire, version string) (*Client, error) {
 	return c, nil
 }
 
-type pipe struct {
-	child   *platform.Process
-	scanner *bufio.Scanner
+// Workspace is unavailable for remote peers, regardless of advertised capabilities.
+func (c *Client) Workspace() *workspacereview.Workspace {
+	if c != nil {
+		if e, ok := c.transport.(embedded); ok {
+			return e.Workspace
+		}
+	}
+	return nil
 }
 
-func (p *pipe) write(b []byte) error { _, err := p.child.In.Write(append(b, '\n')); return err }
-func (p *pipe) read() ([]byte, error) {
-	if p.scanner.Scan() {
-		return p.scanner.Bytes(), nil
+// Local exposes native workspace operations only on an embedded connection.
+func (c *Client) Local() *local.Session {
+	if c != nil {
+		if e, ok := c.transport.(embedded); ok {
+			return e.Session
+		}
 	}
-	return nil, io.EOF
-}
-func (p *pipe) close() {
-	p.child.Stop(12 * time.Second)
+	return nil
 }
 
-func DialLocal(ctx context.Context, exe, dir, version string) (*Client, error) {
-	if !filepath.IsAbs(exe) || !filepath.IsAbs(dir) {
-		return nil, errors.New("expected absolute paths")
+type embedded struct{ *local.Session }
+
+func (p embedded) write(b []byte) error  { return p.Send(b) }
+func (p embedded) read() ([]byte, error) { return p.Receive() }
+func (p embedded) close()                { p.Close() }
+
+func DialLocal(ctx context.Context, host *local.Host, dir, version string) (*Client, error) {
+	if host == nil {
+		return nil, errors.New("local runtime unavailable")
 	}
-	child, err := platform.Start(exe, "local", dir)
+	session, err := host.Connect(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	s := bufio.NewScanner(child.Out)
-	s.Buffer(make([]byte, 64<<10), MaxFrame+1)
-	return connect(ctx, &pipe{child: child, scanner: s}, version)
+	return connect(ctx, embedded{session}, version)
 }

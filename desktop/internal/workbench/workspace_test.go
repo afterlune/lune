@@ -88,8 +88,8 @@ func TestReviewDraftAndHandoff(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
-	if !w.tree.preview.Peek().ReadOnly {
-		t.Fatal("writable editor")
+	if w.tree.preview.Peek().ReadOnly {
+		t.Fatal("local editor is read-only")
 	}
 	w.panel.Set("")
 	if err := tt.Focus("Message"); err != nil {

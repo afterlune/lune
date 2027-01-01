@@ -12,7 +12,7 @@ import (
 )
 
 func (d *configEditor) mcp() {
-	d.w.show(tr("MCP servers"), 560, func() {
+	d.showSection("MCP", func() {
 		ui.ScrollView().Style(s.MaxHeight(320), s.MinHeight(70)).Children(func() {
 			for _, name := range slices.Sorted(maps.Keys(d.servers)) {
 				data := object(d.servers, name)

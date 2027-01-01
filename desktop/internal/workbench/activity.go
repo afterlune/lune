@@ -145,29 +145,30 @@ func (w *Window) elapsed() {
 }
 
 func (w *Window) agents(filter string) {
-	w.show(tr("Activity"), 620, func() {
-		ui.ScrollView().Style(s.MaxHeight(405), s.MinHeight(100)).Children(func() {
-			ui.Dynamic(func() {
-				count := 0
-				for _, a := range w.task.agents.Get() {
-					if filter != "" && !strings.Contains(strings.ToLower(a.name+" "+a.id), strings.ToLower(filter)) {
-						continue
-					}
-					count++
-					ui.Column().Style(s.Padding(12), s.Gap(6)).Children(func() {
-						ui.Text(a.name + "  ·  " + a.status).Style(strong)
-						ui.Text(fmt.Sprintf(tr("%s  %s  ·  %d tools"), a.role, a.model, a.tools)).Style(muted)
-						for _, s := range []string{a.task, a.detail, a.reasoning, a.output} {
-							if s != "" {
-								ui.Text(s).Selectable()
-							}
+	w.show(tr("Activity"), 620, func() { w.agentList(filter) })
+}
+func (w *Window) agentList(filter string) {
+	ui.ScrollView().Style(s.MaxHeight(405), s.MinHeight(100)).Children(func() {
+		ui.Dynamic(func() {
+			count := 0
+			for _, a := range w.task.agents.Get() {
+				if filter != "" && !strings.Contains(strings.ToLower(a.name+" "+a.id), strings.ToLower(filter)) {
+					continue
+				}
+				count++
+				ui.Column().Style(s.Padding(12), s.Gap(6)).Children(func() {
+					ui.Text(a.name + "  ·  " + a.status).Style(strong)
+					ui.Text(fmt.Sprintf(tr("%s  %s  ·  %d tools"), a.role, a.model, a.tools)).Style(muted)
+					for _, s := range []string{a.task, a.detail, a.reasoning, a.output} {
+						if s != "" {
+							ui.Text(s).Selectable()
 						}
-					})
-				}
-				if count == 0 {
-					ui.Text(tr("No live activity to show")).Style(muted, s.Padding(10))
-				}
-			})
+					}
+				})
+			}
+			if count == 0 {
+				ui.Text(tr("No live activity to show")).Style(muted, s.Padding(10))
+			}
 		})
 	})
 }

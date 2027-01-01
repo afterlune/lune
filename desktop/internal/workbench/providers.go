@@ -91,7 +91,7 @@ func (d *configEditor) provider(original string) {
 		form := w.dialog.Peek()
 		go func() {
 			var report client.TestResult
-			err := client.Local(w.life, w.bundle.Core, "providers/test", req, &report)
+			err := w.bundle.Core.Request(w.life, "providers/test", req, &report)
 			w.post(w.life, func() {
 				if w.dialog.Peek() != form {
 					return
@@ -277,7 +277,7 @@ func (d *configEditor) discover(name string) {
 	current := w.dialog.Peek()
 	go func() {
 		var list struct{ Models []client.ProviderModel }
-		err := client.Local(w.life, w.bundle.Core, "providers/models", client.Params{"scope": d.scope, "provider": name}, &list)
+		err := w.bundle.Core.Request(w.life, "providers/models", client.Params{"scope": d.scope, "provider": name}, &list)
 		w.post(w.life, func() {
 			if w.dialog.Peek() != current {
 				return

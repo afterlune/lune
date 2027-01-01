@@ -35,43 +35,44 @@ func (w *Window) goal() {
 		w.createGoal("")
 		return
 	}
-	w.show(tr("Session goal"), 570, func() {
-		ui.Dynamic(func() {
-			v := w.view.Get()
-			if v == nil || v.Goal == nil {
-				ui.Text(tr("No active goal"))
-				return
-			}
-			g := v.Goal
-			ui.Text(tr(g.Status)).Style(s.TextColor(accent), strong)
-			details(g.Objective)
-			budget := tr("Unbounded")
-			if g.Budget != nil {
-				budget = strconv.FormatInt(*g.Budget, 10)
-			}
-			ui.Text(fmt.Sprintf(tr("%d tokens  ·  %d cached  ·  Budget %s"), g.TokensUsed, g.CachedTokens, budget)).Style(muted)
-			if g.StopReason != "" {
-				ui.Text(g.StopReason).Style(muted)
-			}
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				ui.Button(tr("Edit")).Disabled(w.blocked).OnClick(func() {
-					w.prompt(tr("Edit goal"), "", g.Objective, tr("Save"), func(text string) { w.control("goal.edit", client.Params{"objective": text}) })
-				})
-				ui.Button(tr("Budget")).Disabled(w.blocked).OnClick(func() {
-					n := "0"
-					if g.Budget != nil {
-						n = strconv.FormatInt(*g.Budget, 10)
-					}
-					w.prompt(tr("Token budget"), tr("Enter 0 to remove the limit."), n, tr("Save"), w.budget)
-				})
-				if g.Status == "active" {
-					ui.Button(tr("Pause")).Disabled(w.blocked).OnClick(func() { w.control("goal.pause", nil) })
-				} else if g.Status != "complete" {
-					ui.Button(tr("Resume")).Disabled(w.blocked).OnClick(func() { w.control("goal.resume", nil) })
-				}
-				ui.Spacer()
-				ui.Button(tr("Clear…")).Disabled(w.blocked).OnClick(w.clearGoal)
+	w.show(tr("Session goal"), 570, w.goalDetails)
+}
+func (w *Window) goalDetails() {
+	ui.Dynamic(func() {
+		v := w.view.Get()
+		if v == nil || v.Goal == nil {
+			ui.Text(tr("No active goal"))
+			return
+		}
+		g := v.Goal
+		ui.Text(tr(g.Status)).Style(s.TextColor(accent), strong)
+		details(g.Objective)
+		budget := tr("Unbounded")
+		if g.Budget != nil {
+			budget = strconv.FormatInt(*g.Budget, 10)
+		}
+		ui.Text(fmt.Sprintf(tr("%d tokens  ·  %d cached  ·  Budget %s"), g.TokensUsed, g.CachedTokens, budget)).Style(muted)
+		if g.StopReason != "" {
+			ui.Text(g.StopReason).Style(muted)
+		}
+		ui.Row().Style(s.Gap(6), s.Overflow(s.ScrollX)).Children(func() {
+			ui.Button(tr("Edit")).Disabled(w.blocked).OnClick(func() {
+				w.prompt(tr("Edit goal"), "", g.Objective, tr("Save"), func(text string) { w.control("goal.edit", client.Params{"objective": text}) })
 			})
+			ui.Button(tr("Budget")).Disabled(w.blocked).OnClick(func() {
+				n := "0"
+				if g.Budget != nil {
+					n = strconv.FormatInt(*g.Budget, 10)
+				}
+				w.prompt(tr("Token budget"), tr("Enter 0 to remove the limit."), n, tr("Save"), w.budget)
+			})
+			if g.Status == "active" {
+				ui.Button(tr("Pause")).Disabled(w.blocked).OnClick(func() { w.control("goal.pause", nil) })
+			} else if g.Status != "complete" {
+				ui.Button(tr("Resume")).Disabled(w.blocked).OnClick(func() { w.control("goal.resume", nil) })
+			}
+			ui.Spacer()
+			ui.Button(tr("Clear…")).Disabled(w.blocked).OnClick(w.clearGoal)
 		})
 	})
 }

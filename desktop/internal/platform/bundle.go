@@ -6,13 +6,17 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/local"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 )
 
-type Bundle struct{ Core, PTY string }
+type Bundle struct {
+	Core                 *local.Host
+	Sandbox, Engram, PTY string
+}
 
 func Locate() (Bundle, error) {
 	exe, err := os.Executable()
@@ -38,12 +42,12 @@ func Locate() (Bundle, error) {
 				return Bundle{}, err
 			}
 		}
-		return Bundle{Core: filepath.Join(dir, "lune-core"+suffix), PTY: filepath.Join(dir, "lune-pty"+suffix)}, nil
+		return Bundle{Engram: filepath.Join(dir, "engram"+suffix), Sandbox: filepath.Join(dir, "lune-sandbox"+suffix), PTY: filepath.Join(dir, "lune-pty"+suffix)}, nil
 	}
 	return Bundle{}, errors.New("missing Lune application helpers")
 }
 func contains(dir, suffix string) bool {
-	for _, name := range []string{"lune-core", "lune-pty", "lune-sandbox"} {
+	for _, name := range []string{"lune-pty", "lune-sandbox", "engram"} {
 		st, err := os.Lstat(filepath.Join(dir, name+suffix))
 		if err != nil || !st.Mode().IsRegular() {
 			return false
@@ -70,14 +74,14 @@ func digest(path string) ([32]byte, error) {
 	return [32]byte(h.Sum(nil)), nil
 }
 
-// AppImage mounts disappear on exit. A service started from one must still
+// AppImage mounts disappear on exit. The embedded runtime must still
 // be able to start its own sandbox, command workers and Engram afterwards.
 // Publish the complete verified set at once and never replace a running set.
 func retainHelpers(src, root string) (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", errors.New("missing private application directory")
 	}
-	names := []string{"lune-core", "lune-pty", "lune-sandbox", "engram"}
+	names := []string{"lune-pty", "lune-sandbox", "engram"}
 	sums := make([][32]byte, len(names))
 	index := sha256.New()
 	for i, name := range names {

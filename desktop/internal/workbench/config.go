@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/desktop/internal/client"
+	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -83,7 +84,7 @@ func (w *Window) editSettings(scope string, show func(*configEditor)) {
 	previous := w.dialog.Peek()
 	go func() {
 		var v client.Config
-		err := client.Local(w.life, w.bundle.Core, "config/get", client.Params{"scope": scope}, &v)
+		err := w.bundle.Core.Request(w.life, "config/get", client.Params{"scope": scope}, &v)
 		w.post(w.life, func() {
 			if w.dialog.Peek() != previous {
 				return
@@ -99,20 +100,23 @@ func (w *Window) editSettings(scope string, show func(*configEditor)) {
 
 func (d *configEditor) open() {
 	w := d.w
-	label := tr("Local settings")
-	if d.scope != "" {
-		label = tr("Workspace settings · ") + filepath.Base(d.scope)
-	}
-	w.show(label, 660, func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text(tr("Models")).Style(strong, s.Grow(1))
-			ui.Button(tr("Add provider")).OnClick(func() { d.provider("") })
-			ui.Button(tr("Add model")).Disabled(len(d.providers) == 0).OnClick(func() { d.model("", "", client.ProviderModel{}) })
-		})
-		ui.ScrollView().Style(s.MinHeight(72), s.MaxHeight(256), s.Background(side), s.Radius(9)).Children(func() {
+	d.showSection("Models", func() {
+		ui.Text(tr("Manage model providers and profiles for this scope.")).Style(muted)
+		if len(d.providers) > 0 {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(tr("Providers")).Style(strong, s.Grow(1))
+				ui.Button(tr("Add provider")).OnClick(func() { d.provider("") })
+				ui.Button(tr("Add model")).OnClick(func() { d.model("", "", client.ProviderModel{}) })
+			})
+		}
+		ui.ScrollView().Style(s.MinHeight(90), s.MaxHeight(330), s.Background(subtle), s.BorderWidth(.5), s.BorderColor(line), s.Radius(14)).Children(func() {
 			ui.Column().Style(s.Gap(4), s.Padding(8)).Children(func() {
 				if len(d.providers) == 0 {
-					ui.Text(tr("Add a provider and its first model, or import a configuration.")).Style(muted, s.Padding(12))
+					ui.Column().Style(s.Height(148), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Icon(botIcon).Style(s.Width(24), s.Height(24), s.TextColor(secondary))
+						ui.Text(tr("No providers configured in this scope yet.")).Style(muted)
+						ui.Button("+  "+tr("Add provider")).Label(tr("Add provider")).Style(actionStyle, s.Height(32)).OnClick(func() { d.provider("") })
+					})
 				}
 				for _, key := range slices.Sorted(maps.Keys(d.providers)) {
 					provider := object(d.providers, key)
@@ -153,10 +157,7 @@ func (d *configEditor) open() {
 			})
 		}
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Button(tr("Runtime")).OnClick(d.runtime)
-			ui.Button(tr("MCP servers")).OnClick(d.mcp)
-			ui.Button(tr("Import…")).OnClick(d.importConfig)
-			ui.Button("JSON").OnClick(d.advanced)
+			ui.Button(tr("Advanced JSON editor")).Style(flat, s.Background(subtle), s.BorderWidth(.5), s.BorderColor(hairline), s.Grow(1), s.Justify(s.Start)).OnClick(d.advanced)
 			if d.scope != "" {
 				ui.Button(tr("Reset workspace…")).OnClick(func() {
 					w.confirm(tr("Reset workspace settings"), tr("Remove the workspace overrides and use the shared defaults?"), tr("Reset"), func() { d.save(true) })
@@ -176,7 +177,7 @@ func (d *configEditor) save(reset bool) {
 		return
 	}
 	w := d.w
-	p := client.Params{"scope": d.scope}
+	p := client.Params{"scope": d.scope, "revision": d.view.Revision}
 	method := "config/save"
 	if reset {
 		method = "config/reset"
@@ -191,7 +192,7 @@ func (d *configEditor) save(reset bool) {
 	w.notice.Set(tr("Saving settings…"))
 	go func() {
 		var saved client.Saved
-		err := client.Local(w.life, w.bundle.Core, method, p, &saved)
+		err := w.bundle.Core.Request(w.life, method, p, &saved)
 		w.post(w.life, func() {
 			d.saving = false
 			if err != nil {
@@ -216,7 +217,9 @@ func (d *configEditor) save(reset bool) {
 					w.attach()
 				} else {
 					w.loadModels()
-					w.subscription.Refresh()
+					if w.subscription != nil {
+						w.subscription.Refresh()
+					}
 				}
 			}
 			w.notice.Set(notice)
@@ -296,7 +299,7 @@ func (d *configEditor) runtime() {
 	if policy.Peek() == "" {
 		policy.Set("default")
 	}
-	d.w.show(tr("Runtime"), 520, func() {
+	d.showSection("Runtime & Agents", func() {
 		ui.ScrollView().Style(s.MaxHeight(360)).Children(func() {
 			ui.Column().Style(s.Gap(8), s.Padding(4)).Children(func() {
 				for _, f := range fields {
@@ -352,5 +355,162 @@ func (d *configEditor) backApply(apply func()) {
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		ui.Button(tr("Back")).OnClick(d.open)
 		ui.PrimaryButton(tr("Apply to draft")).OnClick(apply)
+	})
+}
+
+func (d *configEditor) showSection(section string, body func()) {
+	d.w.task.errorText.Set("")
+	d.w.dialog.Set(&dialog{title: section, settings: d, body: body})
+}
+
+func (d *configEditor) remoteSettings() {
+	d.showSection("Remote & Token", func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(tr("Remote services")).Style(strong, s.Grow(1))
+			ui.Button(tr("Add remote…")).OnClick(func() { d.w.remoteForm(platform.Remote{}, false) })
+		})
+		ui.Text(tr("Remote services keep their own sessions and model settings. Local shells are unavailable.")).Style(muted)
+		for _, r := range d.w.remotes {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(12), s.Background(subtle), s.Radius(12)).Children(func() {
+				ui.Text(r.Name+"  "+r.Address).Style(ellipsis, s.Grow(1)).Tooltip(r.Address)
+				ui.Button(tr("Edit")).OnClick(func() { d.w.remoteForm(r, false) })
+				ui.Button(tr("Connect")).OnClick(func() { d.w.remoteForm(r, true) })
+			})
+		}
+		if len(d.w.remotes) > 0 {
+			ui.Button(tr("Remote services")).Menu(d.w.remoteMenu).Style(s.AlignSelf(s.Start))
+		}
+	})
+}
+
+func (d *configEditor) generalSettings() {
+	d.showSection("General", d.w.appearanceBody())
+}
+
+func (d *configEditor) settingsView(panel ui.Element, page *dialog) {
+	w := d.w
+	panel.Label(tr("Settings")).Material(frosted{surface}).Style(raised, s.Radius(28), s.Width(936), s.Height(704), s.MaxWidth(func() float32 { return max(0, w.size.Get().Width-32) }), s.MaxHeight(func() float32 { return max(0, w.size.Get().Height-36) }), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
+	ui.Row().Style(s.Height(54), s.Align(s.Center), s.Padding(0, 16, 0, 24), s.BorderWidth(0, 0, .5, 0), s.BorderColor(hairline)).Children(func() {
+		ui.Text(tr("Settings")).Style(s.FontWeight(s.Medium), s.FontSize(15.5))
+		if d.scope != "" {
+			ui.Text("  /  "+filepath.Base(d.scope)).Style(muted, ellipsis)
+		}
+		ui.Spacer()
+		iconButton(tr("Close"), closeIcon, w.dismiss)
+	})
+	narrow := func() bool { return w.size.Get().Width < 690 }
+	ui.Row().Style(fill, s.Align(s.Stretch), s.When(narrow, s.Direction(s.Vertical))).Children(func() {
+		ui.Column().Style(s.Width(218), s.Gap(2), s.Background(subtle), s.BorderWidth(0, .5, 0, 0), s.BorderColor(hairline), s.Padding(12, 10), s.When(narrow, s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(54), s.Overflow(s.ScrollX), s.Padding(10))).Children(func() {
+			for _, tab := range []struct {
+				name string
+				icon *ui.SVG
+				open func()
+			}{
+				{"General", settingsIcon, d.generalSettings}, {"Models", botIcon, d.open}, {"Runtime & Agents", pulseIcon, d.runtime}, {"Workspace & permissions", folderIcon, d.workspaceSettings}, {"Terminal", terminalIcon, d.terminalSettings}, {"MCP", plugIcon, d.mcp}, {"Remote & Token", remoteIcon, d.remoteSettings}, {"Advanced", coreIcon, d.advancedSettings},
+			} {
+				ui.Button("").Label(tr(tab.name)).Style(flat, s.Justify(s.Start), s.NoShrink(true), s.Height(34), s.Gap(9), s.Radius(10), s.TextColor(secondary), s.When(page.title == tab.name, s.Background(canvas), s.TextColor(accent), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: hairline}))).OnClick(func() {
+					if tab.name != page.title {
+						tab.open()
+					}
+				}).Children(func() {
+					ui.Icon(tab.icon).Style(s.Width(16), s.Height(16))
+					ui.Text(tr(tab.name)).Style(s.FontSize(13), s.When(page.title == tab.name, s.FontWeight(s.Medium)))
+				})
+			}
+			ui.Show(func() bool { return !narrow() }, func() {
+				ui.Spacer()
+
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(8, 10)).Children(func() {
+					ui.Icon(lockIcon).Style(muted)
+					ui.Text(tr("Local settings")).Style(muted)
+				})
+			})
+		})
+		ui.ScrollView().Style(fill).Children(func() {
+			ui.Column().Style(s.Padding(22, 24), s.Gap(16)).Children(func() {
+				if page.title == "Models" || page.title == "Runtime & Agents" || page.title == "MCP" {
+					d.scopeBar(page.title)
+					ui.Box().Style(s.Height(1), s.Background(hairline))
+				}
+				ui.Text(tr(page.title)).Style(s.FontSize(15.5), strong, s.LetterSpacing(-.2))
+				page.body()
+				w.dialogError()
+			})
+		})
+	})
+}
+
+func (d *configEditor) scopeBar(page string) {
+	w := d.w
+	ui.Row().Style(s.Align(s.Center), s.Gap(6), s.When(func() bool { return w.size.Get().Width < 690 }, s.Overflow(s.ScrollX))).Children(func() {
+		ui.Row().Style(s.Padding(4), s.Radius(9), s.Background(soft), s.NoShrink(true)).Children(func() {
+			tab := func(name, scope string) {
+				ui.Button(name).Style(flat, s.FontSize(12.5), s.When(scope == d.scope, s.Background(canvas), strong)).OnClick(func() {
+					if scope == d.scope {
+						return
+					}
+					open := (*configEditor).open
+					switch page {
+					case "Runtime & Agents":
+						open = (*configEditor).runtime
+					case "MCP":
+						open = (*configEditor).mcp
+					}
+					w.editSettings(scope, open)
+				})
+			}
+			tab(tr("Defaults"), "")
+			if dir := w.target.dir; dir != "" {
+				tab(tr("This workspace"), dir)
+			}
+		})
+		ui.Spacer()
+		ui.Button(tr("Import config…")).Style(s.FontSize(12.5), s.NoShrink(true)).OnClick(d.importConfig)
+	})
+}
+
+func (d *configEditor) workspaceSettings() {
+	w := d.w
+	d.showSection("Workspace & permissions", func() {
+		ui.Button(tr("Workspaces")).Menu(w.workspaceMenu)
+		if w.peer == nil {
+			return
+		}
+		optionRow(tr("Current workspace"), func() { ui.Text(w.workspaceName).Style(ellipsis) })
+		optionRow(tr("Permissions"), func() { ui.Button(w.permissionLabel()).Menu(w.permissionMenu) })
+		ui.Button(tr("Context limits")).Disabled(w.blocked).OnClick(w.limits)
+		ui.Button(tr("Recovery")).Menu(w.recoveryMenu)
+	})
+}
+func (d *configEditor) terminalSettings() {
+	w := d.w
+	d.showSection("Terminal", func() {
+		ui.Text(tr("Each workspace keeps its shells until you close them or the workspace.")).Style(muted)
+		ui.Button(tr("New terminal")).Disabled(func() bool { return w.target.dir == "" || w.remote.Get() }).OnClick(func() {
+			w.dismiss()
+			w.newShell(nil)
+			if w.activeShell.Peek() != nil {
+				w.activateTab("terminal")
+			}
+		})
+		for _, tab := range w.shells.Peek() {
+			ui.Button(fmt.Sprintf(tr("Shell %d"), tab.number)).OnClick(func() { w.dismiss(); w.selectShell(tab); w.activateTab("terminal") })
+		}
+	})
+}
+func (d *configEditor) advancedSettings() {
+	d.showSection("Advanced", func() {
+		ui.Text(tr("Local settings")).Style(strong)
+		ui.Button(tr("Edit JSON")).OnClick(d.advanced)
+		ui.Button(tr("Import config…")).OnClick(d.importConfig)
+		ui.Button(tr("Reset layout")).OnClick(func() {
+			w := d.w
+			w.desktop.sidebarWidth.Set(280)
+			w.width.Set(648)
+			w.studio.ContentWidth = 0
+			w.studio.ratio.Set(50)
+			w.studio.maximized.Set(false)
+			w.reviseLayout()
+		})
 	})
 }

@@ -75,7 +75,7 @@ func (w *Window) loadCommands() {
 			if err != nil {
 				p.listError.Set(err.Error())
 				w.ui.After(3*time.Second, func() {
-					if p.seq == seq && ctx.Err() == nil && w.panel.Peek() == "commands" {
+					if p.seq == seq && ctx.Err() == nil && w.panelVisible("commands") {
 						w.loadCommands()
 					}
 				})
@@ -92,7 +92,7 @@ func (w *Window) loadCommands() {
 				}
 			}
 			p.items.Set(items)
-			if p.selected.Peek() == "" && len(items) > 0 && w.panel.Peek() == "commands" {
+			if p.selected.Peek() == "" && len(items) > 0 && w.panelVisible("commands") {
 				w.readLog(client.LogTarget{ID: items[0].ID})
 			}
 		})
@@ -135,7 +135,7 @@ func (w *Window) fetchLog(target client.LogTarget) {
 			if err != nil {
 				p.readError.Set(err.Error())
 				w.ui.After(3*time.Second, func() {
-					if p.readSeq == seq && ctx.Err() == nil && w.panel.Peek() == "commands" {
+					if p.readSeq == seq && ctx.Err() == nil && w.panelVisible("commands") {
 						w.fetchLog(target)
 					}
 				})

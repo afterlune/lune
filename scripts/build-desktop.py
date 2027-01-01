@@ -17,7 +17,6 @@ GO = os.environ.get("GO", "go")
 TARGETS = ("linux-amd64", "windows-amd64", "darwin-arm64")
 VERSION = (ROOT / "app/internal/release/VERSION").read_text().strip()
 HELPERS = [
-    "./app/extensions/rpc/cmd/lune-core",
     "./app/extensions/sandbox/cmd/lune-sandbox",
     "./app/cmd/lune-pty",
 ]
@@ -96,6 +95,8 @@ def inspect(out, target, mygo):
     else:
         exe = out / ("Lune.exe" if suffix else "lune-desktop")
         assets = out
+    if any(out.rglob("lune-core" + suffix)):
+        raise RuntimeError("Unexpected standalone Core in desktop package")
     verify_desktop_files(out)
     verify_executable(exe, target, True)
     for name in [Path(p).name for p in HELPERS] + ["engram"]:
@@ -154,6 +155,9 @@ def main():
                 shutil.copytree(DESKTOP / name, stage / name)
             for name in ("go.mod", "go.sum", "mygo.json"):
                 shutil.copyfile(DESKTOP / name, stage / name)
+            # The packaging stage resolves both modules against this checkout.
+            go("mod", "edit", f"-replace=github.com/afterlune/lune/app={ROOT / 'app'}",
+               f"-replace=github.com/afterlune/lune={ROOT}", cwd=stage, env=env)
             build_resources(stage, target, env, mygo, engram, version)
             subprocess.run([cli, "build", "-platform", target.replace("-", "/"), "-version", VERSION,
                             "-o", dest], cwd=stage, env=dict(env, GOFLAGS="-tags=mygo_nowebview"), check=True)

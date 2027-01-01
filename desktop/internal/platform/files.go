@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 )
 
-// Directory is separate from the shared service profile.
+// Directory is separate from the shared workspace store.
 // In particular, do not open or migrate the previous credential store.
 func Directory() string {
 	dir, err := os.UserHomeDir()

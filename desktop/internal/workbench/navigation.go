@@ -7,12 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type navigation struct {
+	isolated                 *ui.Signal[[]local.Isolation]
+	searching                *ui.Signal[bool]
 	nextOffset               int
 	spaces                   *ui.Signal[[]client.Workspace]
 	query                    *ui.Signal[string]
@@ -24,16 +27,16 @@ type navigation struct {
 }
 
 func newNavigation() navigation {
-	return navigation{spaces: ui.NewSignalFunc[[]client.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
+	return navigation{isolated: ui.NewSignalFunc[[]local.Isolation](nil, slices.Equal), searching: ui.NewSignal(false), spaces: ui.NewSignalFunc[[]client.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
 }
 
 func (w *Window) loadSpaces(start bool) {
-	if w.bundle.Core == "" {
+	if w.bundle.Core == nil {
 		return
 	}
 	go func() {
 		var spaces []client.Workspace
-		err := client.Local(w.life, w.bundle.Core, "index", nil, &spaces)
+		err := w.bundle.Core.Request(w.life, "index", nil, &spaces)
 		w.post(w.life, func() {
 			if err != nil {
 				w.notice.Set(err.Error())
@@ -87,7 +90,7 @@ func (w *Window) saveSelection() {
 	n.rememberID = ""
 	n.remembering = true
 	go func() {
-		err := client.Local(w.life, w.bundle.Core, "workspaces/active-session", client.Params{"path": path, "sessionId": id}, nil)
+		err := w.bundle.Core.Request(w.life, "workspaces/active-session", client.Params{"path": path, "sessionId": id}, nil)
 		w.post(w.life, func() {
 			n.remembering = false
 			if n.rememberID != "" {
@@ -131,8 +134,14 @@ func (w *Window) listPage(initial bool, offset int) {
 		}
 	}
 	fresh := false
-	if pick := w.target.initialSession; initial && pick != nil {
-		last, fresh = *pick, *pick == ""
+	if initial {
+		// An explicit selection wins over the view left open in this
+		// process. A new draft has no ID in the shared workspace index.
+		if pick := w.target.initialSession; pick != nil {
+			last, fresh = *pick, *pick == ""
+		} else if t := w.tools(); t.scope != "" && t.scope == w.scope {
+			last, fresh = t.selected, t.selected == ""
+		}
 	}
 	go func() {
 		var items []client.Session
@@ -175,6 +184,14 @@ func (w *Window) listPage(initial bool, offset int) {
 					return
 				}
 				w.selectSession(id)
+				if run := w.target.onSelection; run != nil {
+					w.target.onSelection = nil
+					if w.ready.Peek() {
+						run()
+					} else {
+						w.task.afterJoin = run
+					}
+				}
 			}
 		})
 	}()
@@ -242,18 +259,43 @@ func (w *Window) openSession(dir, id string) {
 }
 
 func (w *Window) closeWorkspace(item client.Workspace) {
-	w.confirm(tr("Close workspace"), item.Path+tr("\n\nSessions and files will be kept. The service checks for active work."), tr("Close workspace"), func() {
+	docs := w.tree.docs.Peek()
+	if w.target.dir != item.Path {
+		docs = nil
+		if t := w.studio.spaces[item.Path]; t != nil {
+			docs = t.docs
+		}
+	}
+	w.beforeCloseDocs(docs, func() { w.confirmWorkspaceClose(item) })
+}
+
+func (w *Window) confirmWorkspaceClose(item client.Workspace) {
+	w.confirm(tr("Close workspace"), item.Path+tr("\n\nSessions and files will be kept. Workspaces with active tasks stay open."), tr("Close workspace"), func() {
 		ctx := w.life
+		var current *client.Client
+		if w.target.dir == item.Path && w.peer != nil {
+			current = w.peer
+			w.closeLink()
+			w.ready.Set(false)
+			w.peer = nil
+		}
 		go func() {
-			err := client.Local(ctx, w.bundle.Core, "close-workspace", client.Params{"id": item.ID}, nil)
+			if current != nil && current.Detach(ctx) != nil {
+				return
+			}
+			err := w.bundle.Core.Request(ctx, "close-workspace", client.Params{"id": item.ID}, nil)
 			w.post(ctx, func() {
 				if err != nil {
+					if current != nil && w.target.dir == item.Path && w.link.Err() != nil {
+						w.attach()
+					}
 					w.notice.Set(err.Error())
 					return
 				}
 				if w.target.dir == item.Path {
 					w.leave()
 				}
+				w.releaseTools(item.Path)
 				w.loadSpaces(false)
 			})
 		}()
@@ -270,51 +312,296 @@ func menuIcon(label string, icon *ui.SVG, build func(*ui.Menu)) ui.Element {
 		ui.Icon(icon).Style(s.Width(17), s.Height(17))
 	})
 }
+
+var (
+	searchIcon  = shape("M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6")
+	composeIcon = shape("M12 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-7M16 5l3 3M9 13l10-10 3 3-10 10-4 1Z")
+	coreIcon    = shape("M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16")
+	reveal      = s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)), feedback)
+)
+
+func (w *Window) rail() {
+	ui.Column().Style(s.Width(56), s.NoShrink(true), s.Align(s.Center), s.Padding(10, 0), s.Gap(6), s.Background(side), s.BorderWidth(0, 1, 0, 0), s.BorderColor(hairline), s.TextColor(secondary)).Children(func() {
+		iconButton(tr("Sessions"), sidebarIcon, w.toggleSidebar)
+		iconButton(tr("New session"), composeIcon, w.newSession)
+		iconButton(tr("Commands"), searchIcon, w.palette)
+		iconButton(tr("Task center"), pulseIcon, w.taskCenter)
+		menuIcon(tr("Workspaces"), folderIcon, w.workspaceMenu)
+		ui.Spacer()
+		menuIcon(tr("Settings"), settingsIcon, w.settingsMenu)
+	})
+}
+
 func (w *Window) navigation() {
-	ui.Column().Style(fill, s.Background(side)).Children(func() {
-		ui.Row().Style(bar).Children(func() {
-			ui.Text("Lune").Style(s.FontSize(18), strong)
+	ui.Column().Style(fill, s.Background(side), s.TextColor(ink)).Children(func() {
+		ui.Row().Style(bar, s.Padding(0, 10), s.Gap(1), s.TextColor(secondary)).Children(func() {
+			ui.Icon(moonIcon).Style(s.Width(22), s.Height(22), s.TextColor(accent), s.Margin(0, 7))
+			ui.Text("Lune").Style(strong, s.TextColor(ink), s.FontSize(18))
 			ui.Spacer()
-			iconButton(tr("New session"), plusIcon, w.newSession)
-			menuIcon(tr("Workspaces"), folderIcon, w.workspaceMenu)
+			iconButton(tr("Sessions"), sidebarIcon, w.toggleSidebar)
+			iconButton(tr("Find sessions"), searchIcon, func() {
+				enabled := !w.nav.searching.Peek()
+				w.nav.searching.Set(enabled)
+				if !enabled && w.nav.query.Peek() != "" {
+					w.nav.query.Set("")
+					w.list(false)
+				}
+			})
 		})
-		ui.Show(func() bool { return w.dir.Get() != "" }, func() {
-			ui.Row().Style(s.Padding(4, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.SearchField(w.nav.query).Placeholder(tr("Find sessions")).OnChange(w.search).OnSubmit(func() { w.list(false) }).Label(tr("Find sessions")).Style(s.Grow(1), s.MinWidth(0))
-				iconButton(tr("Include archived"), archiveIcon, func() { w.nav.archived.Set(!w.nav.archived.Peek()); w.list(false) }).Style(s.When(w.nav.archived, s.Background(tint), s.TextColor(accent)))
+		ui.Column().Style(s.Padding(0, 10)).Children(func() {
+			ui.Button("").Label(tr("New conversation")).OnClick(w.newSession).Style(flat, s.Background(canvas.Alpha(.8)), s.Height(38), s.Radius(11), s.Gap(6), s.BorderWidth(.7), s.BorderColor(line), s.Hover(s.Background(hover))).Children(func() {
+				ui.Icon(composeIcon).Style(s.Width(15), s.Height(15))
+				ui.Text(tr("New conversation")).Style(s.FontWeight(s.Medium), s.FontSize(13.5))
 			})
-			ui.Button("").Menu(w.workspaceMenu).Label(tr("Switch workspace")).Style(flat, s.Justify(s.Start), s.Padding(10, 16)).Children(func() {
-				ui.Text(func() string {
-					if w.remote.Get() {
-						return w.dir.Get()
-					}
-					return filepath.Base(w.dir.Get())
-				}).Style(strong, ellipsis, s.Grow(1)).Tooltip(w.dir)
-			})
-			ui.List(w.sessions, func(item client.Session) string { return item.ID }, func(item client.Session, _ ui.ListRow) {
-				title := sessionTitle(item)
-				actions := func(m *ui.Menu) { w.sessionMenu(m, item) }
-				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Radius(8), s.Hover(s.Background(subtle)),
-					s.When(func() bool { return w.selected.Get() == item.ID }, s.Background(tint), s.TextColor(accent))).ContextMenu(actions).Children(func() {
-					ui.Button("").Label(title).Style(flat, s.Grow(1), s.Justify(s.Start), s.MinWidth(0), s.Padding(9, 12)).OnClick(func() { w.selectSession(item.ID) }).Children(func() {
-						if item.Archived {
-							ui.Icon(archiveIcon).Style(muted, s.Margin(0, 5))
+			ui.Column().Style(s.Margin(14, 0, 7, 0), s.Gap(2)).Children(func() {
+				for _, item := range []struct {
+					label string
+					icon  *ui.SVG
+					run   func()
+				}{
+					{"Search", searchIcon, func() { w.nav.searching.Set(true); w.loadSpaces(false) }},
+					{"Task center", pulseIcon, w.taskCenter},
+					{"Activity", botIcon, func() {
+						if w.target.label() == "" {
+							w.choose()
+							return
 						}
-						ui.Text(title).Style(ellipsis).TooltipTruncated()
+						w.openPanel("agents")
+					}},
+					{"Commands", terminalIcon, w.palette},
+				} {
+					ui.Button("").Label(tr(item.label)).Style(flat, s.Height(34), s.Justify(s.Start), s.Gap(10)).OnClick(item.run).Children(func() {
+						ui.Icon(item.icon).Style(s.Width(16), s.Height(16))
+						ui.Text(tr(item.label)).Style(s.FontSize(14))
 					})
-					menuIcon(tr("Session actions"), moreIcon, actions)
-				})
-			}).RowStyle(s.Padding(1, 8)).Style(fill)
-			ui.Show(w.nav.more, func() {
-				ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset) })
+				}
 			})
-		}, func() { ui.Spacer() })
-		ui.Row().Style(s.Align(s.Center), s.Padding(10, 14), s.Gap(6)).Children(func() {
-			menuIcon(tr("Settings"), settingsIcon, w.settingsMenu)
-			ui.Text(func() string { return tr(w.status.Get()) }).Style(muted, ellipsis, s.Grow(1))
-			iconButton(tr("Quick window"), quickIcon, w.toggleQuick)
+			ui.Show(w.nav.searching, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Margin(10, 0, 0, 0)).Children(func() {
+					ui.SearchField(w.nav.query).Placeholder(tr("Find sessions")).OnChange(w.search).OnSubmit(func() { w.list(false) }).Label(tr("Find sessions")).Style(field, s.Height(32), s.Grow(1), s.MinWidth(0)).Focus()
+					iconButton(tr("Include archived"), archiveIcon, func() { w.nav.archived.Set(!w.nav.archived.Peek()); w.list(false) }).Style(s.When(w.nav.archived, s.Background(tint)))
+				})
+			})
+			ui.Row().Style(s.Align(s.Center), s.Height(32), s.Margin(11, 0, 4, 0), s.Padding(0, 2, 0, 7), s.TextColor(quiet)).Children(func() {
+				ui.Text(tr("Workspaces")).Style(s.FontSize(12), s.FontWeight(s.Medium))
+				ui.Spacer()
+				menuIcon(tr("Sort"), moreIcon, func(m *ui.Menu) {
+					for i, label := range []string{"Recent", "Alphabetical"} {
+						m.Item(tr(label)).Checked(w.studio.Alphabetic == (i == 1)).OnClick(func() { w.studio.Alphabetic = i == 1; w.reviseLayout() })
+					}
+				})
+				menuIcon(tr("Switch workspace"), plusIcon, w.workspaceMenu)
+			})
+		})
+		w.workspaceTree()
+		ui.Column().Style(s.Padding(7, 0, 8, 0), s.Margin(0, 10), s.BorderWidth(.5, 0, 0, 0), s.BorderColor(hairline)).Children(func() {
+			ui.Button("").Menu(w.workspaceMenu).Label(tr("Workspaces")).Style(flat, s.Gap(9), s.Height(46), s.Padding(0, 7)).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if w.remote.Get() {
+						return remoteIcon
+					}
+					return coreIcon
+				}).Style(s.Width(14), s.Height(14), s.TextColor(secondary))
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Text(func() string {
+						if w.remote.Get() {
+							return tr("Remote Core")
+						}
+						return tr("Local Core")
+					}).Style(s.FontSize(12), s.FontWeight(s.Medium))
+					_, mono := fonts()
+					ui.Text(w.workspaceName).Style(ellipsis, s.Font(mono), s.FontSize(10.5), s.TextColor(secondary)).Tooltip(w.dir)
+				})
+				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(warnColor), s.When(w.ready, s.Background(okColor))).Tooltip(func() string { return tr(w.status.Get()) })
+			})
+			ui.Button("").OnClick(func() { w.localSettings("") }).ContextMenu(w.settingsMenu).Label(tr("Settings")).Style(flat, s.Gap(9), s.Height(36), s.Padding(0, 7), s.Justify(s.Start)).Children(func() {
+				ui.Icon(settingsIcon).Style(s.Width(15), s.Height(15))
+				ui.Text(tr("Settings")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			})
 		})
 	})
+}
+
+func (w *Window) workspaceTree() {
+	type row struct {
+		dir, title, id                        string
+		session                               *client.Session
+		workspace, active, expanded, archived bool
+		status, age                           string
+	}
+	rows := ui.NewMemoFunc(func() []row {
+		_ = w.studio.changed.Get()
+		dir := w.dir.Get()
+		q := strings.ToLower(strings.TrimSpace(w.nav.query.Get()))
+		groups := []client.Workspace{{Path: dir, Name: w.workspaceName()}}
+		if !w.remote.Get() {
+			for _, sp := range w.nav.spaces.Get() {
+				if sp.Path == dir || sp.Path == w.tree.info.Get().Path {
+					groups[0].ID = sp.ID
+					groups[0].Sessions = sp.Sessions
+					continue
+				}
+				if !sp.IsOpen && q == "" {
+					continue
+				}
+				if sp.Name == "" {
+					sp.Name = filepath.Base(sp.Path)
+				}
+				sp.Name = w.projectLabel(sp.Path, sp.Name)
+				groups = append(groups, sp)
+			}
+		}
+		slices.SortStableFunc(groups, func(a, b client.Workspace) int { return w.order(a.Path, b.Path, a.Name, b.Name) })
+		var list []row
+		for _, sp := range groups {
+			active := sp.Path == dir
+			show := q != "" || !w.studio.Collapsed[sp.Path]
+			group := row{dir: sp.Path, title: sp.Name, id: sp.ID, workspace: true, active: active, expanded: show}
+			if sp.Path == "" {
+				continue
+			}
+			if !show {
+				list = append(list, group)
+				continue
+			}
+			byID := map[string]client.WorkspaceSession{}
+			var children []row
+			for _, item := range sp.Sessions {
+				if item.SessionID == "" {
+					continue
+				}
+				if active {
+					byID[item.SessionID] = item
+					continue
+				}
+				if item.Archived && !w.nav.archived.Get() || q != "" && !strings.Contains(strings.ToLower(item.Title+" "+sp.Name), q) {
+					continue
+				}
+				children = append(children, row{dir: sp.Path, title: sessionTitle(client.Session{Title: item.Title}), id: item.SessionID, archived: item.Archived, status: item.TaskStatus, age: relativeTime(item.UpdatedAt)})
+			}
+			if active {
+				sessions := w.sessions.Get()
+				for i := range sessions {
+					session := &sessions[i]
+					stamp, _ := time.Parse(time.RFC3339Nano, session.UpdatedAt)
+					state := byID[session.ID].TaskStatus
+					if session.ID == w.selected.Get() {
+						if v := w.view.Get(); v != nil {
+							state = v.State.Task.Status
+							if len(v.Pending) > 0 {
+								state = "waiting"
+							} else if len(v.State.Queue) > 0 && state == "idle" {
+								state = "queued"
+							}
+						}
+						if w.status.Get() == "In use" {
+							state = "occupied"
+						}
+					}
+					children = append(children, row{dir: dir, title: sessionTitle(*session), id: session.ID, session: session, status: state, age: relativeTime(stamp.UnixMilli()), archived: session.Archived})
+				}
+			}
+			if !active && q != "" && len(children) == 0 {
+				continue
+			}
+			slices.SortStableFunc(children, func(a, b row) int { return w.order(sp.Path+"\x00"+a.id, sp.Path+"\x00"+b.id, a.title, b.title) })
+			list = append(list, group)
+			list = append(list, children...)
+		}
+		return list
+	}, nil)
+	ui.List(rows, func(r row) string {
+		if r.workspace {
+			return "workspace:" + r.dir
+		}
+		return r.dir + "\x00" + r.id
+	}, func(r row, _ ui.ListRow) {
+		if r.workspace {
+			ui.Button("").Label(r.title).Tooltip(r.dir).Style(flat, s.Grow(1), s.MinWidth(0), s.Height(32), s.Gap(5), s.Padding(0, 7), s.Justify(s.Start), s.When(r.active, s.TextColor(accent))).OnClick(func() {
+				if w.studio.Collapsed[r.dir] {
+					delete(w.studio.Collapsed, r.dir)
+				} else {
+					w.studio.Collapsed[r.dir] = true
+				}
+				w.reviseLayout()
+			}).ContextMenu(func(m *ui.Menu) {
+				w.pin(m, r.dir)
+				m.Item(tr("New session")).OnClick(func() {
+					if r.active {
+						w.newSession()
+					} else {
+						w.openSession(r.dir, "")
+					}
+				})
+				if !w.remote.Peek() {
+					m.Item(tr("Open folder")).OnClick(func() { w.open(r.dir) })
+					if r.id != "" {
+						m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(client.Workspace{Path: r.dir, ID: r.id}) })
+					}
+				}
+			}).Children(func() {
+				arrow := rightIcon
+				if r.expanded {
+					arrow = downIcon
+				}
+				ui.Icon(arrow).Style(s.Width(11), s.Height(11), s.TextColor(secondary))
+				ui.Icon(folderIcon).Style(s.Width(14), s.Height(14))
+				ui.Text(r.title).Style(ellipsis, s.FontSize(13), s.When(r.active, strong))
+				ui.Spacer()
+				if !r.active {
+					iconButton(tr("Open workspace"), openIcon, func() { w.open(r.dir) }).Style(s.Width(25))
+				}
+			})
+			return
+		}
+		selected := func() bool { return r.session != nil && w.selected.Get() == r.id }
+		actions := func(m *ui.Menu) {
+			w.pin(m, r.dir+"\x00"+r.id)
+			if r.session == nil {
+				m.Item(tr("Open")).OnClick(func() { w.openSession(r.dir, r.id) })
+			}
+			if r.session != nil {
+				w.sessionMenu(m, *r.session)
+			}
+		}
+		ui.Row().Group().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 0, 0, 5)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Radius(10), s.Align(s.Center), s.Hover(s.Background(hover)), s.When(selected, s.Background(tint))).ContextMenu(actions).Children(func() {
+				ui.Button("").Label(r.title).Style(flat, s.Grow(1), s.Height(32), s.MinWidth(0), s.Justify(s.Start), s.Padding(0, 2, 0, 9), s.Gap(4), s.Hover(s.Background(s.Transparent))).OnClick(func() {
+					if r.session != nil {
+						w.selectSession(r.id)
+					} else {
+						w.openSession(r.dir, r.id)
+					}
+				}).Children(func() {
+					if w.studio.Pins[r.dir+"\x00"+r.id] {
+						ui.Text("•").Style(s.TextColor(accent))
+					}
+					if r.archived {
+						ui.Icon(archiveIcon).Style(muted)
+					}
+					ui.Text(r.title).Style(ellipsis, s.FontSize(13.5), s.Grow(1), s.When(selected, strong)).TooltipTruncated()
+					color := quiet
+					caption := r.age
+					switch r.status {
+					case "running", "active", "queued":
+						color = accent
+						caption = "●"
+					case "waiting", "paused", "occupied":
+						color = warnColor
+						caption = "◷"
+					case "failed":
+						color = danger
+						caption = "!"
+					}
+					ui.Text(caption).Style(s.FontSize(11), s.TextColor(color)).Tooltip(tr(r.status))
+				})
+				if r.session != nil {
+					menuIcon(tr("Session actions"), moreIcon, actions).Style(reveal, s.Width(22), s.Height(24))
+				}
+			})
+		})
+	}).RowStyle(s.Padding(1, 10)).Style(fill)
+	ui.Show(w.nav.more, func() { ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset) }) })
 }
 
 func sessionTitle(item client.Session) string {

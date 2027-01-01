@@ -5,6 +5,7 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,12 @@ import (
 )
 
 type Window struct {
+	refs                      *ui.Signal[[]reference]
+	verifying                 *ui.Signal[bool]
+	publishing                *ui.Signal[bool]
+	isolated                  *ui.Signal[string]
+	studio                    studio
+	git                       *gitPanel
 	ui                        *ui.Context
 	size                      ui.Reader[ui.Size]
 	bundle                    platform.Bundle
@@ -77,11 +84,13 @@ type Window struct {
 	shells          *ui.Signal[[]*console]
 	activeShell     *ui.Signal[*console]
 	termCount       int
+	splitShell      *ui.Signal[terminalPair]
+	shellRatio      *ui.Signal[float32]
 }
 
 func New(bundle platform.Bundle, version, dir string) *Window {
 	life, cancel := context.WithCancel(context.Background())
-	return &Window{
+	return &Window{refs: ui.NewSignalFunc[[]reference](nil, slices.Equal), verifying: ui.NewSignal(false), publishing: ui.NewSignal(false), isolated: ui.NewSignal(""), studio: newStudio(), git: newGitPanel(),
 		bundle: bundle, version: version, initial: dir, profile: platform.Directory(),
 		desktop: newDesktop(), dialog: ui.NewSignal[*dialog](nil), life: life, cancel: cancel,
 		credentials: map[string]string{}, credentialWarning: ui.NewSignal(""),
@@ -94,35 +103,43 @@ func New(bundle platform.Bundle, version, dir string) *Window {
 		files:       ui.NewSignalFunc[[]attachment](nil, nil),
 		suggestions: ui.NewSignalFunc[[]action](nil, slices.Equal), suggestIndex: ui.NewSignal(0),
 		reading: newReading(), rows: ui.NewSignalFunc[[]*message](nil, slices.Equal),
-		nav: newNavigation(), sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(float32(500)),
+		nav: newNavigation(), sidebar: ui.NewSignal(true), panel: ui.NewSignal(""), width: ui.NewSignal(platform.Defaults().PanelWidth),
 		tree: newFileTree(), processes: newProcesses(), unified: ui.NewSignal(true),
 		changes: ui.NewSignal[*client.Changes](nil), file: ui.NewSignal(0),
-		shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil),
+		shells: ui.NewSignalFunc[[]*console](nil, nil), activeShell: ui.NewSignal[*console](nil), splitShell: ui.NewSignal(terminalPair{}), shellRatio: ui.NewSignal(float32(50)),
 	}
 }
 
 func (w *Window) Close() {
+	w.parkTools()
 	w.cancel()
 	if w.peer != nil {
 		w.peer.Close()
 	}
-	w.closeShells()
+	for key := range w.studio.spaces {
+		w.releaseTools(key)
+	}
+}
+
+func (w *Window) openFolder(path string) error {
+	dir := strings.TrimSpace(path)
+	if !filepath.IsAbs(dir) {
+		return errors.New(tr("Enter an absolute folder path."))
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return errors.New(tr("Cannot open this folder."))
+	}
+	w.open(dir)
+	return nil
 }
 
 func (w *Window) openPath() {
 	draft := ui.NewSignal(w.target.dir)
 	open := func() {
-		dir := strings.TrimSpace(draft.Peek())
-		if !filepath.IsAbs(dir) {
-			w.task.errorText.Set(tr("Enter an absolute folder path."))
-			return
+		if err := w.openFolder(draft.Peek()); err != nil {
+			w.task.errorText.Set(err.Error())
 		}
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			w.task.errorText.Set(tr("Cannot open this folder."))
-			return
-		}
-		w.open(dir)
 	}
 	w.show(tr("Open workspace"), 540, func() {
 		ui.TextInput(draft).OnSubmit(open).Label(tr("Workspace path")).Focus()
@@ -130,14 +147,15 @@ func (w *Window) openPath() {
 	})
 }
 
-func (w *Window) choose() {
+func (w *Window) choose() { w.pickFolder(w.open) }
+func (w *Window) pickFolder(use func(string)) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Directory: true, Title: tr("Open workspace")})
 	if err != nil {
 		w.notice.Set(err.Error())
 		return
 	}
 	if len(paths) == 1 {
-		w.open(paths[0])
+		use(paths[0])
 	}
 }
 

@@ -131,6 +131,16 @@ func (c *Client) Watch(ctx context.Context, session string, base *View, deliver 
 			if ctx.Err() != nil {
 				return
 			}
+			var rpc *RPCError
+			var reason struct{ Code string }
+			if errors.As(err, &rpc) && json.Unmarshal(rpc.Data, &reason) == nil && reason.Code == "session_in_use" {
+				view, problem := loadView(ctx, c, session, "", nil, true)
+				if problem == nil {
+					deliver(Update{State: "occupied", View: view})
+					return
+				}
+				err = problem
+			}
 			if failures >= 3 || errors.Is(err, ErrDisconnected) {
 				deliver(Update{State: "lost", Err: err})
 				return

@@ -62,6 +62,19 @@ func (w *Window) remoteMenu(m *ui.Menu) {
 }
 
 func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
+	body, connect := w.remoteFields(old, false)
+	w.show(tr("Remote service"), 510, body)
+	if connectNow && (w.credentials[old.Address] != "" || old.Remember) {
+		connect()
+	}
+}
+
+func (w *Window) remoteFields(old platform.Remote, inline bool) (func(), func()) {
+	ctx, cancel := context.WithCancel(w.life)
+	notice := w.task.errorText
+	if inline {
+		notice = ui.NewSignal("")
+	}
 	name, address, secret := ui.NewSignal(old.Name), ui.NewSignal(old.Address), ui.NewSignal("")
 	remember, busy := ui.NewSignal(old.Remember), ui.NewSignal(false)
 	connect := func() {
@@ -70,7 +83,7 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 		}
 		addr, err := platform.Address(address.Peek())
 		if err != nil {
-			w.task.errorText.Set(err.Error())
+			notice.Set(err.Error())
 			return
 		}
 		profile := w.profileFor(addr)
@@ -83,7 +96,7 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 		}
 		profiles, form := w.remoteProfiles, w.dialog.Peek()
 		busy.Set(true)
-		w.task.errorText.Set("")
+		notice.Set("")
 		go func() {
 			if credential == "" && saved && addr == old.Address {
 				b, err := profiles.Vault.Get(addr)
@@ -93,10 +106,10 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 				clear(b)
 			}
 			fail := func(reason string) {
-				w.post(w.life, func() {
-					if w.dialog.Peek() == form {
+				w.post(ctx, func() {
+					if inline || w.dialog.Peek() == form {
 						busy.Set(false)
-						w.task.errorText.Set(reason)
+						notice.Set(reason)
 					}
 				})
 			}
@@ -106,16 +119,14 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 			}
 			// Check the endpoint before replacing a working credential or closing the
 			// current workspace. This connection never takes ownership of a task.
-			ctx, cancel := context.WithCancel(w.life)
-			defer cancel()
 			probe, err := client.DialRemote(ctx, addr, credential, w.version)
 			if err != nil {
 				fail(err.Error())
 				return
 			}
 			probe.Close()
-			w.post(w.life, func() {
-				if w.dialog.Peek() != form {
+			w.post(ctx, func() {
+				if !inline && w.dialog.Peek() != form {
 					return
 				}
 				secret.Set("")
@@ -124,7 +135,7 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 					err := profiles.Save(profile, []byte(credential))
 					w.post(w.life, func() {
 						w.reloadProfiles()
-						if w.dialog.Peek() != form {
+						if ctx.Err() != nil || !inline && w.dialog.Peek() != form {
 							return
 						}
 						w.connect(target{name: profile.Name, endpoint: addr, token: credential})
@@ -136,25 +147,30 @@ func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 			})
 		}()
 	}
-	w.show(tr("Remote service"), 510, func() {
-		ui.TextInput(name).Placeholder(tr("Name")).Label(tr("Connection name")).Disabled(busy)
-		ui.TextInput(address).Placeholder("wss://host/v1/runtime").Label(tr("Remote address")).Disabled(busy)
-		ui.TextInput(secret).Password(true).Placeholder(tr("Access token")).OnSubmit(connect).Label(tr("Access token")).Disabled(busy)
+	body := func() {
+		ui.OnCleanup(cancel)
+		ui.Text(tr("Core WebSocket URL")).Style(muted, strong)
+		ui.TextInput(address).Placeholder("wss://host/v1/runtime").Label(tr("Remote address")).Disabled(busy).Style(field)
+		ui.Text(tr("Access token")).Style(muted, strong)
+		ui.TextInput(secret).Password(true).Placeholder(tr("Access token")).OnSubmit(connect).Label(tr("Access token")).Disabled(busy).Style(field)
 		ui.Checkbox(remember, tr("Remember token in the system credential store")).Disabled(busy)
-		ui.Text(tr("Remote services keep their own sessions and model settings. Local shells are unavailable.")).Style(muted)
-		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button(tr("Cancel")).OnClick(w.dismiss)
-			ui.PrimaryButton(func() string {
-				if busy.Get() {
-					return tr("Connecting…")
-				}
-				return tr("Connect")
-			}).Disabled(busy).OnClick(connect)
+		ui.Text(tr("Connection name")).Style(muted, strong)
+		ui.TextInput(name).Label(tr("Connection name")).Disabled(busy).Style(field)
+		if inline {
+			ui.Show(func() bool { return notice.Get() != "" }, func() { ui.Text(notice).Style(s.TextColor(danger), s.FontSize(12)) })
+		}
+		label := func() string {
+			if busy.Get() {
+				return tr("Connecting…")
+			}
+			return tr("Connect to Core")
+		}
+		ui.Button("").Label(label).Style(actionStyle, s.Gap(7)).Disabled(func() bool { return busy.Get() || address.Get() == "" || secret.Get() == "" && old.Address == "" }).OnClick(connect).Children(func() {
+			ui.Icon(sendIcon).Style(s.Width(16), s.Height(16))
+			ui.Text(label)
 		})
-	})
-	if connectNow && (w.credentials[old.Address] != "" || old.Remember) {
-		connect()
 	}
+	return body, connect
 }
 
 func (w *Window) settingsMenu(m *ui.Menu) {

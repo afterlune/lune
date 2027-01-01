@@ -49,8 +49,8 @@ func Start(exe string, args ...string) (*Process, error) {
 	return p, nil
 }
 
-// Stop closes stdin to ask the helper to release its connection. Only the
-// proxy belongs to this window. The local service owns accepted turns.
+// Stop closes stdin and lets the PTY helper reap its own shell before
+// enforcing a deadline. Desktop runtime work is independent of this pipe.
 func (p *Process) Stop(grace time.Duration) {
 	p.once.Do(func() {
 		p.In.Close()

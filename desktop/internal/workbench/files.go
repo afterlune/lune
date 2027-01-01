@@ -14,6 +14,12 @@ import (
 )
 
 type fileTree struct {
+	previous string
+	docs     *ui.Signal[[]*document]
+	width    *ui.Signal[float32]
+	hidden   *ui.Signal[bool]
+	reading  uint64
+
 	info     *ui.Signal[client.Location]
 	dirs     map[string]*client.Directory
 	loading  map[string]bool
@@ -23,7 +29,7 @@ type fileTree struct {
 	file     *ui.Signal[string]
 	preview  *ui.Signal[*editor.State]
 	version  uint64
-	height   *ui.Signal[float32]
+
 	index    *ui.Signal[*pathIndex]
 	indexing bool
 	matches  *ui.Signal[[]string]
@@ -36,10 +42,10 @@ type treeRow struct {
 }
 
 func newFileTree() *fileTree {
-	return &fileTree{info: ui.NewSignal(client.Location{}),
+	return &fileTree{docs: ui.NewSignalFunc[[]*document](nil, nil), width: ui.NewSignal(float32(172)), hidden: ui.NewSignal(false), info: ui.NewSignal(client.Location{}),
 		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, expanded: map[string]bool{"": true},
 		filter: ui.NewSignal(""), entries: ui.NewSignalFunc[[]treeRow](nil, slices.Equal),
-		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil), height: ui.NewSignal(float32(240)),
+		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil),
 		index: ui.NewSignal[*pathIndex](nil), matches: ui.NewSignalFunc[[]string](nil, slices.Equal), choice: ui.NewSignal(0),
 	}
 }
@@ -103,6 +109,9 @@ func (f *fileTree) rebuild() {
 		}
 		seen := map[string]bool{}
 		for _, item := range d.Items {
+			if strings.EqualFold(item.Name, ".git") || strings.EqualFold(item.Name, ".lune") {
+				continue
+			}
 			p := path.Join(dir, item.Name)
 			if seen[p] || item.Kind == "file" && !strings.Contains(strings.ToLower(p), filter) {
 				continue
@@ -135,22 +144,6 @@ func (w *Window) refreshFiles() {
 	}
 }
 
-func (w *Window) previewFile(file string) {
-	f := w.tree
-	f.file.Set(file)
-	f.preview.Set(nil)
-	request(w, w.link, func(ctx context.Context, c *client.Client) (string, error) {
-		var data struct{ Text string }
-		err := c.Call(ctx, "workspace.readFile", client.Params{"path": file}, &data)
-		return data.Text, err
-	}, func(text string) {
-		if f.file.Peek() != file {
-			return
-		}
-		f.preview.Set(readOnlyEditor(file, text))
-	})
-}
-
 func readOnlyEditor(name, text string) *editor.State {
 	b := editor.NewBuffer(text)
 	b.SetLanguage(editor.LanguageForText(name, text))
@@ -173,13 +166,23 @@ var (
 )
 
 func (w *Window) fileBrowser() {
+	w.fileShortcuts()
 	f := w.tree
-	ui.SplitVertical(f.height, func() {
-		ui.Column().Style(fill).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Padding(5, 9), s.Gap(6)).Children(func() {
-				ui.SearchField(f.filter).Placeholder(tr("Filter files")).OnChange(f.rebuild).Style(s.Grow(1), s.MinWidth(0))
-				iconButton(tr("Refresh files"), refreshIcon, w.refreshFiles)
+	ui.Row().Style(s.Height(36), s.Padding(0, 6), s.Gap(3), s.Align(s.Center), s.Background(subtle)).Children(func() {
+		iconButton(tr("Files"), folderIcon, func() { f.hidden.Set(!f.hidden.Peek()) }).Style(s.Width(26))
+		ui.Row().Style(fill, s.Align(s.Center), s.Gap(3), s.Overflow(s.ScrollX)).Children(func() {
+			ui.Dynamic(func() {
+				for _, d := range f.docs.Get() {
+					w.documentTab(d)
+				}
 			})
+		})
+		iconButton(tr("Quick open"), searchIcon, func() { w.searchWorkspace(false) }).Style(s.Width(25))
+		iconButton(tr("Refresh files"), refreshIcon, w.refreshFiles).Style(s.Width(25))
+	})
+	ui.Split(f.width, func() {
+		ui.Column().Style(fill, s.MinWidth(0)).Children(func() {
+			ui.SearchField(f.filter).Placeholder(tr("Filter loaded files…")).OnChange(f.rebuild).Style(s.Margin(4, 8), s.FontSize(12.5), s.Background(side), s.BorderWidth(0), s.Height(28))
 			ui.List(f.entries, func(e treeRow) string { return e.kind + ":" + e.path }, func(e treeRow, _ ui.ListRow) {
 				if e.kind == "more" {
 					ui.Button(tr("Load more")).Style(flat).OnClick(func() {
@@ -200,48 +203,34 @@ func (w *Window) fileBrowser() {
 						w.folder(e.path, 0)
 					}
 				}
-				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(0, 6, 0, float32(min(100, 8+e.depth*16))), s.Hover(s.Background(side)),
+				ui.Row().Group().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Radius(7), s.Padding(0, 4, 0, float32(min(100, 4+e.depth*16))), s.Hover(s.Background(hover)),
 					s.When(func() bool { return f.file.Get() == e.path }, s.Background(tint))).ContextMenu(func(m *ui.Menu) {
+					if e.kind == "directory" && !w.remote.Peek() {
+						m.Item(tr("Open terminal here")).OnClick(func() { w.startShell(nil, e.path, "") })
+					}
 					m.Item(tr("Insert path")).OnClick(func() { w.insertPath(e.path) })
 					m.Item(tr("Copy path")).OnClick(func() { w.ui.Clipboard().SetText(e.path) })
 					m.Item(tr("Review")).Disabled(!w.canSubmit()).OnClick(func() { w.analyze("review", e.path) })
 				}).Children(func() {
-					ui.Button("").Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Gap(6), s.Padding(6)).Label(e.path).OnClick(click).Children(func() {
+					ui.Button("").Style(flat, s.Grow(1), s.MinWidth(0), s.Justify(s.Start), s.Gap(7), s.Padding(5), s.Hover(s.Background(s.Transparent))).Label(e.path).OnClick(click).Children(func() {
 						icon := documentIcon
 						if e.kind == "directory" {
 							icon = folderIcon
-							arrow := "›"
+							arrow := rightIcon
 							if e.open {
-								arrow = "⌄"
+								arrow = downIcon
 							}
-							ui.Text(arrow).Style(s.Width(9))
+							ui.Icon(arrow).Style(s.Width(12), s.Height(12), s.TextColor(faint))
+						} else {
+							ui.Box().Style(s.Width(12))
 						}
-						ui.Icon(icon).Style(muted)
-						ui.Text(path.Base(e.path)).Style(ellipsis).Tooltip(e.path)
+						ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(faint), s.When(e.kind == "directory", s.TextColor(ink)))
+						ui.Text(path.Base(e.path)).Style(s.FontSize(13), ellipsis).Tooltip(e.path)
 					})
-					iconButton(tr("Insert ")+e.path, plusIcon, func() { w.insertPath(e.path) }).Style(s.Width(25), s.Height(25), muted)
+					ui.Text(func() string { _ = w.git.repo.Get(); return w.git.badges[e.path] }).Style(muted, s.TextColor(accent), s.Margin(0, 3))
+					iconButton(tr("Insert ")+e.path, plusIcon, func() { w.insertPath(e.path) }).Style(s.Width(25), s.Height(25), muted, reveal)
 				})
-			}).RowStyle(s.Padding(0)).Style(fill)
+			}).RowStyle(s.Padding(1, 8)).Style(fill)
 		})
-	}, func() {
-		ui.Column().Style(fill).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Padding(6, 12), s.Gap(8)).Children(func() {
-				ui.Text(func() string {
-					loc := f.info.Get()
-					if f.file.Get() == "" {
-						return loc.Name
-					}
-					return loc.Name + " / " + f.file.Get()
-				}).Style(strong, ellipsis, s.Grow(1)).Tooltip(func() string { return f.info.Get().Path })
-				ui.Text(tr("read-only")).Style(muted)
-			})
-			ui.DynamicOn(f.preview.Get, func(st *editor.State) {
-				if st == nil {
-					ui.Text(tr("Select a text file to preview")).Style(muted, s.Padding(12))
-					return
-				}
-				editor.View(st).Style(fill)
-			})
-		})
-	}).Limits(ui.SplitLimits{FirstMin: 90, SecondMin: 110}).Reset(240).Style(fill)
+	}, w.documentView).Limits(ui.SplitLimits{FirstMin: 104, FirstMax: 360, SecondMin: 172}).Collapsed(f.hidden).Reset(172).Style(fill)
 }

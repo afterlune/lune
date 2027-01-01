@@ -17,7 +17,7 @@ type Preferences struct {
 }
 
 func Defaults() Preferences {
-	return Preferences{Theme: "system", BodySize: 14, CodeSize: 12, Shortcut: "CommandOrControl+Shift+Space", Sidebar: true, Unified: true, SidebarWidth: 248, PanelWidth: 500}
+	return Preferences{Theme: "system", BodySize: 14, CodeSize: 12, Shortcut: "CommandOrControl+Shift+Space", Sidebar: true, Unified: true, SidebarWidth: 280, PanelWidth: 648}
 }
 func (p Preferences) valid() bool {
 	return (p.Theme == "dark" || p.Theme == "light" || p.Theme == "system") && p.BodySize >= 12 && p.BodySize <= 18 && p.CodeSize >= 10 && p.CodeSize <= 16 && p.SidebarWidth > 0 && p.PanelWidth > 0
