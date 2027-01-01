@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -61,4 +62,41 @@ func (w *Window) findInPanel() bool {
 		return true
 	}
 	return false
+}
+
+func (w *Window) turnDirectory() {
+	type turn struct {
+		key, title string
+		number     int
+	}
+	w.show(tr("Jump to turn"), 640, func() {
+		query := ui.NewSignal("")
+		ui.TextInput(query).Placeholder(tr("Search turns")).Label(tr("Search turns")).Focus()
+		turns := ui.NewMemoFunc(func() []turn {
+			q := strings.ToLower(strings.TrimSpace(query.Get()))
+			var out []turn
+			index := 0
+			for _, m := range w.rows.Get() {
+				if m.role != "user" || m.text == nil {
+					continue
+				}
+				index++
+				text := strings.TrimSpace(m.text.Get())
+				if q != "" && !strings.Contains(strings.ToLower(text), q) {
+					continue
+				}
+				out = append(out, turn{m.key, text, index})
+			}
+			return out
+		}, slices.Equal)
+		ui.List(turns, func(t turn) string { return t.key }, func(t turn, _ ui.ListRow) {
+			ui.Button("").Label(t.title).Style(flat, s.Grow(1), s.MinWidth(0), s.Gap(10), s.Justify(s.Start)).OnClick(func() {
+				w.dismiss()
+				w.showChat(t.key)
+			}).Children(func() {
+				ui.Text(fmt.Sprintf("%02d", t.number)).Style(muted)
+				ui.Text(t.title).Style(ellipsis, s.Grow(1)).TooltipTruncated()
+			})
+		}).Style(s.Height(func() float32 { return min(420, max(120, w.size.Get().Height-245)) }))
+	})
 }

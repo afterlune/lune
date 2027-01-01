@@ -1,7 +1,9 @@
 package workbench
 
 import (
+	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -116,7 +118,7 @@ func (w *Window) markdownOptions() *markdown.Options {
 	for i, size := range []float32{21, 19, 17, 15, 14, 14} {
 		t.Headings[i] = markdown.HeadingStyle{Size: size / body, Weight: s.Semibold, Top: 18 / body, Bottom: 8 / body}
 	}
-	return &markdown.Options{ShareSelection: true, Theme: t}
+	return &markdown.Options{ShareSelection: true, Theme: t, CodeBlock: codeBlock}
 }
 
 // The background of a glass surface is drawn separately from its text.
@@ -140,4 +142,22 @@ func (f frosted) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 		return
 	}
 	frost.Draw(p, r, shader.Options{Radius: radii[0], BackdropBlur: 40, Uniforms: map[string]any{"Tint": p.Theme().Resolve(f.color)}})
+}
+
+func codeBlock(b *markdown.CodeBlockView) {
+	folded := ui.NewSignal(false)
+	ui.Column().Style(s.Background(side), s.Radius(12), s.BorderWidth(1), s.BorderColor(hairline), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Background(subtle), s.Padding(3, 6, 3, 10), s.Gap(6)).Children(func() {
+			ui.Button(func() string {
+				if folded.Get() {
+					return "▸ " + tr("Expand code")
+				}
+				return "▾ " + tr("Collapse code")
+			}).Style(flat, muted).OnClick(func() { folded.Set(!folded.Peek()) })
+			ui.Text(b.Language).Unselectable().Style(strong, ellipsis, s.Grow(1))
+			ui.Text(func() string { return fmt.Sprintf(tr("%d lines"), strings.Count(b.Code(), "\n")) }).Unselectable().Style(muted)
+			b.CopyButton()
+		})
+		ui.Show(func() bool { return !folded.Get() }, func() { b.Body() })
+	})
 }

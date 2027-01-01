@@ -66,6 +66,7 @@ func (d *dockLayout) place(id string, side int, before string) {
 }
 
 type spaceTools struct {
+	closed     []string
 	split      terminalPair
 	shellRatio float32
 	docs       []*document
@@ -353,7 +354,8 @@ func (w *Window) renderPane(side int, p pane) {
 							label = tr(t.label)
 						}
 					}
-					ui.Button(label).Label(label).Style(flat, s.NoShrink(true), s.Height(33), s.FontSize(12), s.When(p.Active == id, s.Background(canvas), s.TextColor(accent))).OnClick(func() { w.openPanel(id) }).ContextMenu(func(m *ui.Menu) { w.tabMenu(m, p, id, side) }).Drag(dockDrag{id}).OnDrop(func(d dockDrag, _ ui.Point) { w.moveTab(d.id, side, id) }).OnDragMissed(func(at ui.Point) {
+					over := ui.NewSignal(false)
+					ui.Button(label).Label(label).Style(flat, s.NoShrink(true), s.Height(33), s.When(over.Get, s.BorderWidth(0, 0, 0, 2), s.BorderColor(accent)), s.FontSize(12), s.When(p.Active == id, s.Background(canvas), s.TextColor(accent))).OnClick(func() { w.openPanel(id) }).ContextMenu(func(m *ui.Menu) { w.tabMenu(m, p, id, side) }).Drag(dockDrag{id}).OnDragOver(func(d dockDrag, enter bool) { over.Set(enter && d.id != id) }).OnDrop(func(d dockDrag, _ ui.Point) { w.moveTab(d.id, side, id) }).OnDragMissed(func(at ui.Point) {
 						if w.desktop.window == nil {
 							return
 						}
@@ -373,12 +375,32 @@ func (w *Window) renderPane(side int, p pane) {
 			menuIcon(tr("Tab actions"), moreIcon, func(m *ui.Menu) { w.tabMenu(m, p, p.Active, side) }).Style(s.Width(25))
 			iconButton(tr("Hide panel"), closeIcon, func() { w.studio.maximized.Set(false); w.panel.Set("") }).Style(s.Width(25))
 		})
-		target := ui.Column().Style(fill)
-		target.OnDrop(func(item dockDrag, at ui.Point) {
+		hint := ui.NewSignal("")
+		target := ui.Column().Style(fill, s.BorderColor(accent),
+			s.When(func() bool { return hint.Get() == "right" }, s.BorderWidth(0, 4, 0, 0)),
+			s.When(func() bool { return hint.Get() == "bottom" }, s.BorderWidth(0, 0, 4, 0)),
+			s.When(func() bool { return hint.Get() == "here" }, s.BorderWidth(2)))
+		destination := func(at ui.Point) string {
 			b := target.Bounds()
-			d := w.studio.dock.Peek()
-			if d.Panes[1].Active == "" && len(p.Tabs) > 1 && (at.Y > b.H*.75 || at.X > b.W*.75) {
-				d.Across = at.X > b.W*.75
+			if w.studio.dock.Peek().Panes[1].Active == "" && len(p.Tabs) > 1 {
+				if at.X > b.W*.75 {
+					return "right"
+				}
+				if at.Y > b.H*.75 {
+					return "bottom"
+				}
+			}
+			return "here"
+		}
+		target.OnDragOver(func(_ dockDrag, over bool) {
+			if !over {
+				hint.Set("")
+			}
+		}).OnDragMove(func(_ dockDrag, at ui.Point) { hint.Set(destination(at)) }).OnDrop(func(item dockDrag, at ui.Point) {
+			hint.Set("")
+			if sideName := destination(at); sideName != "here" {
+				d := w.studio.dock.Peek()
+				d.Across = sideName == "right"
 				d.place(item.id, 1, "")
 				w.applyDock(d)
 			} else {

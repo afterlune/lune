@@ -178,6 +178,23 @@ func (w *Window) fileBrowser() {
 				}
 			})
 		})
+		menuIcon(tr("Recently closed"), clockIcon, func(m *ui.Menu) {
+			var any bool
+			for _, name := range w.tools().closed {
+				if f.document(name) != nil {
+					continue
+				}
+				if !any {
+					m.Item(tr("Reopen closed file")).OnClick(func() { w.previewFile(name) })
+					m.Separator()
+				}
+				any = true
+				m.Item(name).OnClick(func() { w.previewFile(name) })
+			}
+			if !any {
+				m.Item(tr("No closed files")).Disabled(true)
+			}
+		}).Style(s.Width(25))
 		iconButton(tr("Quick open"), searchIcon, func() { w.searchWorkspace(false) }).Style(s.Width(25))
 		iconButton(tr("Refresh files"), refreshIcon, w.refreshFiles).Style(s.Width(25))
 	})

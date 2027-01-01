@@ -92,6 +92,10 @@ func (w *Window) disclosureState(key string) *ui.Signal[bool] {
 		return f
 	}
 	f := ui.NewSignal(w.desktop.prefs.Peek().Details)
+	// Mounted rows keep their own signal. Bound the cache of past disclosures.
+	if len(w.studio.folds) >= 2048 {
+		clear(w.studio.folds)
+	}
 	w.studio.folds[key] = f
 	return f
 }
@@ -145,6 +149,7 @@ func (w *Window) viewTabs() {
 					w.saveLayout()
 				}
 			})
+			iconButton(tr("Jump to turn"), searchIcon, w.turnDirectory).Style(s.Width(26), s.Height(26))
 			menuIcon(tr("Reading width"), moreIcon, func(m *ui.Menu) {
 				for _, size := range []int{0, 640, 760, 880, 1040} {
 					label := fmt.Sprint(size)

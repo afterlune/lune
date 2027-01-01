@@ -306,6 +306,11 @@ func (w *Window) closeDocs(close []*document) {
 		f := w.tree
 		next := slices.DeleteFunc(slices.Clone(f.docs.Peek()), func(d *document) bool { return slices.Contains(close, d) })
 		f.docs.Set(next)
+		space := w.tools()
+		for _, d := range close {
+			names := slices.DeleteFunc(space.closed, func(name string) bool { return name == d.name })
+			space.closed = append([]string{d.name}, names[:min(11, len(names))]...)
+		}
 		w.backupEditors()
 		if f.document(f.file.Peek()) == nil {
 			if len(next) > 0 {

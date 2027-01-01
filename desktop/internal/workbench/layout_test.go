@@ -150,7 +150,7 @@ func TestWorkspaceComposerAndToolDisclosure(t *testing.T) {
 
 // Reference rectangles in DIPs from the 1320 x 820 desktop renderer.
 func TestDesktopReferenceLayout(t *testing.T) {
-	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
 		t.Run(fmt.Sprint(scale), func(t *testing.T) {
 			w := New(platform.Bundle{}, "test", "")
 			defer w.Close()
@@ -276,5 +276,38 @@ func TestAmbientPlaysOnlyOnVisibleMotionEnabledSurfaces(t *testing.T) {
 				t.Fatal("hidden window still drawing ambient frames")
 			}
 		}()
+	}
+}
+
+func TestTurnDirectoryAndCodeBlock(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set(t.TempDir())
+	w.selected.Set("conversation")
+	w.rows.Set([]*message{
+		{key: "first", role: "user", text: ui.NewSignal("first turn"), done: ui.NewSignal(true)},
+		{key: "second", role: "user", text: ui.NewSignal("second turn"), done: ui.NewSignal(true)},
+		{key: "code", role: "assistant", text: ui.NewSignal("```go\nfunc main(){}\n```"), done: ui.NewSignal(true)},
+	})
+	tt := ui.NewTester(w.View, 1080, 790)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	for _, name := range []string{"▾ Collapse code", "▸ Expand code", "Jump to turn"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(400 * time.Millisecond)
+	}
+	if err := tt.Focus("Search turns"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("second")
+	tt.Frame()
+	if err := tt.Click("second turn"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	if w.reading.match.Peek() != "second" || w.dialog.Peek() != nil {
+		t.Fatal("turn jump")
 	}
 }
