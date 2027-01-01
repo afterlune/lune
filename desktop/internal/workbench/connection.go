@@ -17,6 +17,7 @@ type target struct {
 	initialSession  *string
 	reveal          turnLink
 	includeArchived bool
+	binding         string
 	onSelection     func()
 }
 
@@ -163,12 +164,12 @@ func (w *Window) attach() {
 			} else {
 				peer, err = client.DialLocal(ctx, w.bundle.Core, to.dir, w.version)
 			}
-			if err == nil {
+			if err == nil || errors.Is(err, client.ErrRemoteAuthorization) {
 				break
 			}
 		}
 		if err == nil {
-			if scope != "" && scope != to.endpoint+"\x00"+peer.Hello.WorkspaceKey {
+			if scope != "" && (scope != to.endpoint+"\x00"+peer.Hello.WorkspaceKey || to.binding != peer.Hello.WorkspaceBinding) {
 				err = errors.New(tr("workspace identity changed · reopen the workspace"))
 			} else if !slices.Contains(peer.Hello.Capabilities, "session.view") || !slices.Contains(peer.Hello.Capabilities, "turn.lookupSubmission") {
 				err = errors.New(tr("runtime lacks session snapshots or submission receipts"))
@@ -178,7 +179,16 @@ func (w *Window) attach() {
 			}
 		}
 		if err != nil {
-			w.post(ctx, func() { w.status.Set("Disconnected"); w.notice.Set(err.Error()) })
+			w.post(ctx, func() {
+				if errors.Is(err, client.ErrRemoteAuthorization) {
+					w.status.Set("Authorization required")
+					w.target.token = ""
+					delete(w.credentials, to.endpoint)
+				} else {
+					w.status.Set("Disconnected")
+				}
+				w.notice.Set(tr(err.Error()))
+			})
 			return
 		}
 		defer peer.Close()
@@ -195,6 +205,7 @@ func (w *Window) attach() {
 		w.post(ctx, func() {
 			w.peer = peer
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
+			w.target.binding = peer.Hello.WorkspaceBinding
 			w.tree.info.Set(location)
 			if t := w.tools(); scope == "" && t.scope == w.scope {
 				w.tree.docs.Set(t.docs)

@@ -21,11 +21,12 @@ var ErrDisconnected = errors.New("runtime connection closed")
 
 type Params = map[string]any
 type Hello struct {
-	ProtocolVersion string
-	WorkspaceKey    string
-	Capabilities    []string
-	PermissionMode  string
-	MaxMessageBytes int
+	ProtocolVersion  string
+	WorkspaceKey     string
+	WorkspaceBinding string
+	Capabilities     []string
+	PermissionMode   string
+	MaxMessageBytes  int
 }
 type RPCError struct {
 	Code    int

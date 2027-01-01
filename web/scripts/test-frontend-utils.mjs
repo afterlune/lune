@@ -987,7 +987,7 @@ test('submission recovery stores identities only and never resends requests', as
   const client = { request: async (method, params) => {
     assert.equal(method, 'turn.lookupSubmission')
     lookups.push(params)
-    return { status, sessionId: 'target', executionId: 'exec', report: 'not for display' }
+    return { status, sessionId: params.submissionId === '0' ? 'src' : 'target', executionId: 'exec', report: 'not for display' }
   } }
   const create = () => new SubmissionRecovery(client, prefix, () => {}, storage)
   const first = create()
@@ -1004,10 +1004,10 @@ test('submission recovery stores identities only and never resends requests', as
   status = 'accepted'
   await other.scan()
   assert.equal(values.size, 0)
-  assert.ok(other.snapshot().every(item => item.status === 'accepted' && item.sessionId === 'target' && !('report' in item)))
+  assert.ok(other.snapshot().every(item => item.status === 'accepted' && item.sessionId === (item.action === 'turn.submit' ? 'src' : 'target') && !('report' in item)))
   assert.ok(lookups.every(p => Object.keys(p).length === 2 && p.sourceSessionId === 'src'))
   storage.setItem = () => { throw new Error('quota') }
-  assert.equal(await first.track('src', 'turn.submit', 'new', async () => 'sent'), 'sent')
+  assert.deepEqual(await first.track('src', 'turn.submit', 'new', async () => ({ executionId: 'sent' })), { executionId: 'sent' })
   assert.equal(first.storageUnavailable, true)
 })
 
@@ -1017,7 +1017,7 @@ test('a late lookup cannot undo confirmation from a retry', async () => {
   const client = { request: () => new Promise(done => { resolve = done }) }
   const recovery = new SubmissionRecovery(client, 'scope', () => {}, storage)
   const pending = recovery.check({ id: 'one', source: 's', action: 'turn.submit' })
-  await recovery.track('s', 'turn.submit', 'one', async () => 'confirmed')
+  await recovery.track('s', 'turn.submit', 'one', async () => ({ executionId: 'confirmed' }))
   resolve({ status: 'unknown' })
   await pending
   assert.deepEqual(recovery.snapshot(), [])
@@ -1047,4 +1047,22 @@ test('reopening a compacted session keeps its estimate until a new main measurem
   assert.equal(used(), 26401)
   session = applyUsageEvent(session, projectedUsage(4, 239517, 1100, 0, 0, { agentId: 'lead', usagePurpose: 'main', usage: { input_tokens: 29517 } }))
   assert.equal(used(), 29517)
+})
+
+test('a mismatched acknowledgement cannot consume a draft for another session', async () => {
+  let removed = 0
+  const storage = { setItem() {}, removeItem() { removed++ } }
+  const client = { request: async () => ({ status: 'accepted', sessionId: 'other', executionId: 'exec' }) }
+  const recovery = new SubmissionRecovery(client, 'scope', () => { throw new Error('unexpected acknowledgement') }, storage)
+  await assert.rejects(recovery.track('s', 'turn.submit', 'id', async () => ({})), /Invalid submission/)
+  assert.equal(removed, 0)
+  assert.equal(recovery.snapshot()[0].status, 'unknown')
+})
+
+test('view suffix pages cannot change session identity', async () => {
+  const pages = [
+    { ...fixtureView, session: { id: 'one' }, entries: [msg('a')], replaceFrom: 0, nextOffset: 1, done: false },
+    { ...fixtureView, session: { id: 'other' }, entries: [msg('b')], nextOffset: 2, done: true },
+  ]
+  await assert.rejects(loadSessionView({ request: async () => pages.shift() }, 'one'), /Invalid session view page/)
 })

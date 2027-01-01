@@ -128,7 +128,7 @@ func loadPages(ctx context.Context, r Caller, session, sub string, base *View, c
 		if page.Revision != v.Revision {
 			return nil, errors.New("session view changed while loading")
 		}
-		if len(page.Entries) == 0 || page.NextOffset != v.NextOffset+len(page.Entries) {
+		if page.Session.ID != "" && page.Session.ID != session || len(page.Entries) == 0 || page.NextOffset != v.NextOffset+len(page.Entries) {
 			return nil, errors.New("invalid session view page")
 		}
 		v.Entries = append(v.Entries, page.Entries...)

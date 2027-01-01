@@ -119,6 +119,9 @@ func (w *Window) toggleSidebar() {
 
 func (w *Window) workspaceName() string {
 	if w.remote.Get() {
+		if name := w.tree.info.Get().Name; name != "" && name != w.dir.Get() {
+			return w.dir.Get() + " / " + name
+		}
 		return w.dir.Get()
 	}
 	if w.dir.Get() == "" {

@@ -480,6 +480,7 @@
   "Starting review…": "Starting review…",
   "The review runs in its own conversation and does not interrupt the source session.": "The review runs in its own conversation and does not interrupt the source session.",
   "Review evidence freshness has not been checked.": "Review evidence freshness has not been checked.",
+  "Workspace identity changed. Reopen the workspace before continuing.": "Workspace identity changed. Reopen the workspace before continuing.",
   "Workspace evidence changed after this review started.": "Workspace evidence changed after this review started.",
   "This review’s evidence link cannot be verified. Run a fresh review before using its findings.": "This review’s evidence link cannot be verified. Run a fresh review before using its findings.",
   "Workspace evidence still matches this review.": "Workspace evidence still matches this review.",

@@ -61,6 +61,15 @@ func (w *Window) remoteMenu(m *ui.Menu) {
 	}
 }
 
+func (w *Window) updateRemoteCredential() {
+	old := w.profileFor(w.target.endpoint)
+	old.Address = w.target.endpoint
+	if old.Name == "" {
+		old.Name = w.target.name
+	}
+	w.remoteForm(old, false)
+}
+
 func (w *Window) remoteForm(old platform.Remote, connectNow bool) {
 	body, connect := w.remoteFields(old, false)
 	w.show(tr("Remote service"), 510, body)
@@ -91,6 +100,10 @@ func (w *Window) remoteFields(old platform.Remote, inline bool) (func(), func())
 		saved := profile.Remember
 		profile.Address, profile.Remember = addr, remember.Peek()
 		credential := secret.Peek()
+		if credential == "" && w.status.Peek() == "Authorization required" && addr == w.target.endpoint {
+			notice.Set(tr("Enter a new access token for this remote service"))
+			return
+		}
 		if credential == "" && addr == old.Address {
 			credential = w.credentials[addr]
 		}

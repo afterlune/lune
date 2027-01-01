@@ -221,9 +221,18 @@ for the child to exit.
 
 The subscription acknowledgement arrives before the first event for that
 subscription. Store the latest durable cursor separately for each session.
-On WSS reconnect, call `runtime.hello`, subscribe from that cursor, and refresh
-state and pending requests after the replay marker. If a submit response was
-lost, retry the same request with its original `submissionId`.
+On WSS reconnect, call `runtime.hello` before restoring a subscription.
+`workspaceKey` names the logical workspace for receipts. `workspaceBinding`
+identifies its current filesystem binding. Both are opaque and neither grants
+access. A change to either stops automatic reattachment until the user opens
+the target again. For an unchanged target, subscribe from the saved cursor
+and refresh state and pending requests after the replay marker.
+
+If a submit response was lost, check `turn.lookupSubmission` with the original
+source and submission ID. A missing receipt can still be in flight. An explicit
+retry uses the original `submissionId` and identical input. A normal
+`turn.submit` acknowledgement must identify the original session and an
+execution. Derived actions may identify a different destination session.
 
 Each connection buffers up to 64 outgoing messages and 32 MiB, including
 the message being written. The service closes the connection if either limit

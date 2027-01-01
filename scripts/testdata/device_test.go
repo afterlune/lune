@@ -174,3 +174,79 @@ func TestIndependentDecisionLoop(t *testing.T) {
 		t.Fatal("replayed stale approval")
 	}
 }
+
+// A device-specific step stays in the store while its owner is unreachable.
+// Reopening the host or receiving an unrelated reply cannot run it locally.
+func TestOfflineDeviceRetainsExactWait(t *testing.T) {
+	ctx := t.Context()
+	dispatched := 0
+	engine := lune.Loop[inspection]{
+		ID: "scope", Checkpoints: lune.Checkpoints[inspection]{Store: &lune.Memory{}},
+		Model: func(_ context.Context, cp lune.Checkpoint[inspection]) (lune.StepResult[inspection], error) {
+			s := cp.State
+			s.Pending = s.Samples == 0
+			return lune.StepResult[inspection]{State: s, Completed: !s.Pending}, nil
+		},
+		Tools: func(_ context.Context, cp *lune.Checkpoint[inspection], _ lune.Checkpoints[inspection]) (lune.StepResult[inspection], error) {
+			dispatched++
+			return lune.StepResult[inspection]{State: cp.State, Wait: "instrument"}, nil
+		},
+		ApplyReply: func(cp *lune.Checkpoint[inspection], payload []byte) error {
+			if cp.Wait != "instrument" || string(payload) != "remote sample" {
+				return errors.New("invalid measurement")
+			}
+			cp.State.Pending = false
+			cp.State.Samples++
+			return nil
+		},
+	}
+	s, err := engine.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.StartState(ctx, inspection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := job.Wait(ctx); err != nil || result.Status != lune.StatusWaiting {
+		t.Fatal(result.Status, err)
+	}
+	saved, err := s.Snapshot(ctx)
+	if err != nil || saved.Wait != "instrument" {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = engine.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	resume := func(reply *lune.ResumeInput) (lune.Result[inspection], error) {
+		job, err := s.ContinueAt(ctx, "inspection-1", saved.Revision, reply)
+		if err != nil {
+			return lune.Result[inspection]{}, err
+		}
+		return job.Wait(ctx)
+	}
+	if r, err := resume(nil); err != nil || r.Status != lune.StatusWaiting {
+		t.Fatal("offline wait lost", err)
+	}
+	reply := &lune.ResumeInput{RunID: "other", InvocationID: saved.WaitOwner, CallID: saved.WaitID(), Payload: []byte("remote sample")}
+	if _, err := resume(reply); err == nil {
+		t.Fatal("foreign reply consumed wait")
+	}
+	after, err := s.Snapshot(ctx)
+	if err != nil || after.Revision != saved.Revision || !after.State.Pending || after.State.Samples != 0 || dispatched != 1 {
+		t.Fatal("offline invocation replayed", err)
+	}
+	reply.RunID = "scope"
+	result, err := resume(reply)
+	if err != nil || result.Status != lune.StatusCompleted || result.Final == nil || result.Final.Samples != 1 || dispatched != 1 {
+		t.Fatal("device reply applied incorrectly", err)
+	}
+	if _, err = resume(reply); !errors.Is(err, lune.ErrCheckpointConflict) {
+		t.Fatal("stale device receipt accepted", err)
+	}
+}

@@ -559,6 +559,9 @@ func (w *Window) composer() {
 					})
 					ui.Icon(downIcon).Style(s.Width(12), s.Height(12))
 				})
+				ui.Show(func() bool { return w.status.Get() == "Authorization required" }, func() {
+					ui.Button(tr("Update access token")).OnClick(w.updateRemoteCredential)
+				})
 				ui.Show(func() bool { return w.status.Get() == "Disconnected" }, func() {
 					ui.Button(tr("Reconnect")).OnClick(func() {
 						if w.peer != nil {

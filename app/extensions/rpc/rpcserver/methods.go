@@ -287,12 +287,15 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			caps = append(caps, analysis.ApplyCapability)
 		}
 		return map[string]any{
+			// The logical key locates durable receipts. A separate binding
+			// detects a replaced directory at the same address on reconnect.
 			"protocolVersion": "1", "workspaceKey": fmt.Sprintf("%x", sha256.Sum256([]byte(c.server.core.Workspace()))),
-			"client":          map[string]string{"name": params.ClientName, "version": params.ClientVersion},
-			"transports":      []string{"stdio", "wss"},
-			"maxMessageBytes": MaxMessageBytes,
-			"permissionMode":  string(c.server.initialPermissionMode),
-			"capabilities":    caps,
+			"workspaceBinding": fmt.Sprintf("%x", sha256.Sum256([]byte(c.server.core.WorkspaceIdentity()))),
+			"client":           map[string]string{"name": params.ClientName, "version": params.ClientVersion},
+			"transports":       []string{"stdio", "wss"},
+			"maxMessageBytes":  MaxMessageBytes,
+			"permissionMode":   string(c.server.initialPermissionMode),
+			"capabilities":     caps,
 		}, nil
 	case "session.defaults":
 		var params struct {

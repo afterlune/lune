@@ -12,6 +12,10 @@ import (
 	"github.com/coder/websocket"
 )
 
+// ErrRemoteAuthorization requires a new user decision; reconnecting with
+// the rejected credential cannot repair it.
+var ErrRemoteAuthorization = errors.New("Remote authorization rejected · update the access token")
+
 type socket struct{ conn *websocket.Conn }
 
 func (s socket) read() ([]byte, error) {
@@ -44,10 +48,13 @@ func dialRemote(ctx context.Context, transport http.RoundTripper, endpoint, toke
 	defer cancel()
 	// A redirect could forward an Authorization header to a different endpoint.
 	h := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	conn, _, err := websocket.Dial(ctx, addr, &websocket.DialOptions{
+	conn, response, err := websocket.Dial(ctx, addr, &websocket.DialOptions{
 		HTTPClient: h, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
 	})
 	if err != nil {
+		if response != nil && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			return nil, ErrRemoteAuthorization
+		}
 		return nil, errors.New("remote connection failed · check address, TLS and authorization")
 	}
 	conn.SetReadLimit(MaxFrame)

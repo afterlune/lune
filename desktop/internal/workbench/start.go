@@ -124,6 +124,9 @@ func (w *Window) start() {
 			ui.Text(tr("What would you like to work through?")).Style(s.FontSize(21), s.FontWeight(s.Medium), s.LetterSpacing(-.52), s.TextAlign(s.Center))
 		}, func() {
 			ui.Text(func() string { return tr(w.status.Get()) }).Style(muted)
+			ui.Show(func() bool { return w.status.Get() == "Authorization required" }, func() {
+				ui.Button(tr("Update access token")).OnClick(w.updateRemoteCredential)
+			})
 			ui.Show(func() bool { return w.status.Get() == "Disconnected" }, func() {
 				ui.Button(tr("Settings")).OnClick(func() {
 					if w.remote.Peek() {

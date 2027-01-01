@@ -28,7 +28,7 @@ interface SubscriptionView {
 export async function loadSessionView(client: RuntimeClient, sessionId: string, sub?: SubscriptionView, committedOnly = false): Promise<ViewPage> {
   const params = { sessionId, subscriptionId: sub?.id, ...(committedOnly ? { committedOnly: true } : {}) }
   for (let attempt = 0; ; attempt++) {
-    const base = attempt === 0 ? sub?.base : undefined
+    const base = attempt === 0 && sub?.base?.session.id === sessionId ? sub.base : undefined
     try {
       const first = await client.request<ViewPage>('session.view', { ...params, baseRevision: base?.revision })
       const start = first.replaceFrom
@@ -45,7 +45,7 @@ export async function loadSessionView(client: RuntimeClient, sessionId: string, 
         const offset = page.nextOffset
         page = await client.request<ViewPage>('session.view', { ...params, offset, revision: first.revision })
         if (page.revision !== first.revision) throw new Error('session view changed while loading')
-        if (!page.entries.length || page.nextOffset !== offset + page.entries.length) throw new Error('Invalid session view page.')
+        if ((page.session?.id && page.session.id !== sessionId) || !page.entries.length || page.nextOffset !== offset + page.entries.length) throw new Error('Invalid session view page.')
         for (const entry of page.entries) entries.push(entry)
       }
       return { ...first, entries, nextOffset: page.nextOffset, done: true }

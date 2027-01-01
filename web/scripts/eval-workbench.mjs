@@ -23,6 +23,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
   const session = name => ({ id: name, title: 'conversation ' + name, settings: { modelProfile: 'test', permissionMode: 'workspace' } })
   const sessions = { A: [session('A-1'), session('A-2')], B: [session('B-1'), session('B-2')] }
   const sockets = {}
+  const bindings = { A: 'original', B: 'original' }
   const subscriptions = []
   const submissions = []
   let held
@@ -55,7 +56,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
       let result = {}
       switch (method) {
         case 'runtime.hello':
-          result = { protocolVersion: '1', workspaceKey: w, capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'turn.cancelWaiting', 'turn.pause', 'turn.cancelPending', 'command.control', 'command.resolve', 'command.stopMatching'], permissionMode: 'workspace' }
+          result = { protocolVersion: '1', workspaceKey: w, workspaceBinding: bindings[w], capabilities: ['turn.lookupSubmission', 'permission.manage', 'session.permission', 'turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued', 'turn.cancelWaiting', 'turn.pause', 'turn.cancelPending', 'command.control', 'command.resolve', 'command.stopMatching'], permissionMode: 'workspace' }
           break
         case 'turn.interrupt':
         case 'turn.cancelPending':
@@ -381,6 +382,14 @@ export async function exerciseWorkbench(browser, serveAssets) {
   assert.equal(await retryRow.getByRole('button', { name: 'Stop' }).count(), 0)
   assert.equal(await page.locator('.process-log-title').textContent(), 'retry · succeeded')
   await page.getByText('Captured output is incomplete.').waitFor()
+  assert.equal(submissions.length, count)
+  // A service that now points at another directory may not inherit a
+  // subscription, a draft or a pending action during automatic reconnect.
+  const beforeBindingChange = subscriptions.length
+  bindings.A = 'different'
+  await sockets.A.close({ code: 1012, reason: 'changed workspace' })
+  await page.getByText('Workspace identity changed. Reopen the workspace before continuing.', { exact: true }).first().waitFor()
+  assert.equal(subscriptions.length, beforeBindingChange)
   assert.equal(submissions.length, count)
   assert.deepEqual(errors, [])
   await page.close()

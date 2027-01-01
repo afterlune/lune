@@ -70,6 +70,13 @@ export class SubmissionRecovery {
     catch { this.unavailable = true; this.update(id) }
     try {
       const result = await send()
+      if (action === 'turn.submit') {
+        const reply = result as { executionId?: unknown; sessionId?: unknown } | null
+        if (typeof reply?.executionId !== 'string' || !reply.executionId ||
+            (reply.sessionId && reply.sessionId !== source)) {
+          throw new Error('Invalid submission acknowledgement.')
+        }
+      }
       this.dismiss(id)
       return result
     } catch (error) {
@@ -107,7 +114,8 @@ export class SubmissionRecovery {
     let receipt: Receipt = { status: 'unknown' }
     try {
       const value = await this.client.request<Receipt>('turn.lookupSubmission', { sourceSessionId: source, submissionId: id })
-      if (value?.status === 'accepted' && value.sessionId && value.executionId) {
+      if (value?.status === 'accepted' && typeof value.sessionId === 'string' && value.sessionId &&
+          typeof value.executionId === 'string' && value.executionId && (action !== 'turn.submit' || value.sessionId === source)) {
         receipt = { status: 'accepted', sessionId: value.sessionId, executionId: value.executionId }
       } else if (value?.status === 'unavailable') receipt = { status: 'unavailable' }
     } catch { /* A disconnected or timed-out lookup is inconclusive. */ }

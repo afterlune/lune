@@ -160,8 +160,8 @@ const webLastURLKey = 'lune:web-remote-url'
 const webSessionConnKey = 'lune:web-session-connection'
 const webRememberedConnKey = 'lune:web-remembered-connection'
 
-function webLastSessionKey(url: string): string {
-  return `lune:web-last-session:${url}`
+function webLastSessionKey(url: string, workspace: string): string {
+  return `lune:web-last-session:${url}:${workspace}`
 }
 
 function defaultRemoteURL(): string {
@@ -313,7 +313,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [localDrafts] = useState(() => new SessionDrafts())
   const drafts = managed?.drafts ?? localDrafts
-  const scope = draftScope(connection, managed?.workspace.id ?? '')
+  const remoteWorkspace = useRef('')
+  const scope = draftScope(connection, JSON.stringify([managed?.workspace.id, remoteWorkspace.current]))
   const [receiptScope, setReceiptScope] = useState('')
   const receipts = useMemo(() => new SubmissionRecovery(client, receiptScope, id => drafts.acknowledge(id)), [client, receiptScope, drafts])
   const recovered = useSyncExternalStore(receipts.subscribe, receipts.snapshot)
@@ -414,7 +415,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   managedRef.current = managed
   const workspacePathRef = useRef(workspaceInfo?.path ?? '')
   workspacePathRef.current = workspaceInfo?.path ?? ''
-  const remoteWorkspace = useRef('')
   const remotePreferenceKey = useCallback(() => {
     const conn = connectionRef.current
     return conn?.mode === 'remote' ? remotePreferenceScope(conn.url, remoteWorkspace.current) : undefined
@@ -756,7 +756,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       if (superseded()) return
       candidate = await connectRuntime(options)
-      const hello = await candidate.request<{ workspaceKey?: string; protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
+      const hello = await candidate.request<{ workspaceKey?: string; workspaceBinding?: string; protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
         clientName: 'Lune Web',
         clientVersion,
       })
@@ -765,13 +765,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         await candidate.close()
         return
       }
+      const identity = JSON.stringify([hello.workspaceKey, hello.workspaceBinding])
+      const changed = remoteWorkspace.current !== '' && remoteWorkspace.current !== identity
+      if (retry && changed) {
+        autoReconnect.current = false
+        throw new Error(translateRef.current('Workspace identity changed. Reopen the workspace before continuing.'))
+      }
       const pendingScope = hello.capabilities?.includes('turn.lookupSubmission') ? await recoveryScope(options, hello.workspaceKey ?? '') : ''
       if (superseded()) {
         await candidate.close()
         return
       }
       setReceiptScope(pendingScope)
-      remoteWorkspace.current = hello.workspaceKey ?? ''
+      remoteWorkspace.current = identity
       capabilitiesRef.current = hello.capabilities ?? []
       setCapabilities(capabilitiesRef.current)
       if (hello.permissionMode && PERMISSION_MODES.includes(hello.permissionMode)) {
@@ -791,7 +797,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       clientRef.current = candidate
       connectionRef.current = options
-      if (!preserveManagedSession) {
+      if (!preserveManagedSession || changed) {
         activeSessionRef.current = null
         setActiveSession(null)
         setActiveSessionId('')
@@ -817,7 +823,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         setAutoRestoring(false)
       }
       setConnectionError(errorMessage(error))
-      setConnectionStatus(retry ? 'reconnecting' : 'offline')
+      setConnectionStatus(retry && autoReconnect.current ? 'reconnecting' : 'offline')
       setWebConfigReconnectPending(false)
       if (retry && autoReconnect.current) scheduleReconnect()
       else if (!retry) autoReconnect.current = false
@@ -953,7 +959,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       return
     }
     if (connection.mode === 'remote') {
-      try { sessionStorage.setItem(webLastSessionKey(connection.url), activeSessionId) } catch { /* ignore */ }
+      try { sessionStorage.setItem(webLastSessionKey(connection.url, remoteWorkspace.current), activeSessionId) } catch { /* ignore */ }
       return
     }
   }, [connection, activeSession, activeSessionId, workspaceId])
@@ -1157,7 +1163,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           else if (preservedManagedSessionID) previousID = preservedManagedSessionID
           else if (connNow?.mode === 'loopback') previousID = managedNow?.workspace.lastSessionId || lastLoopbackSession(workspaceIdRef.current)
           else if (connNow?.mode === 'remote') {
-            try { previousID = sessionStorage.getItem(webLastSessionKey(connNow.url)) } catch { previousID = null }
+            try { previousID = sessionStorage.getItem(webLastSessionKey(connNow.url, remoteWorkspace.current)) } catch { previousID = null }
           } else previousID = activeSessionIdRef.current
         }
         if (!componentActive.current || clientRef.current !== targetClient) return

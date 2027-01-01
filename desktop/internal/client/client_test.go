@@ -291,3 +291,18 @@ func TestSubmitRequiresMatchingAcceptance(t *testing.T) {
 		t.Fatal("missing identities", err)
 	}
 }
+
+func TestRejectMixedSessionSuffix(t *testing.T) {
+	pages := []string{
+		`{"session":{"id":"current"},"revision":"r","nextOffset":1,"entries":[{"id":"message"}]}`,
+		`{"session":{"id":"other"},"revision":"r","nextOffset":2,"done":true,"entries":[{"id":"wrong"}]}`,
+	}
+	got, err := LoadView(t.Context(), caller(func(_ context.Context, _ string, _ any, out any) error {
+		head := pages[0]
+		pages = pages[1:]
+		return json.Unmarshal([]byte(head), out)
+	}), "current", "", nil)
+	if err == nil || got != nil {
+		t.Fatal("installed another session's suffix")
+	}
+}

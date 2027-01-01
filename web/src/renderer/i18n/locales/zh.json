@@ -480,6 +480,7 @@
   "Starting review…": "正在开始审查…",
   "The review runs in its own conversation and does not interrupt the source session.": "审查会在独立会话中运行，不会打断原会话。",
   "Review evidence freshness has not been checked.": "尚未检查审查证据是否仍有效。",
+  "Workspace identity changed. Reopen the workspace before continuing.": "工作区身份已更改。请重新打开工作区后再继续。",
   "Workspace evidence changed after this review started.": "审查开始后，工作区证据已发生变化。",
   "This review’s evidence link cannot be verified. Run a fresh review before using its findings.": "无法验证本次审查关联的证据。请重新审查后再使用审查结果。",
   "Workspace evidence still matches this review.": "工作区证据与本次审查时一致。",
