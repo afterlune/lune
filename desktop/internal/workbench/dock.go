@@ -267,10 +267,12 @@ func (w *Window) floatTab(id string, b mygo.Rectangle) {
 	if w.studio.dock.Peek().location(id) >= 0 {
 		w.removeTab(id)
 	}
-	win := mygo.NewWindow(mygo.WindowOptions{Title: label + " · " + filepath.Base(w.target.label()) + " · Lune", X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, MinWidth: 340, MinHeight: 260, Content: ui.View(func() {
+	var win *mygo.Window
+	win = mygo.NewWindow(mygo.WindowOptions{TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true, TitleBarHeight: 34, Title: label + " · " + filepath.Base(w.target.label()) + " · Lune", X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, MinWidth: 340, MinHeight: 260, Content: ui.View(func() {
 		ui.Current().SetThemes(windowTheme(ui.LightTheme()), windowTheme(ui.DarkTheme()))
 		ui.Current().SetMenuPresentation(ui.PopoverMenus)
 		ui.Column().Style(s.Background(canvas), s.TextColor(ink), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			w.titleBar(func() *mygo.Window { return win }, label, false)
 			ui.Show(func() bool { _ = w.dir.Get(); return w.toolKey() == key }, func() {
 				ui.Row().Style(s.Align(s.Center), s.Padding(5, 10), s.Background(side), s.Gap(8)).Children(func() {
 					ui.Button(label).Style(flat, s.Grow(1), s.Justify(s.Start)).Drag(id).OnDragMissed(func(at ui.Point) {

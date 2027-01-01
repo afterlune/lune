@@ -9,6 +9,8 @@ import (
 
 type Preferences struct {
 	Theme                        string
+	MuteNotifications            bool
+	Bindings                     string
 	BodySize, CodeSize           int
 	Details, CompactUsage, Steer bool
 	Shortcut                     string

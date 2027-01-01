@@ -14,6 +14,7 @@ import (
 )
 
 type desktop struct {
+	native       bool
 	window       *mygo.Window
 	prefs        *ui.Signal[platform.Preferences]
 	quick        *ui.Signal[bool]
@@ -34,7 +35,14 @@ func newDesktop() desktop {
 // Prepare is separate from constructing the view so tests never open a
 // user's profile or register a global shortcut.
 func (w *Window) Prepare() {
+	w.desktop.native = true
 	w.loadLayout()
+	store, openErr := platform.OpenPrivate(w.profile)
+	if openErr != nil {
+		w.desktop.startupError = tr("Secure storage unavailable · drafts and automations disabled")
+	} else {
+		w.usePrivate(store)
+	}
 	p, err := platform.LoadPreferences(w.profile)
 	if err != nil {
 		w.desktop.startupError = err.Error()
@@ -71,7 +79,13 @@ func (w *Window) Bind(win *mygo.Window) {
 			docs := w.allDocuments()
 			if hasModified(docs) {
 				event.PreventDefault()
-				w.beforeCloseDocs(docs, func() { approved = true; win.Close() })
+				w.beforeCloseDocs(docs, func() {
+					for _, d := range docs {
+						d.discarding = true
+					}
+					approved = true
+					win.Close()
+				})
 				return
 			}
 		}
@@ -82,6 +96,8 @@ func (w *Window) Bind(win *mygo.Window) {
 			}
 		}
 	})
+	w.startServices()
+	win.OnFocus(func() { w.markRead() })
 	win.OnClosed(func() {
 		if d.shortcut != "" {
 			mygo.GlobalShortcut.Unregister(d.shortcut)
@@ -174,6 +190,7 @@ func (w *Window) appearance() { w.show(tr("Appearance"), 520, w.appearanceBody()
 func (w *Window) appearanceBody() func() {
 	old := w.preferences()
 	theme := ui.NewSignal(old.Theme)
+	notifications := ui.NewSignal(!old.MuteNotifications)
 	lang := "English"
 	if strings.HasPrefix(mygo.App.Locale(), "zh") {
 		lang = "简体中文"
@@ -211,6 +228,7 @@ func (w *Window) appearanceBody() func() {
 					ui.Checkbox(compact, tr("Compact usage display"))
 				})
 				section(tr("Behavior"), func() {
+					ui.Checkbox(notifications, tr("Desktop task notifications"))
 					ui.Checkbox(steer, tr("Enter steers the running task"))
 					ui.Checkbox(details, tr("Expand tool and reasoning details"))
 					ui.Checkbox(enabled, tr("Use global shortcut"))
@@ -223,6 +241,7 @@ func (w *Window) appearanceBody() func() {
 			ui.PrimaryButton(tr("Save")).OnClick(func() {
 				p := w.preferences()
 				p.Theme = theme.Peek()
+				p.MuteNotifications = !notifications.Peek()
 				p.BodySize, _ = strconv.Atoi(body.Peek())
 				p.CodeSize, _ = strconv.Atoi(code.Peek())
 				p.Steer, p.Details, p.CompactUsage = steer.Peek(), details.Peek(), compact.Peek()

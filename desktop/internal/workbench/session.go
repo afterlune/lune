@@ -67,6 +67,7 @@ func (w *Window) manage(id, method string, p client.Params) {
 		}
 		if method == "session.delete" {
 			delete(w.drafts, w.scope+"\x00"+id)
+			w.forgetDraft(w.scope+"\x00"+id, "")
 		}
 		w.list(false)
 	})

@@ -146,7 +146,7 @@ func (w *Window) taskCenter() {
 					case row.Status == "queued":
 						ui.Button(tr("Queue")).OnClick(func() { w.visitTask(row, "queue") })
 					case row.Status == "failed":
-						ui.Button(tr("Retry")).OnClick(func() { w.visitTask(row, "retry") })
+						ui.Button(tr("Run again…")).OnClick(func() { w.visitTask(row, "rerun") })
 					}
 				}
 			})
@@ -178,7 +178,7 @@ func (w *Window) visitTask(row local.Task, action string) {
 		if action == "" {
 			return
 		}
-		if action == "trace" || action == "retry" {
+		if action == "trace" || action == "rerun" {
 			for _, m := range w.rows.Peek() {
 				if m.execution != row.ExecutionID {
 					continue
@@ -188,7 +188,7 @@ func (w *Window) visitTask(row local.Task, action string) {
 					return
 				}
 				if m.role == "user" && !w.busy() {
-					w.edit(m)
+					w.transferMessage(m, true)
 					return
 				}
 			}

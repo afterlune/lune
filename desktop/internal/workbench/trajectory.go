@@ -279,7 +279,11 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 	for i, e := range log.notes {
 		if n, ok := index[e.Execution]; ok {
 			t := &turns[n]
-			t.steps = append(t.steps, step{id: fmt.Sprint("event/", i), key: t.key, kind: tr(e.Kind), title: e.Agent, status: e.Status, at: e.At, depth: 2})
+			a := step{id: fmt.Sprint("event/", i), key: t.key, kind: tr(e.Kind), title: e.Agent, status: e.Status, at: e.At, model: e.Model, depth: 2}
+			if e.Team != nil {
+				a.detail = fmt.Sprintf("%s  ·  +%d −%d\n%s", fmt.Sprintf(tr("%d changed files"), e.Team.Files), e.Team.Added, e.Team.Removed, strings.Join(e.Team.Tools, " → "))
+			}
+			t.steps = append(t.steps, a)
 		}
 	}
 	return turns

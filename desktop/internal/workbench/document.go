@@ -18,6 +18,7 @@ import (
 )
 
 type document struct {
+	discarding                   bool
 	name                         string
 	local                        *review.Workspace
 	saved                        review.Document
@@ -255,6 +256,7 @@ func (w *Window) saveDocuments(docs []*document, done func()) {
 			d.state.DiffBase = editor.NewBuffer(saved.Text)
 			d.dirty.Set(d.state.Buffer.Modified())
 			d.changed.Set(false)
+			w.backupEditors()
 			if w.tree.document(d.name) == d {
 				w.refreshGit(true)
 			}
@@ -298,6 +300,7 @@ func (w *Window) closeDocs(close []*document) {
 		f := w.tree
 		next := slices.DeleteFunc(slices.Clone(f.docs.Peek()), func(d *document) bool { return slices.Contains(close, d) })
 		f.docs.Set(next)
+		w.backupEditors()
 		if f.document(f.file.Peek()) == nil {
 			if len(next) > 0 {
 				f.show(next[len(next)-1])

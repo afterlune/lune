@@ -21,6 +21,7 @@ var actions = []action{
 	{"/files", "Open workspace files", "", "workspace.files"},
 	{"/git", "Git", "", ""},
 	{"/tasks", "Task center", "", ""},
+	{"/automations", "Automations", "", ""},
 	{"/isolate", "Execution location", "", ""},
 	{"/review", "Review changes", "", "review.workspace"},
 	{"/task-diff", "Task changes", "", "turn.changes"},
@@ -316,6 +317,9 @@ func (w *Window) run(command, arg string) {
 		return
 	}
 	switch command {
+	case "/automations":
+		w.automations()
+		return
 	case "/tasks":
 		w.taskCenter()
 		return

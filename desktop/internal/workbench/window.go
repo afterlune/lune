@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
@@ -18,6 +19,12 @@ import (
 )
 
 type Window struct {
+	updates    taskUpdates
+	jobWorkers sync.WaitGroup
+	private    *platform.PrivateStore
+	recoveries map[string]*draftBackup
+	editors    map[string]*editorBackup
+
 	refs                      *ui.Signal[[]reference]
 	verifying                 *ui.Signal[bool]
 	publishing                *ui.Signal[bool]
@@ -90,7 +97,7 @@ type Window struct {
 
 func New(bundle platform.Bundle, version, dir string) *Window {
 	life, cancel := context.WithCancel(context.Background())
-	return &Window{refs: ui.NewSignalFunc[[]reference](nil, slices.Equal), verifying: ui.NewSignal(false), publishing: ui.NewSignal(false), isolated: ui.NewSignal(""), studio: newStudio(), git: newGitPanel(),
+	return &Window{updates: newTaskUpdates(), refs: ui.NewSignalFunc[[]reference](nil, slices.Equal), verifying: ui.NewSignal(false), publishing: ui.NewSignal(false), isolated: ui.NewSignal(""), studio: newStudio(), git: newGitPanel(),
 		bundle: bundle, version: version, initial: dir, profile: platform.Directory(),
 		desktop: newDesktop(), dialog: ui.NewSignal[*dialog](nil), life: life, cancel: cancel,
 		credentials: map[string]string{}, credentialWarning: ui.NewSignal(""),
@@ -111,8 +118,18 @@ func New(bundle platform.Bundle, version, dir string) *Window {
 }
 
 func (w *Window) Close() {
+	if w.life.Err() != nil {
+		return
+	}
+	if w.private != nil {
+		w.flushRecovery()
+		defer w.private.Close()
+	}
+
 	w.parkTools()
 	w.cancel()
+	w.jobWorkers.Wait()
+	w.closeAlerts()
 	if w.peer != nil {
 		w.peer.Close()
 	}

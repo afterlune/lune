@@ -20,6 +20,7 @@ type submission struct {
 
 func (w *Window) saveDraft() {
 	w.bookmark()
+	w.backupDraft("")
 	w.suggestions.Set(nil)
 	if w.draftKey == "" {
 		return
@@ -33,6 +34,21 @@ func (w *Window) saveDraft() {
 func (w *Window) restoreDraft() {
 	w.draftKey = w.scope + "\x00" + w.selected.Peek()
 	w.reading.reset(w.draftKey)
+	if w.private != nil {
+		if _, ok := w.drafts[w.draftKey]; !ok {
+			r := w.loadDraftBackup(w.draftKey)
+			if r.rev != 0 {
+				refs := slices.Clone(r.data.Refs)
+				for i := range refs {
+					if refs[i].Path != "" {
+						refs[i].Stale = true
+					}
+				}
+				w.drafts[w.draftKey] = draft{text: r.data.Text, refs: refs, files: r.data.Files, plan: r.data.Plan}
+				w.notice.Set(tr("Recovered draft · check before sending"))
+			}
+		}
+	}
 	w.input.Set(w.drafts[w.draftKey].text)
 	w.files.Set(w.drafts[w.draftKey].files)
 	w.refs.Set(w.drafts[w.draftKey].refs)
@@ -159,10 +175,14 @@ func (w *Window) withSession(run func()) {
 			if active.Err() != nil {
 				return
 			}
-			delete(w.drafts, w.draftKey)
+			oldKey := w.draftKey
+			delete(w.drafts, oldKey)
 			w.selected.Set(created.ID)
 			w.remember(created.ID)
 			w.draftKey = w.scope + "\x00" + created.ID
+			if w.backupDraft("") {
+				w.forgetDraft(oldKey, "")
+			}
 			w.selection.draft.Set(nil)
 			w.resumeSelection()
 			if settingsErr != nil {
@@ -187,6 +207,7 @@ func (w *Window) submit(action, source string, p client.Params) {
 	ticket := submission{ref: client.Reference{Source: source, Action: action, ID: client.ID()}, params: p}
 	if action == "turn.submit" {
 		ticket.draftKey = w.draftKey
+		w.backupDraft(ticket.ref.ID)
 		ticket.text, _ = p["input"].(string)
 		ticket.files, _ = p["attachments"].([]attachment)
 	}
@@ -262,6 +283,10 @@ func (w *Window) transmit(ticket submission) {
 }
 
 func (w *Window) accept(rec client.Receipt) {
+	if rec.Action == "turn.submit" && w.private != nil {
+		w.forgetDraft(w.scope+"\x00"+rec.Source, rec.ID)
+	}
+
 	if t, ok := w.retry[rec.ID]; ok {
 		if t.draftKey != "" {
 			if w.draftKey == t.draftKey && composeText(w.input.Peek(), w.refs.Peek()) == t.text && sameFiles(w.files.Peek(), t.files) {

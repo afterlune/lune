@@ -51,7 +51,7 @@ func main() {
 		app := workbench.New(bundle, version, dir)
 		app.Prepare()
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Lune", Width: 1440, Height: 960, MinWidth: 980, MinHeight: 680,
+			Title: "Lune", TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true, TitleBarHeight: 34, Width: 1440, Height: 960, MinWidth: 980, MinHeight: 680,
 			Content: ui.View(app.View),
 		})
 		app.Bind(win)

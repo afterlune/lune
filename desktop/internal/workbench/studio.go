@@ -207,22 +207,18 @@ func (w *Window) quote(text string) { w.addReference(reference{Title: tr("Quote"
 func (w *Window) messageActions(m *message) {
 	iconButton(tr("Quote"), quoteIcon, func() { w.quote(m.text.Peek()) }).Disabled(func() bool { return !w.canSubmit() }).Style(muted, s.Width(26), s.Height(26))
 	iconButton(tr("Trajectory"), pulseIcon, func() { w.showTrace(m.key) }).Style(muted, s.Width(26), s.Height(26))
-	if m.role == "assistant" {
-		menuIcon(tr("More"), moreIcon, func(menu *ui.Menu) {
-			menu.Item(tr("Regenerate…")).Disabled(!w.canSubmit() || w.busy()).OnClick(func() {
-				rows := w.rows.Peek()
-				for i := len(rows) - 1; i >= 0; i-- {
-					if rows[i].role == "user" && rows[i].offset <= m.offset {
-						w.edit(rows[i])
-						return
-					}
-				}
-			})
-			if v := w.view.Peek(); v != nil {
-				w.sessionMenu(menu, v.Session)
-			}
-		}).Style(muted, s.Width(26), s.Height(26))
-	}
+	menuIcon(tr("More"), moreIcon, func(menu *ui.Menu) {
+		v := w.view.Peek()
+		if v == nil {
+			return
+		}
+		unavailable := !w.ready.Peek() || w.busy() || w.sending.Peek()
+		menu.Item(tr("Fork through this message…")).Disabled(unavailable).OnClick(func() { w.forkThrough(m) })
+		menu.Item(tr("Hand off to new session…")).Disabled(unavailable).OnClick(func() { w.transferMessage(m, false) })
+		menu.Item(tr("Run again…")).Disabled(unavailable).OnClick(func() { w.transferMessage(m, true) })
+		menu.Separator()
+		w.sessionMenu(menu, v.Session)
+	}).Style(muted, s.Width(26), s.Height(26))
 }
 
 var quoteIcon = shape("M4 5h6v8l-5 6M4 5v8h6M14 5h6v8l-5 6M14 5v8h6")

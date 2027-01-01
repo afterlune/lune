@@ -406,7 +406,7 @@ func (d *configEditor) settingsView(panel ui.Element, page *dialog) {
 				icon *ui.SVG
 				open func()
 			}{
-				{"General", settingsIcon, d.generalSettings}, {"Models", botIcon, d.open}, {"Runtime & Agents", pulseIcon, d.runtime}, {"Workspace & permissions", folderIcon, d.workspaceSettings}, {"Terminal", terminalIcon, d.terminalSettings}, {"MCP", plugIcon, d.mcp}, {"Remote & Token", remoteIcon, d.remoteSettings}, {"Advanced", coreIcon, d.advancedSettings},
+				{"General", settingsIcon, d.generalSettings}, {"Keyboard shortcuts", commandKeysIcon, d.shortcuts}, {"Models", botIcon, d.open}, {"Runtime & Agents", pulseIcon, d.runtime}, {"Workspace & permissions", folderIcon, d.workspaceSettings}, {"Terminal", terminalIcon, d.terminalSettings}, {"MCP", plugIcon, d.mcp}, {"Remote & Token", remoteIcon, d.remoteSettings}, {"Advanced", coreIcon, d.advancedSettings},
 			} {
 				ui.Button("").Label(tr(tab.name)).Style(flat, s.Justify(s.Start), s.NoShrink(true), s.Height(34), s.Gap(9), s.Radius(10), s.TextColor(secondary), s.When(page.title == tab.name, s.Background(canvas), s.TextColor(accent), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: hairline}))).OnClick(func() {
 					if tab.name != page.title {

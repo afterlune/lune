@@ -141,6 +141,10 @@ func (w *Window) listPage(initial bool, offset int) {
 			last, fresh = *pick, *pick == ""
 		} else if t := w.tools(); t.scope != "" && t.scope == w.scope {
 			last, fresh = t.selected, t.selected == ""
+		} else if w.private != nil {
+			if pending := w.loadDraftBackup(w.scope + "\x00"); pending.rev != 0 {
+				last, fresh = "", true
+			}
 		}
 	}
 	go func() {
@@ -295,6 +299,10 @@ func (w *Window) confirmWorkspaceClose(item client.Workspace) {
 				if w.target.dir == item.Path {
 					w.leave()
 				}
+				if t := w.studio.spaces[item.Path]; t != nil {
+					w.persistEditors(t.scope, nil)
+					delete(w.editors, t.scope)
+				}
 				w.releaseTools(item.Path)
 				w.loadSpaces(false)
 			})
@@ -335,8 +343,12 @@ func (w *Window) rail() {
 func (w *Window) navigation() {
 	ui.Column().Style(fill, s.Background(side), s.TextColor(ink)).Children(func() {
 		ui.Row().Style(bar, s.Padding(0, 10), s.Gap(1), s.TextColor(secondary)).Children(func() {
-			ui.Icon(moonIcon).Style(s.Width(22), s.Height(22), s.TextColor(accent), s.Margin(0, 7))
-			ui.Text("Lune").Style(strong, s.TextColor(ink), s.FontSize(18))
+			if w.desktop.native {
+				ui.Text(tr("Sessions")).Style(strong, s.TextColor(ink), s.FontSize(15), s.Margin(0, 8))
+			} else {
+				ui.Icon(moonIcon).Style(s.Width(22), s.Height(22), s.TextColor(accent), s.Margin(0, 7))
+				ui.Text("Lune").Style(strong, s.TextColor(ink), s.FontSize(18))
+			}
 			ui.Spacer()
 			iconButton(tr("Sessions"), sidebarIcon, w.toggleSidebar)
 			iconButton(tr("Find sessions"), searchIcon, func() {
@@ -361,7 +373,8 @@ func (w *Window) navigation() {
 				}{
 					{"Search", searchIcon, func() { w.nav.searching.Set(true); w.loadSpaces(false) }},
 					{"Task center", pulseIcon, w.taskCenter},
-					{"Activity", botIcon, func() {
+					{"Automations", clockIcon, w.automations},
+					{"Agent team", botIcon, func() {
 						if w.target.label() == "" {
 							w.choose()
 							return
@@ -547,6 +560,7 @@ func (w *Window) workspaceTree() {
 				ui.Icon(arrow).Style(s.Width(11), s.Height(11), s.TextColor(secondary))
 				ui.Icon(folderIcon).Style(s.Width(14), s.Height(14))
 				ui.Text(r.title).Style(ellipsis, s.FontSize(13), s.When(r.active, strong))
+				ui.Show(func() bool { return w.unread(r.dir, "") }, func() { ui.Box().Style(s.Width(6), s.Height(6), s.Background(accent), s.Radius(3)) })
 				ui.Spacer()
 				if !r.active {
 					iconButton(tr("Open workspace"), openIcon, func() { w.open(r.dir) }).Style(s.Width(25))
@@ -579,10 +593,21 @@ func (w *Window) workspaceTree() {
 					if r.archived {
 						ui.Icon(archiveIcon).Style(muted)
 					}
+					ui.Show(func() bool { return w.unread(r.dir, r.id) }, func() { ui.Box().Style(s.Width(6), s.Height(6), s.Background(accent), s.Radius(3)) })
 					ui.Text(r.title).Style(ellipsis, s.FontSize(13.5), s.Grow(1), s.When(selected, strong)).TooltipTruncated()
 					color := quiet
 					caption := r.age
-					switch r.status {
+					status := r.status
+					if current, ok := w.updates.live.Get()[noticeKey(r.dir, r.id)]; ok {
+						status = current.Status
+						if current.Waiting != "" {
+							status = "waiting"
+						}
+						if current.Occupied {
+							status = "occupied"
+						}
+					}
+					switch status {
 					case "running", "active", "queued":
 						color = accent
 						caption = "●"
@@ -593,7 +618,7 @@ func (w *Window) workspaceTree() {
 						color = danger
 						caption = "!"
 					}
-					ui.Text(caption).Style(s.FontSize(11), s.TextColor(color)).Tooltip(tr(r.status))
+					ui.Text(caption).Style(s.FontSize(11), s.TextColor(color)).Tooltip(tr(status))
 				})
 				if r.session != nil {
 					menuIcon(tr("Session actions"), moreIcon, actions).Style(reveal, s.Width(22), s.Height(24))

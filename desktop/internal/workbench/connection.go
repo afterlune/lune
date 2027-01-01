@@ -31,6 +31,7 @@ func (t target) label() string {
 func (w *Window) open(dir string) { w.connect(target{dir: filepath.Clean(dir)}) }
 func (w *Window) leave() {
 	w.dismiss()
+	w.backupEditors()
 	w.saveDraft()
 	if w.disconnect != nil {
 		w.disconnect()
@@ -186,6 +187,9 @@ func (w *Window) attach() {
 					}
 				}
 			}
+			if scope == "" && to.endpoint == "" {
+				w.recoverEditors()
+			}
 			w.restoreFloats()
 			w.git.loading = false
 			if to.endpoint == "" {
@@ -246,6 +250,7 @@ func (w *Window) selectSession(id string) {
 	w.studio.trace.reset()
 	w.verifying.Set(false)
 	w.selected.Set(id)
+	w.markRead()
 	w.task.agents.Set(nil)
 	w.task.started = time.Time{}
 	w.remember(id)
@@ -315,6 +320,12 @@ func (w *Window) receive(u client.Update) {
 	}
 	for _, e := range u.Events {
 		w.observe(e)
+		switch e.Kind {
+		case "task_started", "task_finished", "task_discarded", "approval_required", "external_wait_required", "model_recovery_required":
+			if w.desktop.window != nil {
+				w.updateTasks(false)
+			}
+		}
 		switch e.Kind {
 		case "config_reloaded":
 			w.loadModels()

@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"github.com/egoist/mygo"
 	"path/filepath"
 
 	s "github.com/egoist/mygo/style"
@@ -47,41 +48,13 @@ func (w *Window) View() {
 		w.ui.SetThemes(windowTheme(ui.LightTheme()), windowTheme(ui.DarkTheme()))
 	}
 	w.ui.SetMenuPresentation(ui.PopoverMenus)
-	ui.Shortcut(ui.Cmd, ui.KeyB, w.toggleSidebar)
-	ui.Shortcut(ui.Cmd, ui.KeyK, w.palette)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyP, w.palette)
-	ui.Shortcut(ui.Cmd, ui.KeyP, func() { w.searchWorkspace(false) })
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { w.searchWorkspace(true) })
-	ui.Shortcut(ui.Cmd, ui.KeyN, w.newSession)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-		if w.dialog.Peek() != nil || w.desktop.quick.Peek() || w.selected.Peek() == "" {
-			return
-		}
-		if w.studio.trajectory.Peek() {
-			w.showChat("")
-		} else {
-			w.showTrace("")
-		}
-	})
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyM, func() {
-		if w.dialog.Peek() == nil && w.composerInput != nil && w.composerInput.Valid() {
-			w.composerInput.Focus()
-		}
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyO, w.choose)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyG, func() {
-		if w.dialog.Peek() == nil && w.peer.Workspace() != nil {
-			w.openPanel("git")
-		}
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyBackquote, func() {
-		if w.target.dir != "" {
-			w.toggle("terminal")
-		}
-	})
+	w.bindCommands()
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(canvas), s.TextColor(ink), s.FontSize(14))
 	w.size = root.Size()
 	root.Children(func() {
+		if w.desktop.native {
+			w.titleBar(func() *mygo.Window { return w.desktop.window }, "", true)
+		}
 		ui.Show(func() bool { return !w.desktop.quick.Get() && w.studio.maximized.Get() }, w.inspector, func() {
 			ui.Row().Style(fill, s.Align(s.Stretch)).Children(func() {
 				ui.Show(func() bool { return !w.desktop.quick.Get() && (!w.sidebar.Get() || w.hideSidebar()) }, w.rail)
@@ -102,6 +75,7 @@ func (w *Window) View() {
 		return
 	}
 	w.desktop.mounted = true
+	w.startServices()
 	w.ui.Post(func() {
 		if w.desktop.startupError != "" {
 			w.notice.Set(w.desktop.startupError)

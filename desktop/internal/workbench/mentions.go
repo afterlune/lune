@@ -259,6 +259,9 @@ func (w *Window) quoteSession(id string, start, end int) {
 						if body == "" || internalPrompt(body) {
 							continue
 						}
+						if e.ExecutionID != "" && e.Item.Role == "assistant" && !e.Narration {
+							ui.Button(tr("Quote change summary")).Style(flat, muted, s.AlignSelf(s.Start)).OnClick(func() { w.quoteChanges(ctx, c, id, e.ExecutionID, sessionTitle(v.Session), start, end) })
+						}
 						ui.Button(body).Style(flat, s.MaxLines(3), s.Justify(s.Start), s.MinHeight(32)).OnClick(func() {
 							w.dismiss()
 							if w.input.Peek() != text || w.composerInput == nil || !w.composerInput.Valid() {
