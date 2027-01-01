@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"net/url"
 	"path"
 	"regexp"
@@ -35,6 +34,36 @@ func linkedFiles(ctx context.Context, ws *workspacereview.Workspace, text string
 	}
 	return found
 }
+
+// Only an explicit link click may open a local delivery. Use the same
+// workspace checks as result cards and keep remote paths off the local disk.
+func (w *Window) documentLink(source, link string) bool {
+	if strings.HasPrefix(link, "#") {
+		return false
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return true
+	}
+	if u.IsAbs() {
+		return u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "mailto"
+	}
+	ws := w.peer.Workspace()
+	if ws == nil || u.Host != "" || u.Path == "" {
+		return true
+	}
+	name := u.Path
+	if source != "" && !path.IsAbs(name) {
+		name = path.Join(path.Dir(source), name)
+	}
+	delivery, err := ws.Delivery(url.PathEscape(name))
+	if err != nil {
+		w.notice.Set(tr("Linked file unavailable in this workspace"))
+		return true
+	}
+	w.openDelivery(delivery)
+	return true
+}
 func (w *Window) openDelivery(d workspacereview.Delivery) {
 	ws := w.peer.Workspace()
 	if ws == nil {
@@ -49,16 +78,6 @@ func (w *Window) openDelivery(d workspacereview.Delivery) {
 			return
 		}
 		w.previewAttachment(attachment{Name: path.Base(d.Path), MediaType: mediaTypes[ext], Data: data})
-	case ".md", ".markdown":
-		doc, err := ws.Read(d.Path)
-		if err != nil {
-			w.notice.Set(err.Error())
-			return
-		}
-		w.show(d.Path, 760, func() {
-			ui.ScrollView().Style(s.MaxHeight(450)).Children(func() { markdown.View(doc.Text, nil) })
-			ui.Button(tr("Open file")).OnClick(func() { w.dismiss(); w.openPanel("files"); w.previewFile(d.Path) })
-		})
 	default:
 		w.openPanel("files")
 		w.previewFile(d.Path)

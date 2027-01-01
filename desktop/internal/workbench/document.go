@@ -7,7 +7,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	review "github.com/afterlune/lune/app/extensions/workspacereview"
@@ -15,20 +14,21 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 type document struct {
-	discarding                   bool
-	name                         string
-	local                        *review.Workspace
-	saved                        review.Document
-	state                        *editor.State
-	dirty, busy, changed, pinned *ui.Signal[bool]
-	checking                     bool
+	discarding                             bool
+	name                                   string
+	local                                  *review.Workspace
+	saved                                  review.Document
+	state                                  *editor.State
+	dirty, busy, changed, pinned, rendered *ui.Signal[bool]
+	checking                               bool
 }
 
 func (w *Window) newDocument(name string, ws *review.Workspace, data review.Document) *document {
-	d := &document{name: name, local: ws, saved: data, state: readOnlyEditor(name, data.Text), dirty: ui.NewSignal(false), busy: ui.NewSignal(false), changed: ui.NewSignal(false), pinned: ui.NewSignal(false)}
+	d := &document{name: name, local: ws, saved: data, state: readOnlyEditor(name, data.Text), dirty: ui.NewSignal(false), busy: ui.NewSignal(false), changed: ui.NewSignal(false), pinned: ui.NewSignal(false), rendered: ui.NewSignal(false)}
 	if ws != nil {
 		d.state.ReadOnly = false
 		d.state.DiffBase = editor.NewBuffer(data.Text)
@@ -48,6 +48,8 @@ func (f *fileTree) document(name string) *document {
 	return nil
 }
 func (f *fileTree) show(d *document) {
+	f.problem.Set("")
+	f.readPending = false
 	f.reading++
 	if d == nil {
 		f.file.Set("")
@@ -57,9 +59,18 @@ func (f *fileTree) show(d *document) {
 	f.file.Set(d.name)
 	f.preview.Set(d.state)
 }
+func isMarkdown(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	return ext == ".md" || ext == ".markdown"
+}
+
 func (w *Window) previewFile(name string) { w.openDocument(name, 0) }
 func (w *Window) openDocument(name string, line int) {
 	f := w.tree
+	// Selecting an existing tab also invalidates a pending, slower file read.
+	f.reading++
+	f.readPending = false
+	f.problem.Set("")
 	defer w.watchFolders()
 	if last := f.file.Peek(); last != "" && last != name && f.document(last) != nil {
 		f.previous = last
@@ -72,6 +83,7 @@ func (w *Window) openDocument(name string, line int) {
 			f.show(existing)
 		}
 		if line > 0 {
+			existing.rendered.Set(false)
 			existing.state.GoTo(editor.Pos{Line: line - 1})
 		}
 		w.checkDocument()
@@ -81,8 +93,8 @@ func (w *Window) openDocument(name string, line int) {
 	if ctx == nil || peer == nil {
 		return
 	}
-	f.reading++
 	seq := f.reading
+	f.readPending = true
 	f.file.Set(name)
 	f.preview.Set(nil)
 	ws := peer.Workspace()
@@ -98,19 +110,22 @@ func (w *Window) openDocument(name string, line int) {
 			if f.reading != seq {
 				return
 			}
+			f.readPending = false
 			if err != nil {
-				f.show(nil)
+				f.problem.Set(tr(err.Error()))
 				w.notice.Set(tr(err.Error()))
 				return
 			}
 			if prev := f.document(name); prev != nil {
 				w.replaceDocument(prev, data)
 				if line > 0 {
+					f.document(name).rendered.Set(false)
 					f.document(name).state.GoTo(editor.Pos{Line: line - 1})
 				}
 				return
 			}
 			d := w.newDocument(name, ws, data)
+			d.rendered.Set(line <= 0 && isMarkdown(name))
 			f.docs.Set(append(slices.Clone(f.docs.Peek()), d))
 			f.show(d)
 			if line > 0 {
@@ -172,6 +187,7 @@ func (w *Window) replaceDocument(d *document, data review.Document) {
 	}
 	next := w.newDocument(d.name, d.local, data)
 	next.pinned.Set(d.pinned.Peek())
+	next.rendered.Set(d.rendered.Peek())
 	next.state.GoTo(d.state.CursorPos())
 	docs[i] = next
 	w.recoveryChanged()
@@ -357,16 +373,30 @@ func (w *Window) documentView() {
 		ui.DynamicOn(f.preview.Get, func(st *editor.State) {
 			d := f.document(f.file.Peek())
 			if st == nil || d == nil {
-				ui.Text(func() string {
-					if f.file.Get() != "" {
-						return tr("Loading…")
-					}
-					return tr("Select a file")
-				}).Style(muted, s.Padding(12))
+				ui.Show(func() bool { return f.problem.Get() != "" }, func() {
+					ui.Text(f.file).Style(strong, ellipsis, s.Padding(12))
+					ui.Text(f.problem).Style(muted, s.Padding(0, 12))
+					ui.Button(tr("Retry")).Style(flat, s.AlignSelf(s.Start)).OnClick(func() { w.previewFile(f.file.Peek()) })
+				}, func() {
+					ui.Text(func() string {
+						if f.file.Get() != "" {
+							return tr("Loading…")
+						}
+						return tr("Select a file")
+					}).Style(muted, s.Padding(12))
+				})
 				return
 			}
 			ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Padding(3, 7)).Children(func() {
 				ui.Text(d.name).Style(muted, ellipsis, s.Grow(1)).Tooltip(d.name)
+				if isMarkdown(d.name) {
+					ui.Button(func() string {
+						if d.rendered.Get() {
+							return tr("Show source")
+						}
+						return tr("Preview")
+					}).Style(flat, muted, s.TextColor(accent), s.Padding(4, 6)).OnClick(func() { d.rendered.Set(!d.rendered.Peek()) })
+				}
 				if st.ReadOnly {
 					ui.Text(tr("read-only")).Style(muted)
 				} else {
@@ -384,6 +414,13 @@ func (w *Window) documentView() {
 				})
 				iconButton(tr("Insert path"), plusIcon, func() { w.insertPath(d.name) }).Style(s.Width(23))
 				menuIcon(tr("Editor actions"), moreIcon, func(m *ui.Menu) {
+					if d.rendered.Peek() {
+						m.Item(tr("Show source")).OnClick(func() { d.rendered.Set(false) })
+						if !st.ReadOnly {
+							m.Item(tr("Compare with disk")).OnClick(func() { w.compareDocument(d) })
+						}
+						return
+					}
 					m.Item(tr("Find")).OnClick(func() { st.Run(editor.Find) })
 					m.Item(tr("Go to line")).OnClick(func() { st.Run(editor.GoToLine) })
 					if !st.ReadOnly {
@@ -398,49 +435,64 @@ func (w *Window) documentView() {
 			ui.Show(d.changed, func() {
 				ui.Button(tr("File changed on disk · compare")).Style(flat, muted, s.TextColor(warnColor)).OnClick(func() { w.compareDocument(d) })
 			})
-			editor.View(st).Style(fill).ContextMenu(func(m *ui.Menu) { w.codeActions(m, d) })
-			cursor := ui.NewSignal("")
-			selected := ui.NewSignal(false)
-			ui.Show(selected, func() {
-				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Padding(3, 6), s.Background(subtle), s.Overflow(s.ScrollX)).Children(func() {
-					ui.Button(tr("Quote")).Style(flat, muted, s.TextColor(accent)).OnClick(func() {
-						sel := st.Selection()
-						if !sel.Empty() {
-							w.codeReference(d, "", sel.Start(), sel.End())
-						}
-					})
-					menuIcon(tr("AI actions"), sparkIcon, func(m *ui.Menu) { w.codeActions(m, d) })
+			ui.Show(d.rendered, func() {
+				options := w.markdownOptions()
+				options.ShareSelection = false
+				options.OnLink = func(dest string) bool { return w.documentLink(d.name, dest) }
+				ui.ScrollView().Style(fill).Children(func() {
+					ui.Column().Style(s.Padding(16), s.MinWidth(0)).Children(func() { markdown.View(st.Buffer.String(), options) })
 				})
-			})
-			ctx := ui.Current()
-			var tick func()
-			var cancel func()
-			tick = func() {
-				selected.Set(!st.Selection().Empty())
-				pos := st.CursorPos()
-				line := st.Buffer.Line(pos.Line)
-				col := utf8.RuneCountInString(line[:min(pos.Col, len(line))])
-				cursor.Set(fmt.Sprintf("%d:%d", pos.Line+1, col+1))
-				cancel = ctx.After(220*time.Millisecond, tick)
-			}
-			tick()
-			ui.OnCleanup(func() { cancel() })
-			ui.Row().Style(s.Align(s.Center), s.Padding(2, 8), s.Gap(9)).Children(func() {
-				ui.Text(cursor).Style(muted)
-				ui.Spacer()
-				eol := "LF"
-				if st.Buffer.MixedLineEndings() {
-					eol = tr("Mixed")
-				} else if st.Buffer.LineEnding() == "\r\n" {
-					eol = "CRLF"
-				} else if st.Buffer.LineEnding() == "\r" {
-					eol = "CR"
-				}
-				ui.Text(strings.TrimPrefix(path.Ext(d.name), ".")+" · UTF-8 · "+eol).Style(muted, ellipsis)
-			})
+			}, func() { w.editorBody(d) })
 		})
 	})
 }
+
+func (w *Window) editorBody(d *document) {
+	st := d.state
+	editor.View(st).Style(fill).ContextMenu(func(m *ui.Menu) { w.codeActions(m, d) })
+	cursor := ui.NewSignal("")
+	selected := ui.NewSignal(false)
+	ui.Show(selected, func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Padding(3, 6), s.Background(subtle), s.Overflow(s.ScrollX)).Children(func() {
+			ui.Button(tr("Quote")).Style(flat, muted, s.TextColor(accent)).OnClick(func() {
+				sel := st.Selection()
+				if !sel.Empty() {
+					w.codeReference(d, "", sel.Start(), sel.End())
+				}
+			})
+			menuIcon(tr("AI actions"), sparkIcon, func(m *ui.Menu) { w.codeActions(m, d) })
+		})
+	})
+	last := editor.Pos{Line: -1}
+	var version uint64
+	ending := ui.NewSignal("")
+	ui.AfterFrame(func() {
+		selected.Set(!st.Selection().Empty())
+		pos := st.CursorPos()
+		if last == pos && version == st.Buffer.Version() {
+			return
+		}
+		last, version = pos, st.Buffer.Version()
+		line := st.Buffer.Line(pos.Line)
+		col := utf8.RuneCountInString(line[:min(pos.Col, len(line))])
+		cursor.Set(fmt.Sprintf("%d:%d", pos.Line+1, col+1))
+		eol := "LF"
+		if st.Buffer.MixedLineEndings() {
+			eol = tr("Mixed")
+		} else if st.Buffer.LineEnding() == "\r\n" {
+			eol = "CRLF"
+		} else if st.Buffer.LineEnding() == "\r" {
+			eol = "CR"
+		}
+		ending.Set(strings.TrimPrefix(path.Ext(d.name), ".") + " · UTF-8 · " + eol)
+	})
+	ui.Row().Style(s.Align(s.Center), s.Padding(2, 8), s.Gap(9)).Children(func() {
+		ui.Text(cursor).Style(muted)
+		ui.Spacer()
+		ui.Text(ending).Style(muted, ellipsis)
+	})
+}
+
 func (w *Window) codeActions(m *ui.Menu, d *document) {
 	sel := d.state.Selection()
 	b := d.state.Buffer

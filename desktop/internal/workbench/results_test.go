@@ -244,6 +244,7 @@ func TestTraceChangesAndEditorReturn(t *testing.T) {
 	if err := tt.Click("Open file"); err != nil {
 		t.Fatal(err)
 	}
+	w.refreshFiles()
 	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
 	if line := w.tree.preview.Peek().CursorPos().Line; line != 2 {
 		t.Fatalf("wrong line %d", line)

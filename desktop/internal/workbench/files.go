@@ -14,11 +14,13 @@ import (
 )
 
 type fileTree struct {
-	previous string
-	docs     *ui.Signal[[]*document]
-	width    *ui.Signal[float32]
-	hidden   *ui.Signal[bool]
-	reading  uint64
+	problem     *ui.Signal[string]
+	previous    string
+	docs        *ui.Signal[[]*document]
+	width       *ui.Signal[float32]
+	hidden      *ui.Signal[bool]
+	reading     uint64
+	readPending bool
 
 	info     *ui.Signal[client.Location]
 	dirs     map[string]*client.Directory
@@ -42,7 +44,7 @@ type treeRow struct {
 }
 
 func newFileTree() *fileTree {
-	return &fileTree{docs: ui.NewSignalFunc[[]*document](nil, nil), width: ui.NewSignal(float32(172)), hidden: ui.NewSignal(false), info: ui.NewSignal(client.Location{}),
+	return &fileTree{problem: ui.NewSignal(""), docs: ui.NewSignalFunc[[]*document](nil, nil), width: ui.NewSignal(float32(172)), hidden: ui.NewSignal(false), info: ui.NewSignal(client.Location{}),
 		dirs: map[string]*client.Directory{}, loading: map[string]bool{}, expanded: map[string]bool{"": true},
 		filter: ui.NewSignal(""), entries: ui.NewSignalFunc[[]treeRow](nil, slices.Equal),
 		file: ui.NewSignal(""), preview: ui.NewSignal[*editor.State](nil),
@@ -140,7 +142,8 @@ func (w *Window) refreshFiles() {
 	clear(f.dirs)
 	clear(f.loading)
 	w.folder("", 0)
-	if file := f.file.Peek(); file != "" {
+	// A directory notification must not supersede a request to reveal a line.
+	if file := f.file.Peek(); file != "" && !f.readPending {
 		w.previewFile(file)
 	}
 }

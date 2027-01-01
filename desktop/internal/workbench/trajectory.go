@@ -284,7 +284,11 @@ func projectTrace(rows []*message, v *client.View, log traceLog) []turn {
 	for i, e := range log.notes {
 		if n, ok := index[e.Execution]; ok {
 			t := &turns[n]
-			a := step{category: "Agent details", id: fmt.Sprint("event/", i), key: t.key, kind: tr(e.Kind), title: e.Agent, status: e.Status, at: e.At, model: e.Model, depth: 2}
+			kind := map[string]string{"agent_started": "Agent started", "agent_finished": "Agent finished", "context_compaction": "Context compaction"}[e.Kind]
+			a := step{category: "Agent details", id: fmt.Sprint("event/", i), key: t.key, kind: tr(kind), title: e.Agent, status: e.Status, at: e.At, model: e.Model, depth: 2}
+			if e.Kind == "context_compaction" {
+				a.category = "Model requests"
+			}
 			if e.Team != nil {
 				a.detail = fmt.Sprintf("%s  ·  +%d −%d\n%s", fmt.Sprintf(tr("%d changed files"), e.Team.Files), e.Team.Added, e.Team.Removed, strings.Join(e.Team.Tools, " → "))
 			}
@@ -310,7 +314,7 @@ func (w *Window) trajectoryView() {
 	ui.Column().Style(fill, s.Padding(10, 16), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Overflow(s.ScrollX)).Children(func() {
 			search := ui.SearchField(t.query)
-			search.Placeholder(tr("Search trajectory")).Label(tr("Search trajectory")).Style(field, s.Grow(1), s.MinWidth(118))
+			search.Placeholder(tr("Search trajectory")).Label(tr("Search trajectory")).Style(field, s.Grow(1), s.MinWidth(174))
 			ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 				if w.findInPanel() {
 					return

@@ -18,6 +18,11 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Agent finished": "子代理结束",
+	"Agent started":  "子代理开始",
+	"1 line":         "1 行",
+	"Linked file unavailable in this workspace": "当前工作区无法打开链接的文件",
+	"Show source":                "查看源码",
 	"Move right":                 "向右移动",
 	"Move left":                  "向左移动",
 	"Float or dock panel":        "工具标签浮动或停靠",

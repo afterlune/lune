@@ -53,6 +53,7 @@ func (w *Window) leave() {
 	w.tree.reading++
 	w.tree.docs.Set(nil)
 	w.tree.file.Set("")
+	w.tree.problem.Set("")
 	w.tree.info.Set(client.Location{})
 	w.tree.preview.Set(nil)
 	w.tree.filter.Set("")
@@ -60,6 +61,7 @@ func (w *Window) leave() {
 	w.tree.matches.Set(nil)
 	w.tree.index.Set(nil)
 	w.tree.indexing = false
+	w.tree.readPending = false
 	clear(w.tree.loading)
 	clear(w.tree.dirs)
 	clear(w.tree.expanded)
@@ -215,6 +217,7 @@ func (w *Window) attach() {
 				w.loadOrigin()
 			}
 			w.tree.indexing = false
+			w.tree.readPending = false
 			clear(w.tree.loading)
 			if w.panelVisible("files") {
 				w.refreshFiles()

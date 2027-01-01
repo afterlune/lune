@@ -118,7 +118,7 @@ func (w *Window) markdownOptions() *markdown.Options {
 	for i, size := range []float32{21, 19, 17, 15, 14, 14} {
 		t.Headings[i] = markdown.HeadingStyle{Size: size / body, Weight: s.Semibold, Top: 18 / body, Bottom: 8 / body}
 	}
-	return &markdown.Options{ShareSelection: true, Theme: t, CodeBlock: codeBlock}
+	return &markdown.Options{ShareSelection: true, Theme: t, CodeBlock: codeBlock, OnLink: func(dest string) bool { return w.documentLink("", dest) }}
 }
 
 // The background of a glass surface is drawn separately from its text.
@@ -155,7 +155,17 @@ func codeBlock(b *markdown.CodeBlockView) {
 				return "▾ " + tr("Collapse code")
 			}).Style(flat, muted).OnClick(func() { folded.Set(!folded.Peek()) })
 			ui.Text(b.Language).Unselectable().Style(strong, ellipsis, s.Grow(1))
-			ui.Text(func() string { return fmt.Sprintf(tr("%d lines"), strings.Count(b.Code(), "\n")) }).Unselectable().Style(muted)
+			ui.Text(func() string {
+				text := b.Code()
+				n := strings.Count(text, "\n")
+				if text != "" && !strings.HasSuffix(text, "\n") {
+					n++
+				}
+				if n == 1 {
+					return tr("1 line")
+				}
+				return fmt.Sprintf(tr("%d lines"), n)
+			}).Unselectable().Style(muted)
 			b.CopyButton()
 		})
 		ui.Show(func() bool { return !folded.Get() }, func() { b.Body() })

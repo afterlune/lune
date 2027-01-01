@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +194,58 @@ func TestSaveUsesEditedSnapshotAndPreservesLaterInput(t *testing.T) {
 	tt.Advance(time.Second)
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMarkdownPreviewUsesTheOpenBuffer(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	dir := filepath.Join(svc.Workspace, "docs")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"a.md": "# On disk\n\n[Next](b%20file.md)\n", "b file.md": "# Next file", "bad.md": "a\x00b"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.openPanel("files")
+	w.previewFile("docs/a.md")
+	waitUI(t, w, tt, func() bool { return slices.Contains(tt.Texts(), "On disk") })
+	d := w.tree.document("docs/a.md")
+	if d == nil || !d.rendered.Peek() {
+		t.Fatal("no rendered view")
+	}
+	if err := tt.Click("Show source"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	d.state.Buffer.Edit(editor.Edit{Start: 2, End: 9, Text: "Local draft"})
+	if err := tt.Click("Preview"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !d.dirty.Peek() || !slices.Contains(tt.Texts(), "Local draft") {
+		t.Fatal("preview ignored local edits")
+	}
+	if !w.documentLink(d.name, "b%20file.md") {
+		t.Fatal("unhandled relative link")
+	}
+	waitUI(t, w, tt, func() bool { return w.tree.document("docs/b file.md") != nil })
+	if !w.documentLink(d.name, "../../outside") || w.tree.file.Peek() != "docs/b file.md" {
+		t.Fatal("left workspace")
+	}
+	w.previewFile("docs/bad.md")
+	waitUI(t, w, tt, func() bool { return w.tree.problem.Peek() != "" })
+	// Before the slow read can post its result, switch to the existing tab.
+	w.previewFile("docs/bad.md")
+	w.openDocument(d.name, 1)
+	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() == d.state })
+	if d.rendered.Peek() || !d.dirty.Peek() || w.tree.problem.Peek() != "" {
+		t.Fatal("lost source edit or retained stale error")
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "a.md")); err != nil || !strings.HasPrefix(string(raw), "# On disk") {
+		t.Fatal("preview saved unsent changes", err)
 	}
 }
