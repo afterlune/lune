@@ -74,7 +74,7 @@ export class JsonRpcPeer {
       const code = response.error.data && typeof response.error.data === 'object'
         ? (response.error.data as { code?: string }).code
         : undefined
-      pending.reject(new Error(code ? `${response.error.message ?? 'Core request failed'} (${code})` : response.error.message ?? 'Core request failed'))
+      pending.reject(Object.assign(new Error(code ? `${response.error.message ?? 'Core request failed'} (${code})` : response.error.message ?? 'Core request failed'), { code }))
       return
     }
     pending.resolve(response.result)

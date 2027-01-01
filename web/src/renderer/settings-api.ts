@@ -27,8 +27,8 @@ export interface FrontendSettingsAPI {
   kind: 'web-host' | 'remote-only'
   supportsModelConfig: boolean
   getConfig(scope: string): Promise<ConfigView>
-  saveConfig(scope: string, document: ConfigDocument, importId?: string): Promise<SaveConfigResult>
-  resetWorkspaceConfig(workspace: string): Promise<SaveConfigResult>
+  saveConfig(scope: string, revision: string, document: ConfigDocument, importId?: string): Promise<SaveConfigResult>
+  resetWorkspaceConfig(workspace: string, revision: string): Promise<SaveConfigResult>
   fetchProviderModels?(scope: string, provider: string): Promise<ProviderModelInfo[]>
   testProvider?(scope: string, input: ProviderTestInput): Promise<ProviderTestResult>
   getUiPreferences(): Promise<UiPreferences>
@@ -73,8 +73,8 @@ export function createWebHostSettingsAPI(credential: string): FrontendSettingsAP
     kind: 'web-host',
     supportsModelConfig: true,
     getConfig: (scope) => request<ConfigView>('config/get', { scope }),
-    saveConfig: (scope, document, importId) => request<SaveConfigResult>('config/save', { scope, document, importId }),
-    resetWorkspaceConfig: (workspace) => request<SaveConfigResult>('config/reset', { scope: workspace }),
+    saveConfig: (scope, revision, document, importId) => request<SaveConfigResult>('config/save', { scope, revision, document, importId }),
+    resetWorkspaceConfig: (workspace, revision) => request<SaveConfigResult>('config/reset', { scope: workspace, revision }),
     fetchProviderModels: async (scope, provider) => {
       const res = await request<{ models?: ProviderModelInfo[] }>('providers/models', { scope, provider })
       return res.models ?? []
@@ -160,7 +160,7 @@ export function createRemoteOnlySettingsAPI(): FrontendSettingsAPI {
   return {
     kind: 'remote-only',
     supportsModelConfig: false,
-    getConfig: async () => ({ document: {}, savedKeys: [], availableCredentials: [], hasMCP: false, canSaveSecrets: false, inheritedProfiles: [] }),
+    getConfig: async () => ({ revision: '', document: {}, savedKeys: [], availableCredentials: [], hasMCP: false, canSaveSecrets: false, inheritedProfiles: [] }),
     saveConfig: async () => ({}),
     resetWorkspaceConfig: async () => ({}),
     getUiPreferences: async () => readPreferences(),

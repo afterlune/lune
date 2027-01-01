@@ -12,6 +12,7 @@ export type MCPServerSummary = {
 }
 
 export type ConfigView = {
+  revision: string
   document: ConfigDocument
   savedKeys: string[]
   availableCredentials?: string[]

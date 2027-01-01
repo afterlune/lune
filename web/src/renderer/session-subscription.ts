@@ -25,8 +25,8 @@ interface SubscriptionView {
 
 // Keep the installed view intact until the entire replacement suffix belongs
 // to one revision. The first page owns all state outside the timeline.
-export async function loadSessionView(client: RuntimeClient, sessionId: string, sub?: SubscriptionView): Promise<ViewPage> {
-  const params = { sessionId, subscriptionId: sub?.id }
+export async function loadSessionView(client: RuntimeClient, sessionId: string, sub?: SubscriptionView, committedOnly = false): Promise<ViewPage> {
+  const params = { sessionId, subscriptionId: sub?.id, ...(committedOnly ? { committedOnly: true } : {}) }
   for (let attempt = 0; ; attempt++) {
     const base = attempt === 0 ? sub?.base : undefined
     try {
@@ -55,7 +55,7 @@ export async function loadSessionView(client: RuntimeClient, sessionId: string, 
   }
 }
 
-export type StreamStatus = 'syncing' | 'ready' | 'lost'
+export type StreamStatus = 'syncing' | 'ready' | 'lost' | 'occupied'
 
 interface Handlers {
   status(status: StreamStatus): void
@@ -112,7 +112,22 @@ export class SessionSubscription {
     try {
       const boundary = this.base ? { afterCursor: this.base.cursor } : { fromNow: true }
       await this.client.request('runtime.subscribe', { sessionId: this.sessionId, subscriptionId, ...boundary })
-    } catch {
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'session_in_use') {
+        if (this.id !== subscriptionId) return
+        try {
+          const view = await loadSessionView(this.client, this.sessionId, undefined, true)
+          if (this.id !== subscriptionId) return
+          this.detach()
+          this.base = undefined
+          this.handlers.view(view)
+          this.handlers.status('occupied')
+          return
+        } catch {
+          if (this.id === subscriptionId) this.fail()
+          return
+        }
+      }
       // The server may have installed the subscription before an RPC timeout.
       this.unsubscribe(subscriptionId)
       if (this.id === subscriptionId) this.fail()

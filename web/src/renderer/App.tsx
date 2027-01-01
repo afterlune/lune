@@ -3656,8 +3656,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       )}
       {connectionStatus === 'connected' && activeSessionId && streamBlocked && (
         <div className={bannerStatus} role={streamStatus === 'lost' ? 'alert' : 'status'}>
-          {streamStatus === 'lost' ? <>
-            {t('The connection was interrupted. Reconnect to continue.')}
+          {streamStatus === 'lost' || streamStatus === 'occupied' ? <>
+            {streamStatus === 'occupied' ? t('Session in use by another process. Showing committed history only.') : t('The connection was interrupted. Reconnect to continue.')}
             <button type="button" className={btnSecondary} onClick={() => subscriptionRef.current?.start()}>{t('Reconnect')}</button>
           </> : t('Syncing session…')}
         </div>

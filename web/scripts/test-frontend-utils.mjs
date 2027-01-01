@@ -520,6 +520,40 @@ function fakeSession(load, onEvent, commandsChanged = () => {}) {
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const fixtureView = { session: { id: 'one' }, state: { task: { status: 'idle' } }, revision: 'v', entries: [], cursor: 5, done: true, nextOffset: 0, replaceFrom: 0 }
 
+test('occupied session shows only committed pages until a fresh subscription succeeds', async t => {
+  const joins = [], views = [], statuses = [], pages = []
+  const client = { request: async (method, params) => {
+    if (method === 'runtime.subscribe') {
+      joins.push(params)
+      if (joins.length === 1) throw Object.assign(new Error('busy'), { code: 'session_in_use' })
+    } else if (method === 'session.view') {
+      if (!params.committedOnly) return fixtureView
+      pages.push(params)
+      const offset = params.offset ?? 0
+      return { ...fixtureView, entries: [{ id: String(offset) }], nextOffset: offset + 1, done: offset === 1 }
+    } else if (method !== 'runtime.unsubscribe') assert.fail(method)
+  } }
+  const sub = new SessionSubscription(client, 'one', {
+    status: status => statuses.push(status), view: view => views.push(view),
+    commandsChanged: () => assert.fail('unexpected command change'), event: () => assert.fail('stale event'),
+  })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  assert.equal(statuses.at(-1), 'occupied')
+  assert.equal(pages.length, 2)
+  assert.ok(pages.every(page => !page.subscriptionId && page.sessionId === 'one'))
+  assert.equal(pages[1].revision, 'v')
+  assert.deepEqual(views[0].entries, [{ id: '0' }, { id: '1' }])
+  sub.receive(joins[0].subscriptionId, { kind: 'command_started', cursor: 7 })
+  sub.start()
+  await settle()
+  assert.equal(joins[1].fromNow, true)
+  sub.receive(joins[1].subscriptionId, { kind: 'runtime_replay_complete' })
+  await settle()
+  assert.equal(statuses.at(-1), 'ready')
+})
+
 test('a newer timeline cursor cannot hide a separate command change', async t => {
   let changes = 0
   const { sub, ids, events } = fakeSession(() => fixtureView, undefined, () => changes++)

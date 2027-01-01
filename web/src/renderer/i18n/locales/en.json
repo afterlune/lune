@@ -1,4 +1,5 @@
 {
+  "Session in use by another process. Showing committed history only.": "Session in use by another process. Showing committed history only.",
   "The provider may already have billed this request.": "The provider may already have billed this request.",
   "Model recovery": "Model recovery",
   "Persistent retries may incur repeated charges.": "Persistent retries may incur repeated charges.",

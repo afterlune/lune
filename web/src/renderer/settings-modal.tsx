@@ -520,7 +520,7 @@ export function SettingsModal({
     setStatus('')
     onBeforeSaveConfig?.()
     try {
-      const result = await api.saveConfig(scope, nextDoc, importId)
+      const result = await api.saveConfig(scope, view?.revision ?? '', nextDoc, importId)
       const [followup] = await Promise.all([
         onSavedConfig?.(result),
         loadConfig(scope),
@@ -1591,7 +1591,7 @@ export function SettingsModal({
                     disabled={busy}
                     onClick={() => {
                       onBeforeSaveConfig?.()
-                      void api.resetWorkspaceConfig(scope).then(async (result) => {
+                      void api.resetWorkspaceConfig(scope, view?.revision ?? '').then(async (result) => {
                         closeEditor()
                         await loadConfig(scope)
                         const followup = await onSavedConfig?.(result)
