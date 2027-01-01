@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"os"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/taskdiff"
@@ -122,4 +123,27 @@ func ConfirmedChange(ctx context.Context, path, workspace, id, execution, name s
 		return entry, errors.New("unverified or nonterminal file change")
 	}
 	return entry, nil
+}
+
+// CheckDiscardable runs under the caller's exclusive lifecycle lock. Never
+// remove a working tree needed by a queued, paused or recovering execution.
+func CheckDiscardable(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	db, err := openReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var busy bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM queued_turn_inputs) OR EXISTS(SELECT 1 FROM execution_checkpoints)").Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("isolated workspace still has pending work")
+	}
+	return nil
 }

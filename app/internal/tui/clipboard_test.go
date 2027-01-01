@@ -44,16 +44,16 @@ func TestClipboardFallsBackToOSC52(t *testing.T) {
 
 }
 
-func TestSharedClipboardRoutesOnlyToClient(t *testing.T) {
+func TestClipboardFeedbackAndSanitizing(t *testing.T) {
 	m := newTUIModel(nil, nil, "copy")
 	var sent []string
-	m.input.clipboardWriter = clipboardWriter(nil, func(text string) error { sent = append(sent, text); return nil })
+	m.input.clipboardWriter = func(text string) (bool, error) { sent = append(sent, text); return true, nil }
 	m.copyTextToClipboard("selected\x00 text")
 	m.copyTextToClipboard("\x00")
 	if len(sent) != 1 || sent[0] != "selected text" || m.input.copyFeedbackError || !strings.Contains(m.input.copyFeedback, "Sent 13 chars") {
 		t.Fatal("clipboard was not forwarded correctly")
 	}
-	m.input.clipboardWriter = clipboardWriter(nil, func(string) error { return errors.New("disconnected") })
+	m.input.clipboardWriter = func(string) (bool, error) { return true, errors.New("disconnected") }
 	m.copyTextToClipboard("next")
 	if !m.input.copyFeedbackError {
 		t.Fatal("lost connection was reported as success")

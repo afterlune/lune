@@ -199,12 +199,13 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 }
 
 func hasExecutableQueuedTurn(queued []storage.QueuedTurn) bool {
-	for _, item := range queued {
-		if item.Status == storage.QueuedTurnQueued || item.Status == storage.QueuedTurnActive {
-			return true
-		}
+	if len(queued) == 0 {
+		return false
 	}
-	return false
+	// A manual wait blocks the tail. A scheduled retry belongs to the
+	// current process until it fires or a user pauses recovery.
+	head := queued[0]
+	return head.Status == storage.QueuedTurnQueued || head.Status == storage.QueuedTurnActive || retryPending(head)
 }
 
 func (c *Core) releasePendingSessionLock(sessionID string) error {

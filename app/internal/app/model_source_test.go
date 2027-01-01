@@ -92,7 +92,7 @@ func TestModelSourceAcrossEntrypoints(t *testing.T) {
 	if saved, err := os.ReadFile(filepath.Join(dir, "config.json")); err != nil || !bytes.Equal(saved, raw) {
 		t.Fatal("inspection rewrote credentials")
 	}
-	if err := store.SaveWebConfig("", doc(other), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc(other), ""); err != nil {
 		t.Fatal(err)
 	}
 	inspect("shared", "shared", "settings")
@@ -100,7 +100,7 @@ func TestModelSourceAcrossEntrypoints(t *testing.T) {
 	models := override["models"].(map[string]any)
 	delete(models, "profiles")
 	delete(models, "defaultProfile")
-	if err := store.SaveWebConfig(ws, override, ""); err != nil {
+	if err := store.SaveWebConfig(ws, testConfigRevision(t, store, ws), override, ""); err != nil {
 		t.Fatal(err)
 	}
 	inspect("shared", "workspace", "settings")
@@ -114,7 +114,7 @@ func TestModelSourceAcrossEntrypoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, manager := range []*modelauth.Manager{nil, modelauth.New(store)} {
-		web := webWorkspaces{store: store, accounts: manager, diagnostics: io.Discard}
+		web := workspaceHost{store: store, accounts: manager, diagnostics: io.Discard}
 		project, ready, err := web.projectFor(ws)
 		if err != nil || !ready || project.Models.Providers["endpoint"].APIKey != key {
 			t.Fatal("workspace service selected a different credential")
@@ -131,7 +131,7 @@ func TestModelSourceAcrossEntrypoints(t *testing.T) {
 	if !strings.Contains(answer.String(), "identity verified") || turns.Load() != 1 || lists.Load() != 2 {
 		t.Fatal("expected two model lists and one inference")
 	}
-	if err := store.ResetWebWorkspaceConfig(ws); err != nil {
+	if err := store.ResetWebWorkspaceConfig(ws, testConfigRevision(t, store, ws)); err != nil {
 		t.Fatal(err)
 	}
 	inspect("shared", "shared", "settings")
@@ -148,7 +148,7 @@ func TestMissingSharedCredentialDoesNotFallBack(t *testing.T) {
 	const name = "LUNE_TEST_MODEL_SOURCE"
 	t.Setenv(name, "")
 	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"test": map[string]any{"protocol": "responses", "baseURL": "https://example.invalid", "apiKeyEnv": name}}, "profiles": map[string]any{"main": map[string]any{"provider": "test", "model": "shared"}}, "defaultProfile": "main"}}
-	if err := store.SaveWebConfig("", doc, ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := workspaceCoreConfig(store, ws, io.Discard); err == nil || !strings.Contains(err.Error(), "missing") {
@@ -229,7 +229,7 @@ func TestDraftModelSourceAndCompactionDefaults(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveWebConfig("", doc, ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	shared, err := localBase(store, ws, nil, true)

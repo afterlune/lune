@@ -1,4 +1,4 @@
-"""Run the Linux TUI with its real service and an offline Responses fixture."""
+"""Run the Linux TUI with its embedded runtime and an offline Responses fixture."""
 import base64
 import http.server
 import json
@@ -64,7 +64,7 @@ def result(request, number):
 
 
 def check_terminal_copy(binary, project, env):
-    # The service is headless. Only the attached client knows it is over SSH.
+    # Over SSH, OSC 52 must target the attached terminal.
     # Capture the OSC bytes in a private PTY, never the user's clipboard.
     master, slave = pty.openpty()
     marker = "Lune 剪贴板 123".encode()
@@ -145,116 +145,114 @@ def exercise(binary, root, server):
         tmux("send-keys", "-l", text)
         tmux("send-keys", "Enter")
 
-    with subprocess.Popen([binary, "__local-service"], cwd=project, env=env) as service:
+    try:
+        check_terminal_copy(binary, project, env)
+        tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "-p", "full-access")
+        visible("fixture")
+        title("Lune | workspace")
+        frames, clocks = set(), set()
+        send("verify first session")
         try:
-            wait(lambda: (settings / "local" / "service.sock").exists())
-            check_terminal_copy(binary, project, env)
-            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "-p", "full-access")
-            visible("fixture")
-            title("Lune | workspace")
-            frames, clocks = set(), set()
-            send("verify first session")
-            try:
-                wait(running_title)
-            finally:
-                Model.title_observed.set()
-            visible("1. Allow once")
-            title("⚿ Approve · verify first session | workspace")
-            if len(Model.requests) != 3:
-                raise RuntimeError("unexpected action before the terminal approval")
-            tmux("send-keys", "1")
-            visible("Select fixture color")
-            dbfile, = settings.glob("workspaces/*/lune-v8.db")
-            db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
-            try:
-                wait(lambda: db.execute("SELECT count(*) FROM queued_turn_inputs WHERE status='paused'").fetchone()[0] == 1)
-                if db.execute("SELECT count(*) FROM session_documents WHERE namespace='lune.command' AND json_extract(data,'$.info.status')='running'").fetchone()[0] != 1:
-                    raise RuntimeError("terminal did not survive the task pause")
-                paused, = db.execute("SELECT session_id FROM queued_turn_inputs WHERE status='paused'").fetchone()
-            finally:
-                db.close()
-            # Simulate closing the terminal window with no graceful TUI shutdown.
-            tmux("kill-session")
-            wait(lambda: not tmux("list-sessions", check=False))
-            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "--session", paused)
-            visible("Select fixture color")
-            title("? Input · verify first session | workspace")
-            tmux("send-keys", "Enter")
-            # The answer can stream before the turn settles. Commands sent
-            # while busy may be submitted as follow-up input instead.
-            visible(reply)
-            wait(lambda: "Esc interrupt" not in tmux("capture-pane", "-p"))
-            title("verify first session | workspace")
-            send("/title 终端测试")
-            title("终端测试 | workspace")
-            final = Model.requests[-1]
-            if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
-                raise RuntimeError("empty output was not preserved")
-            if result(final, 2)["command"] != {"status": "failed", "exit_code": 7}:
-                raise RuntimeError("nonzero exit was lost")
-            if "received:cobalt" not in result(final, 6)["output"]:
-                raise RuntimeError("input was not delivered to the approved terminal")
-            tmux("resize-window", "-x", "84", "-y", "24")
-            visible(reply)
-            send("/model alternate")
-            visible("Model · alternate")
-            send("/new")
-            wait(lambda: reply not in tmux("capture-pane", "-p"))
-            title("Lune | workspace")
-            visible("alternate")
-            send("verify second session")
-            visible(reply)
-            title("verify second session | workspace")
-            if len(Model.requests) != 9 or "verify first session" in json.dumps(Model.requests[-1]):
-                raise RuntimeError("incorrect request count or history leaked across sessions")
-            if [req["model"] for req in Model.requests] != ["fixture"] * 7 + ["alternate"] * 2:
-                raise RuntimeError("selected model did not carry over to the new session")
-            dbfile, = settings.glob("workspaces/*/lune-v8.db")
-            db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
-            try:
-                wait(lambda: db.execute("select count(distinct session_id) from turn_results where status='completed'").fetchone()[0] == 2)
-                session, execution = db.execute("select session_id,execution_id from task_changes where path='note.txt' and visible=1").fetchone()
-            finally:
-                db.close()
-            if note.read_bytes() != b"changed\r\n":
-                raise RuntimeError("edit did not preserve CRLF")
-            restore = [binary, "isolate", "restore", session, execution, "note.txt"]
-            master, slave = pty.openpty()
-            try:
-                os.write(master, b"yes\n")
-                subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, check=True, stdout=subprocess.PIPE)
-                if note.read_bytes() != b"previous\r\n":
-                    raise RuntimeError("did not restore the exact preimage")
-                # Even an external edit returning to the same bytes has a different revision.
-                note.write_bytes(b"changed\r\n")
-                os.write(master, b"yes\n")
-                repeated = subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, capture_output=True)
-                if not repeated.returncode or note.read_bytes() != b"changed\r\n":
-                    raise RuntimeError("restore overwrote an intervening change")
-            finally:
-                os.close(slave)
-                os.close(master)
-            send("/new")
-            title("Lune | workspace")
-            send("/recovery")
-            visible("Model recovery")
-            tmux("send-keys", "4")
-            visible("› 4. auto")
-            tmux("send-keys", "Enter")
-            visible("Recovery · auto")
-            send("recover interrupted stream")
-            visible("Retrying in")
-            if "uncommitted-draft" in tmux("capture-pane", "-p"):
-                raise RuntimeError("interrupted stream was not cleared")
-            visible(reply)
-            title("recover interrupted stream | workspace")
-            if len(Model.requests) != 11 or "uncommitted-draft" in json.dumps(Model.requests[-1]):
-                raise RuntimeError("retry reused a partial response or issued duplicate requests")
-            send("/exit")
-            wait(lambda: not tmux("list-sessions", check=False))
+            wait(running_title)
         finally:
-            tmux("kill-server", check=False)
-            service.terminate()
+            Model.title_observed.set()
+        visible("1. Allow once")
+        title("⚿ Approve · verify first session | workspace")
+        if len(Model.requests) != 3:
+            raise RuntimeError("unexpected action before the terminal approval")
+        tmux("send-keys", "1")
+        visible("Select fixture color")
+        dbfile, = settings.glob("workspaces/*/lune-v8.db")
+        db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
+        try:
+            wait(lambda: db.execute("SELECT count(*) FROM queued_turn_inputs WHERE status='paused'").fetchone()[0] == 1)
+            if db.execute("SELECT count(*) FROM session_documents WHERE namespace='lune.command' AND json_extract(data,'$.info.status')='running'").fetchone()[0] != 1:
+                raise RuntimeError("terminal did not survive the task pause")
+            paused, = db.execute("SELECT session_id FROM queued_turn_inputs WHERE status='paused'").fetchone()
+        finally:
+            db.close()
+        # Simulate closing the terminal window with no graceful TUI shutdown.
+        tmux("kill-session")
+        wait(lambda: not tmux("list-sessions", check=False))
+        tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "--session", paused)
+        visible("Select fixture color")
+        title("? Input · verify first session | workspace")
+        tmux("send-keys", "Enter")
+        # The answer can stream before the turn settles. Commands sent
+        # while busy may be submitted as follow-up input instead.
+        visible(reply)
+        wait(lambda: "Esc interrupt" not in tmux("capture-pane", "-p"))
+        title("verify first session | workspace")
+        send("/title 终端测试")
+        title("终端测试 | workspace")
+        final = Model.requests[-1]
+        if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
+            raise RuntimeError("empty output was not preserved")
+        if result(final, 2)["command"] != {"status": "failed", "exit_code": 7}:
+            raise RuntimeError("nonzero exit was lost")
+        if "received:cobalt" not in result(final, 6)["output"]:
+            raise RuntimeError("input was not delivered to the approved terminal")
+        tmux("resize-window", "-x", "84", "-y", "24")
+        visible(reply)
+        send("/model alternate")
+        visible("Model · alternate")
+        send("/new")
+        wait(lambda: reply not in tmux("capture-pane", "-p"))
+        title("Lune | workspace")
+        visible("alternate")
+        send("verify second session")
+        visible(reply)
+        title("verify second session | workspace")
+        if len(Model.requests) != 9 or "verify first session" in json.dumps(Model.requests[-1]):
+            raise RuntimeError("incorrect request count or history leaked across sessions")
+        if [req["model"] for req in Model.requests] != ["fixture"] * 7 + ["alternate"] * 2:
+            raise RuntimeError("selected model did not carry over to the new session")
+        dbfile, = settings.glob("workspaces/*/lune-v8.db")
+        db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
+        try:
+            wait(lambda: db.execute("select count(distinct session_id) from turn_results where status='completed'").fetchone()[0] == 2)
+            session, execution = db.execute("select session_id,execution_id from task_changes where path='note.txt' and visible=1").fetchone()
+        finally:
+            db.close()
+        if note.read_bytes() != b"changed\r\n":
+            raise RuntimeError("edit did not preserve CRLF")
+        restore = [binary, "isolate", "restore", session, execution, "note.txt"]
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b"yes\n")
+            subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, check=True, stdout=subprocess.PIPE)
+            if note.read_bytes() != b"previous\r\n":
+                raise RuntimeError("did not restore the exact preimage")
+            # Even an external edit returning to the same bytes has a different revision.
+            note.write_bytes(b"changed\r\n")
+            os.write(master, b"yes\n")
+            repeated = subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, capture_output=True)
+            if not repeated.returncode or note.read_bytes() != b"changed\r\n":
+                raise RuntimeError("restore overwrote an intervening change")
+        finally:
+            os.close(slave)
+            os.close(master)
+        send("/new")
+        title("Lune | workspace")
+        send("/recovery")
+        visible("Model recovery")
+        tmux("send-keys", "4")
+        visible("› 4. auto")
+        tmux("send-keys", "Enter")
+        visible("Recovery · auto")
+        send("recover interrupted stream")
+        visible("Retrying in")
+        if "uncommitted-draft" in tmux("capture-pane", "-p"):
+            raise RuntimeError("interrupted stream was not cleared")
+        visible(reply)
+        title("recover interrupted stream | workspace")
+        if len(Model.requests) != 11 or "uncommitted-draft" in json.dumps(Model.requests[-1]):
+            raise RuntimeError("retry reused a partial response or issued duplicate requests")
+        send("/exit")
+        wait(lambda: not tmux("list-sessions", check=False))
+    finally:
+        tmux("kill-server", check=False)
+
     print(json.dumps({"task": "tui", "requests": len(Model.requests), "verified": True}))
 
 

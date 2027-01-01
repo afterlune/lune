@@ -38,9 +38,6 @@ var runOneShot = RunOneShot
 
 // Run executes the application using os.Args[1:] and standard I/O streams.
 func Run() error {
-	if len(os.Args) == 2 && os.Args[1] == "__local-service" {
-		return ServeLocal()
-	}
 	return RunWithStreams(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
@@ -201,8 +198,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		}
 	}
 	isOneShot := effectivePrompt != ""
-	sharedTerminal := interactive && !flags.NoSandbox && input == os.Stdin && stdout == os.Stdout && useTUI(os.Stdin, os.Stdout)
-	if interactive && !sharedTerminal {
+	if interactive {
 		logPath, err := tuiAgentLogPath(workspace)
 		if err != nil {
 			return fmt.Errorf("resolve TUI log path: %w", err)
@@ -266,16 +262,13 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 				return errors.New("no model connection could be loaded; reopen lune and use /login")
 			}
 		}
-		if sharedTerminal {
-			return attachTerminal(workspace, flags, connectionNotice)
-		}
 		config, err = workspaceProjectCoreConfig(workspace, project, !isOneShot)
 		if err != nil {
 			return err
 		}
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 	}
-	config.DurableRecovery = flags.A2AListen != "" || interactive && !isOneShot
+	config.DurableRecovery = !isOneShot || flags.A2AListen != ""
 	client, err := startCore(userStore, config, findSandboxHelper(), flags.NoSandbox, stderr)
 	if err != nil {
 		return err
@@ -284,6 +277,9 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client.Core) }
 	}
 	defer func() {
+		if !isOneShot && flags.A2AListen == "" {
+			runErr = errors.Join(runErr, waitForOwnedWork(context.Background(), client))
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if flags.A2AListen != "" {
@@ -313,6 +309,9 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 	if isOneShot {
 		return runOneShot(client.Core, effectivePrompt, flags, stdout, stderr)
 	}
+	if err := client.RestorePendingWork(context.Background()); err != nil {
+		return err
+	}
 	if err := checkResumeTarget(context.Background(), client.Core, flags); err != nil {
 		return err
 	}
@@ -329,6 +328,11 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		go func() { defer close(done); result <- catalog.refresh(refreshCtx, client.Core) }()
 		defer func() { cancel(); <-done }()
 		connections.Refreshed = result
+		reader, restore, err := prepareTUIInput(input, stdout)
+		if err != nil {
+			return err
+		}
+		defer restore()
 		return tui.RunWithOptions(client.Core, tui.LaunchOptions{
 			MCP:                   client,
 			Commands:              client,
@@ -341,7 +345,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 			ModelProfile:          flags.ModelProfile,
 			PermissionMode:        flags.PermissionMode,
 			PlanMode:              flags.PlanMode,
-			Input:                 input,
+			Input:                 reader,
 			Output:                stdout,
 		})
 	}
@@ -485,19 +489,30 @@ func startCore(store *settings.Store, config core.Config, sandboxHelperPath stri
 		return nil, fmt.Errorf("initialize Lune: %w", err)
 	}
 	config.ProtocolAdapters = adapters
+	client, _, err := openRuntime(config, toolchainRoots, sandboxHelperPath, "", allowLocalCommand)
+	if err != nil {
+		return nil, err
+	}
+	enableCoreIntegrations(client, config, diagnostics)
+	return client, nil
+}
+
+// All local frontends install the same session leases and workspace coordinator.
+func openRuntime(config core.Config, toolchainRoots []string, sandboxHelperPath, engramPath string, allowLocalCommand bool) (*bootstrap.Runtime, *sqlite.Store, error) {
+	var err error
 	var sqlStore *sqlite.Store
 	if config.SessionStore == nil {
 		stateDir := config.StateDir
 		if stateDir == "" && config.Workspace != "" {
 			stateDir, err = workspacefs.StateDir(config.Workspace)
 			if err != nil {
-				return nil, fmt.Errorf("resolve workspace state directory: %w", err)
+				return nil, nil, fmt.Errorf("resolve workspace state directory: %w", err)
 			}
 		}
 		if stateDir != "" {
 			sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: config.ExclusiveState})
 			if err != nil {
-				return nil, fmt.Errorf("initialize Lune storage: %w", err)
+				return nil, nil, fmt.Errorf("initialize Lune storage: %w", err)
 			}
 			config.StateDir = sqlStore.StateDir()
 			config.SessionStore = sqlStore.Session()
@@ -521,16 +536,16 @@ func startCore(store *settings.Store, config core.Config, sandboxHelperPath stri
 		Config:                config,
 		CommandToolchainPaths: toolchainRoots,
 		SandboxHelperPath:     sandboxHelperPath,
+		EngramPath:            engramPath,
 		AllowLocalCommand:     allowLocalCommand,
 	})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
 		}
-		return nil, fmt.Errorf("initialize Lune: %w", err)
+		return nil, nil, fmt.Errorf("initialize Lune: %w", err)
 	}
-	enableCoreIntegrations(client, config, diagnostics)
-	return client, nil
+	return client, sqlStore, nil
 }
 
 func workspaceCoreConfig(store *settings.Store, workspace string, diagnostics io.Writer) (core.Config, error) {

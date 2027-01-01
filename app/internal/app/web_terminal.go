@@ -54,7 +54,7 @@ func parseTerminalDimension(raw string, fallback uint16) uint16 {
 	return uint16(v)
 }
 
-func (s *webWorkspaces) trackTerminal(sess ptyterm.Session, workspaceID string, add bool) bool {
+func (s *workspaceHost) trackTerminal(sess ptyterm.Session, workspaceID string, add bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.activeTerminals == nil {
@@ -75,7 +75,7 @@ func (s *webWorkspaces) trackTerminal(sess ptyterm.Session, workspaceID string, 
 	return true
 }
 
-func (s *webWorkspaces) closeAllTerminals() {
+func (s *workspaceHost) closeAllTerminals() {
 	s.mu.Lock()
 	list := make([]ptyterm.Session, 0, len(s.activeTerminals))
 	for sess := range s.activeTerminals {
@@ -88,7 +88,7 @@ func (s *webWorkspaces) closeAllTerminals() {
 	}
 }
 
-func (s *webWorkspaces) closeWorkspaceTerminals(workspaceID string) {
+func (s *workspaceHost) closeWorkspaceTerminals(workspaceID string) {
 	s.mu.Lock()
 	var sessions []ptyterm.Session
 	for sess, owner := range s.activeTerminals {
@@ -103,7 +103,7 @@ func (s *webWorkspaces) closeWorkspaceTerminals(workspaceID string) {
 	}
 }
 
-func (s *webWorkspaces) serveTerminal(w http.ResponseWriter, r *http.Request, workspaceID string) {
+func (s *workspaceHost) serveTerminal(w http.ResponseWriter, r *http.Request, workspaceID string) {
 	if !authorizeTerminalRequest(r, s.token) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

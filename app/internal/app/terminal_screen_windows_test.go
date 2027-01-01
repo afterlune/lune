@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"golang.org/x/sys/windows"
@@ -64,13 +63,6 @@ func TestSharedTerminalRedraw(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "demo.txt"), []byte("demo\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := settings.OpenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	_, waitForService := startTestLocalService(t, store, 2*time.Second)
-	defer waitForService()
 	defer reply()
 
 	const cols, rows = 296, 32

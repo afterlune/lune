@@ -47,6 +47,10 @@ func (c *Core) RecoverySource(settings SessionSettings) string {
 func (c *Core) cancelRecoveryTimer(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cancelRecoveryTimerLocked(id)
+}
+
+func (c *Core) cancelRecoveryTimerLocked(id string) {
 	if timer := c.retries[id]; timer != nil {
 		timer.Stop()
 		delete(c.retries, id)
@@ -206,6 +210,9 @@ func (c *Core) RestorePendingWork(ctx context.Context) error {
 			continue
 		}
 		h, err := c.OpenSessionRuntime(ctx, row.SessionID)
+		if errors.Is(err, ErrSessionInUse) {
+			continue
+		}
 		if err != nil {
 			failures = append(failures, err)
 			continue

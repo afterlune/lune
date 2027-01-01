@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -26,6 +27,26 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 		return fmt.Errorf("save question draft before switching sessions: %w", err)
 	}
 	rt, err := m.client.OpenSessionRuntime(ctx, sessionID)
+	if errors.Is(err, core.ErrSessionInUse) {
+		snapshot, err := m.client.CommittedView(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if m.run.runtimeCancel != nil {
+			m.run.runtimeCancel()
+		}
+		if m.runtime != nil {
+			if err := m.runtime.Close(ctx); err != nil {
+				return err
+			}
+		}
+		m.replaceSessionBinding()
+		m.resetSessionState()
+		m.runtime = nil
+		m.sessionID = sessionID
+		m.showCommitted(snapshot)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -370,4 +391,13 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 	} else {
 		m.activeToolRecovery = nil
 	}
+}
+
+func (m *tuiModel) showCommitted(v core.SessionView) {
+	m.occupied = true
+	m.loadTimeline(v.Session, v.Entries)
+	m.input.composer.SetValue("")
+	m.input.composer.Placeholder = "Read only · R retry · Ctrl+N new · Q quit"
+	m.addSystemEntry("Session in use by another process. Showing committed history only.")
+	m.updateLayout()
 }

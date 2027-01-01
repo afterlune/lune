@@ -319,6 +319,9 @@ func (m *tuiModel) switchToSession(targetID string) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 		return m, nil
 	}
+	if m.occupied {
+		return m, nil
+	}
 	m.addSystemEntry("Resumed session: " + targetID)
 	return m, m.subscribeRuntimeEvents()
 }

@@ -51,6 +51,7 @@ func fingerprintTimeline(v core.SessionView) (timelineBase, error) {
 func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 	var p struct {
 		SessionID      string `json:"sessionId"`
+		CommittedOnly  bool   `json:"committedOnly"`
 		SubscriptionID string `json:"subscriptionId"`
 		BaseRevision   string `json:"baseRevision"`
 		Offset         int    `json:"offset"`
@@ -59,7 +60,7 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 	if err := c.readParams(raw, &p); err != nil {
 		return nil, err
 	}
-	if p.Offset < 0 || (p.Offset > 0) != (p.Revision != "") || p.BaseRevision != "" && (p.SubscriptionID == "" || p.Offset != 0) {
+	if p.CommittedOnly && p.SubscriptionID != "" || p.Offset < 0 || (p.Offset > 0) != (p.Revision != "") || p.BaseRevision != "" && (p.SubscriptionID == "" || p.Offset != 0) {
 		return nil, &rpcError{Code: -32602, Message: "invalid session view offset or revision"}
 	}
 	var sub *subscription
@@ -79,7 +80,13 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 		if known != base.revision && base.revision != "" {
 			known = ""
 		}
-		v, err := runtime.TimelineSince(c.ctx, known, p.Offset)
+		var v core.SessionView
+		var err error
+		if p.CommittedOnly {
+			v, err = c.server.core.CommittedView(c.ctx, p.SessionID)
+		} else {
+			v, err = runtime.TimelineSince(c.ctx, known, p.Offset)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +112,9 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 			page.LastResult = v.LastResult
 			page.CompletedSourceID = v.CompletedSourceID()
 			page.Pending = c.server.enrichPendingRequests(c.ctx, p.SessionID, v.Pending)
-			page.Goal, err = c.server.goals.GetGoal(c.ctx, p.SessionID)
+			if !p.CommittedOnly {
+				page.Goal, err = c.server.goals.GetGoal(c.ctx, p.SessionID)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -122,6 +131,10 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 			c.mu.Unlock()
 		}
 		return page, nil
+	}
+	if p.CommittedOnly {
+		result, err := read(nil)
+		return result, applicationError(err)
 	}
 	if sub != nil {
 		result, err := read(sub.runtime)

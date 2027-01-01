@@ -37,7 +37,7 @@ func (m *generationMeter) observe(now time.Time, event model.ModelStreamEvent) {
 }
 
 func (m *generationMeter) timing(start, end time.Time, response *model.ModelResponse) modelruntime.UsageTiming {
-	t := modelruntime.UsageTiming{RequestDuration: max(0, end.Sub(start))}
+	t := modelruntime.UsageTiming{StartedAt: start, RequestDuration: max(0, end.Sub(start))}
 	if !m.seen {
 		return t
 	}

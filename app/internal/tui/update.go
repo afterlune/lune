@@ -39,6 +39,37 @@ type clearCopyFeedbackMsg struct {
 
 // Update handles all incoming Bubble Tea messages and key events.
 func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
+	if m.occupied {
+		// No input, async action or prompt may turn a snapshot into a submission.
+		switch event := msg.(type) {
+		case tea.KeyPressMsg:
+			switch event.String() {
+			case "q", "esc", "ctrl+c":
+				return m, tea.Quit
+			case "ctrl+n":
+				return m.startDraftSession()
+			case "r", "enter":
+				return m.switchToSession(m.sessionID)
+			case "up", "k":
+				m.viewport.ScrollUp(1)
+			case "down", "j":
+				m.viewport.ScrollDown(1)
+			case "pgup":
+				m.viewport.ScrollUp(max(1, m.viewport.Height()-1))
+			case "pgdown":
+				m.viewport.ScrollDown(max(1, m.viewport.Height()-1))
+			case "home":
+				m.viewport.GotoTop()
+			case "end":
+				m.viewport.GotoBottom()
+			}
+			m.afterScroll()
+			return m, nil
+		case tea.MouseWheelMsg, tea.WindowSizeMsg, tea.BackgroundColorMsg:
+		default:
+			return m, nil
+		}
+	}
 	if handled, command := m.updateModelConnections(msg); handled {
 		return m, command
 	}

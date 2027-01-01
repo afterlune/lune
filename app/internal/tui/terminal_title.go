@@ -41,15 +41,13 @@ type terminalTitleManager struct {
 	timer   *time.Timer
 }
 
-func prepareTerminalOutput(output io.Writer, attached bool) (io.Writer, *terminalTitleManager) {
+func prepareTerminalOutput(output io.Writer) (io.Writer, *terminalTitleManager) {
 	file, ok := output.(term.File)
 	if ok && term.IsTerminal(file.Fd()) {
 		output = &synchronizedTerminalFile{File: file}
-	} else if !attached {
+	} else {
 		return output, nil
 	}
-	// An attached client owns the TTY. Its service stream already serializes
-	// writes and forwards terminal controls alongside rendered frames.
 	return output, &terminalTitleManager{output: output}
 }
 

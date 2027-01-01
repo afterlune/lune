@@ -44,13 +44,6 @@ func writeClipboardWith(native func(string) error, out io.Writer, remote bool, t
 }
 
 // A shared TUI may only forward text to the client that selected it.
-func clipboardWriter(out io.Writer, forward func(string) error) func(string) (bool, error) {
-	if forward != nil {
-		return func(text string) (bool, error) { return true, forward(text) }
-	}
-	return func(text string) (bool, error) { return WriteClipboard(out, text) }
-}
-
 func (m *tuiModel) copyTextToClipboard(text string) tea.Cmd {
 	return m.copyTextToClipboardAs(text, func(count int) string { return fmt.Sprintf("Copied %d chars to host clipboard", count) })
 }

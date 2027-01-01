@@ -2,16 +2,6 @@
 
 package app
 
-import (
-	"os"
+import "io"
 
-	"github.com/muesli/cancelreader"
-)
-
-func newTerminalReader() (cancelreader.CancelReader, error) {
-	return cancelreader.NewReader(os.Stdin)
-}
-
-func prepareTerminalOutput(*os.File) (func(), error) {
-	return func() {}, nil
-}
+func prepareTUIInput(in io.Reader, _ io.Writer) (io.Reader, func(), error) { return in, func() {}, nil }

@@ -28,6 +28,7 @@ const (
 )
 
 type tuiModel struct {
+	occupied         bool
 	pendingDir       string
 	analysisReturn   *analysisReturn
 	launchLimit      core.PermissionMode
@@ -398,6 +399,8 @@ func (m *tuiModel) refreshMainContextWindow() {
 
 // resetSessionState clears data that belongs to the previous session before a new snapshot is applied.
 func (m *tuiModel) resetSessionState() {
+	m.occupied = false
+	m.input.composer.Placeholder = ""
 	m.rewindPreview = rewind.Preview{}
 	m.input.composer.Placeholder = ""
 	m.recoveryMode = ""

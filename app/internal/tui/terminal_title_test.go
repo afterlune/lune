@@ -63,32 +63,12 @@ func TestSanitizeTerminalTitle(t *testing.T) {
 
 func TestPrepareTerminalOutputSkipsNonTerminalWriters(t *testing.T) {
 	output := &bytes.Buffer{}
-	prepared, manager := prepareTerminalOutput(output, false)
+	prepared, manager := prepareTerminalOutput(output)
 	if manager != nil {
 		t.Fatal("non-terminal writer received a terminal title manager")
 	}
 	if prepared != output {
 		t.Fatal("non-terminal output writer was unexpectedly wrapped")
-	}
-}
-
-func TestAttachedTerminalForwardsTitleAndBell(t *testing.T) {
-	var output bytes.Buffer
-	prepared, manager := prepareTerminalOutput(&output, true)
-	if err := manager.Set(terminalTitle{label: "项目\n测试"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepared.Write([]byte("frame")); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.Notify(); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.Clear(); err != nil {
-		t.Fatal(err)
-	}
-	if got := output.String(); got != "\x1b]0;项目 测试\x07frame\a\x1b]0;\x07" {
-		t.Fatalf("unexpected terminal stream: %q", got)
 	}
 }
 

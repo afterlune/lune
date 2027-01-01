@@ -19,7 +19,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/windows"
 )
@@ -258,14 +257,6 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	defer srv.Close()
 	ws := createMockWorkspaceWithServer(t, srv.URL)
 
-	store, err := settings.OpenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	_, waitForService := startTestLocalService(t, store, 2*time.Second)
-	defer waitForService()
-
 	runTUIConsole(t, exePath, ws, windows.Coord{X: 120, Y: 36}, func(inFile *os.File, output *safeBuffer, _ windows.Handle) {
 		// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
 		waitForOutputSubstring(t, output, "›", 8*time.Second)
@@ -307,7 +298,7 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	})
 }
 
-func runTUIConsole(t *testing.T, exePath, ws string, size windows.Coord, interact func(*os.File, *safeBuffer, windows.Handle)) {
+func runTUIConsole(t *testing.T, exePath, ws string, size windows.Coord, interact func(*os.File, *safeBuffer, windows.Handle), args ...string) {
 	t.Helper()
 	// Create pipes for Windows PseudoConsole (ConPTY)
 	var ptyInRead, ptyInWrite windows.Handle
@@ -363,7 +354,7 @@ func runTUIConsole(t *testing.T, exePath, ws string, size windows.Coord, interac
 	siEx.StartupInfo.Flags = windows.STARTF_USESTDHANDLES
 	siEx.ProcThreadAttributeList = attrList.List()
 
-	cmdLineStr := fmt.Sprintf(`"%s" --tui -C "%s"`, exePath, ws)
+	cmdLineStr := windows.ComposeCommandLine(append([]string{exePath, "--tui", "-C", ws}, args...))
 	cmdLine, err := windows.UTF16PtrFromString(cmdLineStr)
 	if err != nil {
 		t.Fatalf("UTF16PtrFromString: %v", err)
@@ -425,5 +416,49 @@ func runTUIConsole(t *testing.T, exePath, ws string, size windows.Coord, interac
 	}
 	if exitCode != 0 {
 		t.Errorf("expected lune.exe exit code 0, got %d", exitCode)
+	}
+}
+
+func TestOccupiedSessionIsReadOnlyInBothTerminals(t *testing.T) {
+	exe := buildLuneExeForTest(t)
+	ws := createMockWorkspaceWithServer(t, "http://127.0.0.1:1")
+	owner, err := newCoreWithDiagnostics(ws, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	defer owner.Close(ctx)
+	saved, err := owner.CreateSession(ctx, json.RawMessage(`[{"type":"message","role":"user","content":"committed marker"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := owner.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	cmd := exec.CommandContext(ctx, exe, "--cli", "-C", ws, "--session", saved.ID)
+	cmd.Stdin = strings.NewReader("do not submit\n")
+	data, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(data, []byte("Read-only")) || !bytes.Contains(data, []byte("committed marker")) {
+		t.Fatalf("expected occupied CLI transcript, got %v: %.250s", err, data)
+	}
+	runTUIConsole(t, exe, ws, windows.Coord{X: 120, Y: 36}, func(in *os.File, out *safeBuffer, _ windows.Handle) {
+		waitForOutputSubstring(t, out, "committed marker", 7*time.Second)
+		waitForOutputSubstring(t, out, "Session in use", 5*time.Second)
+		_, _ = in.WriteString("xyz")
+		if err := rt.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = in.WriteString("r")
+		waitForOutputSubstring(t, out, "Resumed session", 5*time.Second)
+	}, "--session", saved.ID)
+	after, err := owner.GetSession(ctx, saved.ID)
+	if err != nil || !bytes.Equal(after.History, saved.History) {
+		t.Fatal("inspection modified history", err)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("USERPROFILE"), ".lune", "local")); !os.IsNotExist(err) {
+		t.Fatal("created a local service endpoint")
 	}
 }

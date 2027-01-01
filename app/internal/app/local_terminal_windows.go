@@ -2,34 +2,47 @@ package app
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/term"
 	xwindows "github.com/charmbracelet/x/windows"
 	"golang.org/x/sys/windows"
 )
 
-// Bubble Tea renders into the service pipe, so it cannot set the mode on
-// the actual console. Its incremental cursor moves require LF to preserve X.
-func prepareTerminalOutput(out *os.File) (func(), error) {
-	h := windows.Handle(out.Fd())
-	var saved uint32
-	if err := windows.GetConsoleMode(h, &saved); err != nil {
-		return nil, fmt.Errorf("read terminal output mode: %w", err)
+// Bubble Tea configures the real output file. Read committed input as
+// UTF-16 console events regardless of the active Windows code page.
+func prepareTUIInput(in io.Reader, out io.Writer) (io.Reader, func(), error) {
+	if in != os.Stdin || out != os.Stdout || !useTUI(os.Stdin, os.Stdout) {
+		return in, func() {}, nil
 	}
-	mode := saved | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
-	if err := windows.SetConsoleMode(h, mode); err != nil {
-		return nil, fmt.Errorf("set terminal output mode: %w", err)
+	state, err := term.MakeRaw(os.Stdin.Fd())
+	if err != nil {
+		return nil, nil, err
 	}
-	return func() { _ = windows.SetConsoleMode(h, saved) }, nil
+	var mode uint32
+	handle := windows.Handle(os.Stdin.Fd())
+	if err = windows.GetConsoleMode(handle, &mode); err == nil {
+		err = windows.SetConsoleMode(handle, mode|windows.ENABLE_WINDOW_INPUT)
+	}
+	if err != nil {
+		_ = term.Restore(os.Stdin.Fd(), state)
+		return nil, nil, err
+	}
+	reader, err := newTerminalReader()
+	if err != nil {
+		_ = term.Restore(os.Stdin.Fd(), state)
+		return nil, nil, err
+	}
+	return reader, func() { reader.Cancel(); reader.Close(); _ = term.Restore(os.Stdin.Fd(), state) }, nil
 }
 
 // MakeRaw enables VT input. ReadConsoleInputW preserves the UTF-16 units of
 // both committed IME text and VT sequences, independent of the console code page.
 type consoleInput struct {
+	resize      func(int, int)
 	stdin, stop windows.Handle
 	buf         bytes.Buffer
 	high        rune
@@ -46,6 +59,7 @@ func newTerminalReader() (*consoleInput, error) {
 func (r *consoleInput) Cancel() bool { return windows.SetEvent(r.stop) == nil }
 func (r *consoleInput) Close() error { return windows.CloseHandle(r.stop) }
 
+func (r *consoleInput) OnResize(fn func(int, int)) { r.resize = fn }
 func (r *consoleInput) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -65,6 +79,12 @@ func (r *consoleInput) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		for _, record := range records[:n] {
+			if record.EventType == xwindows.WINDOW_BUFFER_SIZE_EVENT && r.resize != nil {
+				size := record.WindowBufferSizeEvent().Size
+				if size.X > 0 && size.Y > 0 {
+					r.resize(int(size.X), int(size.Y))
+				}
+			}
 			if record.EventType == xwindows.KEY_EVENT {
 				r.key(record.KeyEvent())
 			}

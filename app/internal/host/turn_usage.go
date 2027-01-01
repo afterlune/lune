@@ -99,7 +99,7 @@ func (r *usageTrackingRequester) invoke(ctx context.Context, request model.Model
 	if err == nil && reservation.OutputWasLimited && responseIncompleteForOutputLimit(response) {
 		err = modelruntime.ErrTokenBudgetExceeded
 	}
-	timing := modelruntime.UsageTiming{RequestDuration: max(0, finished.Sub(started))}
+	timing := modelruntime.UsageTiming{StartedAt: started, RequestDuration: max(0, finished.Sub(started))}
 	if meter != nil {
 		timing = meter.timing(started, finished, response)
 		if err != nil {

@@ -10,15 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/internal/modelauth"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
+
 	"runtime"
 	"strings"
 	"sync"
@@ -39,8 +39,7 @@ type localWebHandler struct {
 	paired     bool
 	mu         sync.Mutex
 	assets     http.Handler
-	workspaces *webWorkspaces
-	proxy      http.Handler
+	workspaces *workspaceHost
 }
 
 func (h *localWebHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -101,22 +100,6 @@ func (h *localWebHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/_lune/auth" {
 			h.verifyAuth(w, r)
-			return
-		}
-		if h.proxy != nil && r.URL.Path != "/_lune/pair" {
-			authorized := subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) == 1
-			if r.URL.Path == "/v1/runtime" || strings.HasPrefix(r.URL.Path, "/v1/workspaces/") {
-				prefix := "lune-core-auth."
-				if strings.HasSuffix(r.URL.Path, "/terminal") {
-					prefix = terminalAuthPrefix
-				}
-				authorized = authorizeSocketRequest(r, h.token, prefix)
-			}
-			if !authorized {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			h.proxy.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == "/v1/runtime" {
@@ -205,53 +188,23 @@ func runWeb(args []string, stdout, stderr io.Writer) (runErr error) {
 		token = rand.Text()
 	}
 
-	var workspaces *webWorkspaces
-	var proxy http.Handler
+	store, err := settings.OpenUser()
+	if err != nil {
+		return fmt.Errorf("open settings database: %w", err)
+	}
+	defer func() { runErr = errors.Join(runErr, store.Close()) }()
+	workspaces := &workspaceHost{token: token, diagnostics: stderr, store: store, sharedState: options.sharedState || !useTLS}
 	if !useTLS && !options.sharedState {
-		path := options.workspace
-		if path != "" {
-			path, err = filepath.Abs(path)
-			if err != nil {
-				return err
-			}
-		}
-		raw, _ := json.Marshal(localSession{Workspace: path})
-		lease, err := localPost("local/web", raw, false)
-		if err != nil {
-			return err
-		}
-		defer lease.Close()
-		transport, err := newLocalTransport()
-		if err != nil {
-			return err
-		}
-		proxy = &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.Host = r.In.Host
-		}}
-	} else {
-		store, err := settings.OpenUser()
-		if err != nil {
-			return fmt.Errorf("open settings database: %w", err)
-		}
-		defer func() {
-			runErr = errors.Join(runErr, store.Close())
-		}()
-
-		workspaces = &webWorkspaces{
-			token:       token,
-			diagnostics: stderr,
-			store:       store,
-			sharedState: options.sharedState,
-		}
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			runErr = errors.Join(runErr, workspaces.shutdown(ctx))
-		}()
-
-		if err := workspaces.restore(options.workspace, stderr); err != nil {
-			return err
-		}
+		workspaces.accounts = modelauth.New(store)
+		workspaces.terminalPreferences = true
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		runErr = errors.Join(runErr, workspaces.shutdown(ctx))
+	}()
+	if err := workspaces.restore(options.workspace, stderr); err != nil {
+		return err
 	}
 	assets, err := fs.Sub(webAssets, "webdist")
 	if err != nil {
@@ -270,7 +223,6 @@ func runWeb(args []string, stdout, stderr io.Writer) (runErr error) {
 		code:       rand.Text(),
 		assets:     http.FileServerFS(assets),
 		workspaces: workspaces,
-		proxy:      proxy,
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

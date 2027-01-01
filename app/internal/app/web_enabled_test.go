@@ -23,7 +23,7 @@ func TestLocalWebAdmission(t *testing.T) {
 	handler := &localWebHandler{
 		host: "127.0.0.1:18000", code: "pair-code", token: "runtime-token",
 		assets:     http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }),
-		workspaces: &webWorkspaces{token: "runtime-token"},
+		workspaces: &workspaceHost{token: "runtime-token"},
 	}
 	for _, tc := range []struct {
 		name, host, origin, address, path string
@@ -73,7 +73,7 @@ func (s *workspaceTerminalStub) Close() error                 { s.closed = true;
 func TestClosingWorkspaceOnlyClosesItsTerminals(t *testing.T) {
 	first := &workspaceTerminalStub{}
 	second := &workspaceTerminalStub{}
-	workspaces := &webWorkspaces{
+	workspaces := &workspaceHost{
 		entries: map[string]*webWorkspaceEntry{
 			"first":  {workspace: webWorkspace{ID: "first"}},
 			"second": {workspace: webWorkspace{ID: "second"}},
@@ -100,7 +100,7 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 	defer store.Close()
 
 	workspaceDir := t.TempDir()
-	ws := &webWorkspaces{token: "lan-secret", store: store, pendingInitial: workspaceDir, needsSetup: true}
+	ws := &workspaceHost{token: "lan-secret", store: store, pendingInitial: workspaceDir, needsSetup: true}
 	handler := &localWebHandler{
 		host: "10.0.0.5:5173", useTLS: true, token: "lan-secret",
 		assets:     http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }),
@@ -160,7 +160,8 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 
 	// Saving config stores provider & API key in settings.db without creating config.json.
 	saveRes := post("/_lune/config/save", map[string]any{
-		"scope": "",
+		"revision": testConfigRevision(t, store, ""),
+		"scope":    "",
 		"document": map[string]any{
 			"models": map[string]any{
 				"providers": map[string]any{
@@ -236,6 +237,7 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 	configView.Document["runtime"] = map[string]any{"maxParallelAgents": 6}
 	configView.Document["extensions"] = map[string]any{"subagent": map[string]any{"maxChildrenPerAgent": 3, "maxDepth": 2}}
 	runtimeSave := post("/_lune/config/save", map[string]any{
+		"revision": testConfigRevision(t, store, ""),
 		"scope":    "",
 		"document": configView.Document,
 	}, "Bearer lan-secret", "https://10.0.0.5:5173")
@@ -318,6 +320,7 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 	// A save that removes the required model config restores the previous Core
 	// and reports that the newly saved configuration could not be applied.
 	setupSave := post("/_lune/config/save", map[string]any{
+		"revision": testConfigRevision(t, store, ""),
 		"scope":    "",
 		"document": map[string]any{"runtime": map[string]any{"maxParallelAgents": 2}},
 	}, "Bearer lan-secret", "https://10.0.0.5:5173")
@@ -347,7 +350,8 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 	}
 	ws.newCore = nil
 	repaired := post("/_lune/config/save", map[string]any{
-		"scope": "",
+		"revision": testConfigRevision(t, store, ""),
+		"scope":    "",
 		"document": map[string]any{
 			"models": map[string]any{
 				"providers": map[string]any{
@@ -383,7 +387,7 @@ func TestCloseRecoveryWorkspaceMarksItClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	workspaces := &webWorkspaces{store: store}
+	workspaces := &workspaceHost{store: store}
 	workspaces.recordRecovery(record.ID, record.Path, errors.New("test reopen failure"))
 	if err := workspaces.closeWorkspace(record.ID); err != nil {
 		t.Fatalf("close recovery workspace: %v", err)
@@ -410,7 +414,7 @@ func TestWebWorkspacePersistenceAndSessionSync(t *testing.T) {
 	}
 	defer store.Close()
 
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"deepseek": map[string]any{"protocol": "responses", "baseURL": "https://api.deepseek.com", "apiKey": "sk-test"},
@@ -428,7 +432,7 @@ func TestWebWorkspacePersistenceAndSessionSync(t *testing.T) {
 	wsA := t.TempDir()
 	wsB := t.TempDir()
 
-	ws := &webWorkspaces{token: "lan-secret", store: store}
+	ws := &workspaceHost{token: "lan-secret", store: store}
 	handler := &localWebHandler{
 		host: "10.0.0.5:5173", useTLS: true, token: "lan-secret",
 		assets:     http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }),
@@ -529,12 +533,12 @@ func TestWebWorkspacePersistenceAndSessionSync(t *testing.T) {
 		t.Fatalf("reselect workspace B = %d %s", res.Code, res.Body.String())
 	}
 
-	// Shutdown and restore into a brand new webWorkspaces manager using the same SQLite store.
+	// Shutdown and restore into a brand new workspaceHost manager using the same SQLite store.
 	if err := ws.shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	wsRestarted := &webWorkspaces{token: "lan-secret", store: store}
+	wsRestarted := &workspaceHost{token: "lan-secret", store: store}
 	savedOpen, err := store.ListWorkspaces(true)
 	if err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,7 +15,6 @@ import (
 	"github.com/afterlune/lune/app/extensions/workflow/analysis"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
-	"github.com/charmbracelet/colorprofile"
 )
 
 // MCPController exposes externalized MCP management to the TUI.
@@ -35,12 +35,6 @@ type CommandController interface {
 
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
-	// CopyToClient forwards user-selected text to the attached terminal client.
-	CopyToClient          func(string) error
-	TerminalContext       context.Context
-	Size                  tea.WindowSizeMsg
-	Resizes               <-chan tea.WindowSizeMsg
-	ColorProfile          colorprofile.Profile
 	MCP                   MCPController
 	Commands              CommandController
 	Toolchains            settings.ToolchainController
@@ -121,11 +115,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 			return fmt.Errorf("unknown model profile %q", opts.ModelProfile)
 		}
 		opts.ModelProfile = option.Profile
-		if sessionID != "" {
-			if _, err := settings.ApplyModelProfile(ctx, client, sessionID, opts.ModelProfile); err != nil {
-				return fmt.Errorf("set model profile: %w", err)
-			}
-		}
 	}
 
 	// Keep launch overrides local to the initially opened session.
@@ -138,10 +127,16 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	var runtime *core.SessionRuntime
 	if sessionID != "" {
 		opened, err := client.OpenSessionRuntime(ctx, sessionID)
-		if err != nil {
+		if err != nil && !errors.Is(err, core.ErrSessionInUse) {
 			return fmt.Errorf("open session runtime: %w", err)
 		}
 		runtime = opened
+		if runtime != nil && opts.ModelProfile != "" {
+			if _, err := settings.ApplyModelProfile(ctx, client, sessionID, opts.ModelProfile); err != nil {
+				_ = runtime.Close(ctx)
+				return fmt.Errorf("set model profile: %w", err)
+			}
+		}
 	}
 
 	// Initialize model
@@ -153,9 +148,17 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	if out == nil {
 		out = os.Stdout
 	}
-	out, terminalTitle := prepareTerminalOutput(out, opts.TerminalContext != nil)
+	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	if sessionID != "" && runtime == nil {
+		snapshot, err := client.CommittedView(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		model.showCommitted(snapshot)
+		pending = nil
+	}
 	model.pendingDir = pendingDir
 	model.launchLimit = opts.PermissionMode
 	model.sandboxDisabled = opts.NoSandbox
@@ -175,7 +178,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	if terminalTitle != nil {
 		terminalOutput = out
 	}
-	model.input.clipboardWriter = clipboardWriter(terminalOutput, opts.CopyToClient)
+	model.input.clipboardWriter = func(text string) (bool, error) { return WriteClipboard(terminalOutput, text) }
 	model.modelConnections = opts.ModelConnections
 	defer func() {
 		if model.connectionScreen != nil {
@@ -251,28 +254,11 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		// the renderer only repaints the cells that changed.
 		tea.WithFPS(120),
 	}
-	if opts.TerminalContext != nil {
-		options = append(options, tea.WithContext(opts.TerminalContext), tea.WithoutSignalHandler(), tea.WithWindowSize(opts.Size.Width, opts.Size.Height), tea.WithColorProfile(opts.ColorProfile))
-	}
 	program := tea.NewProgram(model, options...)
-	if opts.Resizes != nil {
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			for {
-				select {
-				case <-done:
-					return
-				case size, ok := <-opts.Resizes:
-					if !ok {
-						return
-					}
-					program.Send(size)
-				}
-			}
-		}()
+	// Windows console records carry resize events alongside UTF-16 input.
+	if console, ok := in.(interface{ OnResize(func(int, int)) }); ok {
+		console.OnResize(func(width, height int) { program.Send(tea.WindowSizeMsg{Width: width, Height: height}) })
 	}
-
 	if _, err := program.Run(); err != nil {
 		return fmt.Errorf("run TUI: %w", err)
 	}

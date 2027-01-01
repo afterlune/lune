@@ -46,6 +46,7 @@ type scope struct {
 	closed map[string]bool
 }
 type job struct {
+	detach          bool
 	ctx             context.Context
 	mu              sync.Mutex
 	record          Record
@@ -220,6 +221,36 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(Record) bool) e
 		m.mu.Unlock()
 	}
 	return nil
+}
+
+// Drain waits for managed background work after the last frontend has
+// detached. A supervised foreground terminal at this point belongs to a
+// paused turn. Leave its worker and receipt available for a later resume.
+func (m *Manager) Drain(ctx context.Context) error {
+	for {
+		if err := m.Flush(ctx); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		var done <-chan struct{}
+		for _, j := range m.jobs {
+			j.mu.Lock()
+			if j.record.Supervised && !j.record.Info.Background && j.record.Request.Terminal != nil && j.ctx.Err() == nil {
+				j.detach = true
+			}
+			done = j.done
+			j.mu.Unlock()
+		}
+		m.mu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
 }
 
 // Flush retries failed terminal writes without stopping a live command.

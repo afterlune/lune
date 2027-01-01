@@ -61,6 +61,11 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
+		// A failed drain cannot service the alarm that woke it. Keep the
+		// checkpoint for the next owner without pinning a detached host.
+		if !owned || drainErr != nil {
+			c.cancelRecoveryTimerLocked(sessionID)
+		}
 		owner.draining = false
 		closed := c.closed || c.closing
 		c.mu.Unlock()

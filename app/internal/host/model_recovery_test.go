@@ -238,9 +238,12 @@ func TestAutomaticModelRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := c.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{sub.ExecutionID, next.ExecutionID} {
-		res, err := rt.WaitTurn(ctx, id)
-		if err != nil || res.Status != TaskCompleted {
+		res, ok, err := rt.GetTurnResult(ctx, id)
+		if err != nil || !ok || res.Status != TaskCompleted {
 			t.Fatalf("turn %s %+v %v", id, res, err)
 		}
 	}
@@ -336,6 +339,11 @@ func TestPauseAutomaticRetry(t *testing.T) {
 	}
 	if _, _, err = c.recoverSession(ctx, s.ID, recoveryOptions{automatic: true}); err == nil {
 		t.Fatal("stale wakeup")
+	}
+	idleCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := c.WaitForIdle(idleCtx); err != nil {
+		t.Fatalf("manual pause should let host exit: %v", err)
 	}
 	v, err := rt.ControlView(ctx)
 	if err != nil || v.State.Task.Retrying || len(v.Pending) != 1 || v.Pending[0].ModelRecovery.Failure.Automatic {

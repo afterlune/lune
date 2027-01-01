@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,7 +28,7 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 	}
 
 	// Save global provider + model + API key -> stored in DB, redacted in WebConfig, restored in EffectiveWebConfig.
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"deepseek": map[string]any{
@@ -63,7 +64,7 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 	}
 
 	// Update omitting apiKey keeps existing secret.
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"deepseek": map[string]any{
@@ -93,7 +94,7 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 	}
 
 	// Workspace override + reset.
-	err = store.SaveWebConfig(workspace, map[string]any{
+	err = store.SaveWebConfig(workspace, testConfigRevision(t, store, workspace), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"deepseek": map[string]any{
@@ -115,7 +116,7 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 	if err != nil || !configured || cfg.Models.Providers["deepseek"].APIKey != "sk-workspace-key" {
 		t.Fatalf("workspace EffectiveWebConfig = (%#v, %v, %v)", cfg.Models.Providers["deepseek"], configured, err)
 	}
-	if err := store.ResetWebWorkspaceConfig(workspace); err != nil {
+	if err := store.ResetWebWorkspaceConfig(workspace, testConfigRevision(t, store, workspace)); err != nil {
 		t.Fatal(err)
 	}
 	cfg, configured, err = store.EffectiveWebConfig(workspace)
@@ -125,7 +126,7 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 
 	// Explicit empty string clears key; apiKeyEnv resolves from environment.
 	t.Setenv("TEST_LUNE_KEY", "sk-from-env")
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"deepseek": map[string]any{
@@ -166,16 +167,16 @@ func TestWebConfigProviderOriginChangeRequiresCredentialChoice(t *testing.T) {
 			"defaultProfile": "chat",
 		}}
 	}
-	if err := store.SaveWebConfig("", document("https://api.example.test/v1", "saved-key"), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document("https://api.example.test/v1", "saved-key"), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveWebConfig("", document("https://api.example.test/v2"), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document("https://api.example.test/v2"), ""); err != nil {
 		t.Fatalf("path change on same origin should preserve key: %v", err)
 	}
-	if err := store.SaveWebConfig("", document("https://other.example.test/v1"), ""); err == nil || err.Error() != providerOriginCredentialError {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document("https://other.example.test/v1"), ""); err == nil || err.Error() != providerOriginCredentialError {
 		t.Fatalf("changed-origin save error = %v", err)
 	}
-	if err := store.SaveWebConfig("", document("https://other.example.test/v1", ""), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document("https://other.example.test/v1", ""), ""); err != nil {
 		t.Fatalf("explicit key clear should allow origin change: %v", err)
 	}
 	view, err := store.WebConfig("")
@@ -203,13 +204,13 @@ func TestWebConfigProviderOriginChangeRequiresCredentialChoice(t *testing.T) {
 			"defaultProfile": "chat",
 		}}
 	}
-	if err := store.SaveWebConfig("", envDocument("https://other.example.test/v1", oldEnv), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), envDocument("https://other.example.test/v1", oldEnv), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveWebConfig("", envDocument("https://third.example.test/v1", oldEnv, "ignored-key"), ""); err == nil || err.Error() != providerOriginCredentialError {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), envDocument("https://third.example.test/v1", oldEnv, "ignored-key"), ""); err == nil || err.Error() != providerOriginCredentialError {
 		t.Fatalf("same-environment origin change error = %v", err)
 	}
-	if err := store.SaveWebConfig("", envDocument("https://third.example.test/v1", newEnv), ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), envDocument("https://third.example.test/v1", newEnv), ""); err != nil {
 		t.Fatalf("new environment variable should permit origin change: %v", err)
 	}
 	cfg, _, err = store.EffectiveWebConfig("")
@@ -235,7 +236,7 @@ func TestWebConfigMissingServerCredentialCanBeReplacedInUI(t *testing.T) {
 		}}
 	}
 
-	if err := store.SaveWebConfig("", document(map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document(map[string]any{
 		"protocol": "responses", "baseURL": "https://api.example.test/v1", "apiKeyEnv": envName,
 	}), ""); err != nil {
 		t.Fatalf("saving a legacy environment credential with a missing variable = %v", err)
@@ -254,7 +255,7 @@ func TestWebConfigMissingServerCredentialCanBeReplacedInUI(t *testing.T) {
 		t.Fatalf("missing environment credential should not block settings load: %v", err)
 	}
 
-	if err := store.SaveWebConfig("", document(map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), document(map[string]any{
 		"protocol": "responses", "baseURL": "https://api.example.test/v1", "apiKey": "entered-in-ui",
 	}), ""); err != nil {
 		t.Fatalf("replacing missing server credential with an API key = %v", err)
@@ -297,7 +298,7 @@ func TestWebImportAndConnectionsPersistence(t *testing.T) {
 	if len(imp.SuppliedKeys) != 1 || imp.SuppliedKeys[0] != "openai" || !imp.HasMCP {
 		t.Fatalf("unexpected import preview: %#v", imp)
 	}
-	if err := store.SaveWebConfig("", imp.Document, imp.ID); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), imp.Document, imp.ID); err != nil {
 		t.Fatal(err)
 	}
 	cfg, configured, err := store.EffectiveWebConfig("")
@@ -361,7 +362,7 @@ func TestFetchWebProviderModels(t *testing.T) {
 	}
 	defer store.Close()
 
-	if err := store.SaveWebConfig("", map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"openai": map[string]any{"protocol": "responses", "baseURL": openaiSrv.URL, "apiKey": "sk-openai-test"},
@@ -391,7 +392,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	defer store.Close()
 
 	// Save global MCP servers before configuring any model providers.
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"mcpServers": map[string]any{
 			"local": map[string]any{
 				"transport":     "stdio",
@@ -438,7 +439,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	}
 
 	// Update keeping API_TOKEN via keepEnvKeys, adding NEW_VAR, and dropping MODE.
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"mcpServers": map[string]any{
 			"local": map[string]any{
 				"transport":     "stdio",
@@ -480,7 +481,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	}
 
 	// Saving models without mcpServers preserves existing MCP configuration.
-	err = store.SaveWebConfig("", map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers": map[string]any{
 				"openai": map[string]any{"protocol": "responses", "baseURL": "https://api.openai.com/v1", "apiKey": "sk-1"},
@@ -499,7 +500,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	}
 
 	// Clearing mcpServers removes all entries.
-	err = store.SaveWebConfig("", map[string]any{"mcpServers": map[string]any{}}, "")
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{"mcpServers": map[string]any{}}, "")
 	if err != nil {
 		t.Fatalf("SaveWebConfig clear MCP: %v", err)
 	}
@@ -529,7 +530,7 @@ func TestWebMediaSettingsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	err = store.SaveWebConfig("", map[string]any{"models": map[string]any{
+	err = store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{"models": map[string]any{
 		"providers":      map[string]any{"native": map[string]any{"protocol": "gemini-native", "baseURL": "https://example.test/v1beta"}},
 		"profiles":       map[string]any{"main": map[string]any{"provider": "native", "model": "m", "supportsInputAudio": true, "supportsInputVideo": true}},
 		"defaultProfile": "main",
@@ -616,7 +617,7 @@ func TestSharedConfigReadsOneSnapshot(t *testing.T) {
 	defer writer.Close()
 	save := func(url, key string) {
 		doc := map[string]any{"models": map[string]any{"providers": map[string]any{"model": map[string]any{"baseURL": url, "protocol": "responses", "apiKey": key}}}}
-		if err := writer.SaveWebConfig("", doc, ""); err != nil {
+		if err := writer.SaveWebConfig("", testConfigRevision(t, writer, ""), doc, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -664,7 +665,7 @@ func TestConcurrentConfigPreviews(t *testing.T) {
 	a, b := preview(first), preview(second)
 	provider := a.Document["models"].(map[string]any)["providers"].(map[string]any)["model"].(map[string]any)
 	provider["baseURL"] = "https://second.example"
-	if err := store.SaveWebConfig("", a.Document, a.ID); err == nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), a.Document, a.ID); err == nil {
 		t.Fatal("imported secret allowed at changed origin")
 	}
 	provider["baseURL"] = "https://first.example"
@@ -672,15 +673,63 @@ func TestConcurrentConfigPreviews(t *testing.T) {
 		preview WebConfigImport
 		key     string
 	}{{a, first}, {b, second}} {
-		if err := store.SaveWebConfig("", item.preview.Document, item.preview.ID); err != nil {
+		if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), item.preview.Document, item.preview.ID); err != nil {
 			t.Fatal(err)
 		}
 		_, _, key, _, err := store.resolveProviderForFetch("", "model")
 		if err != nil || key != item.key {
 			t.Fatal("mixed credentials from different previews", err)
 		}
-		if err := store.SaveWebConfig("", item.preview.Document, item.preview.ID); err == nil {
+		if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), item.preview.Document, item.preview.ID); err == nil {
 			t.Fatal("accepted consumed preview")
 		}
+	}
+}
+
+func testConfigRevision(t *testing.T, store *Store, scope string) string {
+	t.Helper()
+	v, err := store.WebConfig(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Revision
+}
+
+func TestConfigRevisionProtectsAcrossHosts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	first, err := OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	workspace := t.TempDir()
+	global := testConfigRevision(t, first, "")
+	prior := testConfigRevision(t, first, workspace)
+	config := map[string]any{"runtime": map[string]any{"maxParallelAgents": 2}}
+	if err = second.SaveWebConfig("", global, config, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = first.SaveWebConfig("", global, map[string]any{}, ""); !errors.Is(err, ErrConfigConflict) {
+		t.Fatal("stale global settings", err)
+	}
+	if err = first.SaveWebConfig(workspace, prior, config, ""); !errors.Is(err, ErrConfigConflict) {
+		t.Fatal("stale inherited settings", err)
+	}
+	rev := testConfigRevision(t, first, workspace)
+	if err = second.SaveWebConfig(workspace, rev, config, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = first.ResetWebWorkspaceConfig(workspace, rev); !errors.Is(err, ErrConfigConflict) {
+		t.Fatal("stale reset", err)
+	}
+	if err = first.ResetWebWorkspaceConfig(workspace, testConfigRevision(t, first, workspace)); err != nil {
+		t.Fatal(err)
 	}
 }

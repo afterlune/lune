@@ -38,6 +38,7 @@ type MCPServerSummary struct {
 }
 
 type WebConfigView struct {
+	Revision             string                      `json:"revision"`
 	Document             map[string]any              `json:"document"`
 	SavedKeys            []string                    `json:"savedKeys"`
 	AvailableCredentials []string                    `json:"availableCredentials"`
@@ -345,6 +346,32 @@ func (tx *configTx) readWebSecret(scope, name string) (string, bool, error) {
 	return string(data), true, nil
 }
 
+var ErrConfigConflict = errors.New("configuration changed in another client; reopen settings before saving")
+
+// Workspace edits also depend on inherited providers. Compare both stamps
+// inside the same SQLite transaction that reads or updates the document.
+func configRevision(tx *sql.Tx, scope string) (string, error) {
+	var global, local int64
+	err := tx.QueryRow(`SELECT
+        COALESCE((SELECT updated_at FROM web_configs WHERE scope=''),0),
+        COALESCE((SELECT updated_at FROM web_configs WHERE scope=?),0)`, scope).Scan(&global, &local)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d:%d:%s", global, local, scope), nil
+}
+
+func checkConfigRevision(tx *sql.Tx, scope, want string) error {
+	current, err := configRevision(tx, scope)
+	if err != nil {
+		return err
+	}
+	if current != want {
+		return ErrConfigConflict
+	}
+	return nil
+}
+
 func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 	normalized, err := normalizeWebScope(scope)
 	if err != nil {
@@ -407,7 +434,12 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 		sort.Strings(inheritedProfiles)
 	}
 	storage := "encrypted"
+	revision, err := configRevision(tx.Tx, normalized)
+	if err != nil {
+		return WebConfigView{}, err
+	}
 	return WebConfigView{
+		Revision:             revision,
 		Document:             doc,
 		SavedKeys:            savedKeys,
 		AvailableCredentials: availableCredentials,
@@ -806,7 +838,7 @@ func webProviderURL(fields map[string]any) string {
 	return ProviderURL(protocol, base)
 }
 
-func (s *Store) SaveWebConfig(scope string, document map[string]any, importID string) error {
+func (s *Store) SaveWebConfig(scope, revision string, document map[string]any, importID string) error {
 	normalized, err := normalizeWebScope(scope)
 	if err != nil {
 		return err
@@ -821,6 +853,9 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		return err
 	}
 	defer tx.close()
+	if err = checkConfigRevision(tx.Tx, normalized, revision); err != nil {
+		return err
+	}
 	oldDoc, err := tx.webDocument(normalized)
 	if err != nil {
 		return err
@@ -989,7 +1024,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 
 	if _, err := tx.Exec(`
 		INSERT INTO web_configs(scope, document, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(scope) DO UPDATE SET document = excluded.document, updated_at = excluded.updated_at
+		ON CONFLICT(scope) DO UPDATE SET document = excluded.document, updated_at = max(web_configs.updated_at+1,excluded.updated_at)
 	`, normalized, string(publicBytes), now); err != nil {
 		return err
 	}
@@ -1017,7 +1052,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 	return nil
 }
 
-func (s *Store) ResetWebWorkspaceConfig(scope string) error {
+func (s *Store) ResetWebWorkspaceConfig(scope, revision string) error {
 	normalized, err := normalizeWebScope(scope)
 	if err != nil || normalized == "" {
 		return errors.New("select a workspace to reset")
@@ -1027,6 +1062,9 @@ func (s *Store) ResetWebWorkspaceConfig(scope string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = checkConfigRevision(tx, normalized, revision); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM web_configs WHERE scope = ?`, normalized); err != nil {
 		return err
 	}

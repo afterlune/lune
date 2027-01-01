@@ -35,6 +35,8 @@ type Config struct {
 	core.Config
 	// SandboxHelperPath optionally selects the command sandbox companion binary.
 	SandboxHelperPath string
+	// EngramPath pins the bundled memory helper when a project selects the default command.
+	EngramPath string
 	// AllowLocalCommand explicitly permits unisolated local command execution.
 	AllowLocalCommand bool
 	// BuiltInTools selects which built-in workspace and web tools Toolset registers.
@@ -110,6 +112,7 @@ type Runtime struct {
 
 	reloadMu             sync.Mutex
 	memoryDisabled       bool
+	engramPath           string
 	explicitServers      map[string]mcp.ServerConfig
 	subagentExplicitOpts *subagent.Config
 	mu                   sync.Mutex
@@ -199,7 +202,7 @@ type resolvedExtensions struct {
 	servers  map[string]mcp.ServerConfig
 }
 
-func resolveExtensions(project core.ProjectConfig, defaults *subagent.Config, overridden bool, servers map[string]mcp.ServerConfig, disableMemory bool) (resolvedExtensions, error) {
+func resolveExtensions(project core.ProjectConfig, defaults *subagent.Config, overridden bool, servers map[string]mcp.ServerConfig, disableMemory bool, engramPath string) (resolvedExtensions, error) {
 	var result resolvedExtensions
 	var err error
 	result.tools, err = ToolConfigFromProject(project)
@@ -220,6 +223,10 @@ func resolveExtensions(project core.ProjectConfig, defaults *subagent.Config, ov
 		return result, err
 	}
 	result.servers = mcp.ResolveServers(servers, disableMemory)
+	if server, ok := result.servers["engram"]; ok && server.Command == "engram" && engramPath != "" {
+		server.Command = engramPath
+		result.servers["engram"] = server
+	}
 	return result, nil
 }
 
@@ -281,7 +288,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 	if cfg.MCPServers != nil && explicitServers == nil {
 		explicitServers = map[string]mcp.ServerConfig{}
 	}
-	settings, err := resolveExtensions(project, explicitSubagentOpts, overridden, explicitServers, cfg.Memory.Disabled)
+	settings, err := resolveExtensions(project, explicitSubagentOpts, overridden, explicitServers, cfg.Memory.Disabled, cfg.EngramPath)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +539,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		Goals:              goalMgr,
 		subagentConfig:     settings.subagent,
 		subagentOverridden: overridden,
-		memoryDisabled:     cfg.Memory.Disabled, explicitServers: explicitServers,
+		memoryDisabled:     cfg.Memory.Disabled, engramPath: cfg.EngramPath, explicitServers: explicitServers,
 		subagentExplicitOpts: explicitSubagentOpts,
 		mcpServers:           mcp.CloneServers(settings.servers),
 	}, nil
@@ -767,7 +774,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
-	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, r.explicitServers, r.memoryDisabled)
+	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, r.explicitServers, r.memoryDisabled, r.engramPath)
 	if err != nil {
 		return ReloadResult{}, err
 	}

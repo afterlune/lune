@@ -196,6 +196,9 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			pending.ModelProfile = option.Profile
 			pending.Orchestrator.Enabled = false
 		} else if _, err := settings.ApplyModelProfile(ctx, client, sessionID, option.Profile); err != nil {
+			if errors.Is(err, core.ErrSessionInUse) {
+				return printCommittedHistory(ctx, client, sessionID, stdout)
+			}
 			return fmt.Errorf("set model profile: %w", err)
 		}
 	}
@@ -225,6 +228,9 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 	if sessionID != "" {
 		opened, err := client.OpenSessionRuntime(ctx, sessionID)
 		if err != nil {
+			if errors.Is(err, core.ErrSessionInUse) {
+				return printCommittedHistory(ctx, client, sessionID, stdout)
+			}
 			return fmt.Errorf("open session runtime: %w", err)
 		}
 		runtime = opened

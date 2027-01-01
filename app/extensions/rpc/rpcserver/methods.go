@@ -197,6 +197,8 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		page, err := c.server.core.TaskChanges(c.ctx, params.SessionID, params.ExecutionID, params.After, params.Limit)
 		return page, applicationError(err)
+	case "session.trajectory":
+		return c.trajectory(raw)
 	case "session.view":
 		return c.sessionView(raw)
 	case "session.historyPage":
@@ -275,7 +277,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		caps := []string{
 			"session.defaults", "session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 			"turn.cancelQueued", "turn.cancelWaiting", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
-			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
+			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view", "session.trajectory",
 			"goal.manage", "question.draft", "command.control", "turn.pause", "command.resolve", "command.stopMatching", "mcp.inspect", "workspace.files",
 			"permission.manage", "session.permission",
 			"review.workspace", "review.draft",

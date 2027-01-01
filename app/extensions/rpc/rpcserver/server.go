@@ -257,6 +257,32 @@ func (s *Server) releaseInteractiveSession(sessionID string) {
 	}
 }
 
+// ServeLocal dispatches messages in memory, using the same bounded queue,
+// handlers, permission ceiling and subscription cleanup as remote sessions.
+// Both channels are owned by the caller.
+func (s *Server) ServeLocal(ctx context.Context, requests <-chan []byte, replies chan<- []byte) {
+	c := newConnection(s, ctx)
+	done := c.startWriter(func(ctx context.Context, data []byte) error {
+		select {
+		case replies <- data:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	defer func() { c.cancel(); c.join(); <-done }()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case data, ok := <-requests:
+			if !ok || len(data) > MaxMessageBytes || !c.handleAsync(data) {
+				return
+			}
+		}
+	}
+}
+
 // ServeStdio owns the pipe endpoints until the connection is closed.
 func (s *Server) ServeStdio(ctx context.Context, input io.ReadCloser, output io.WriteCloser) error {
 	if ctx == nil || input == nil || output == nil {

@@ -10,19 +10,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/app/internal/modelauth"
+	"errors"
+
 	"github.com/afterlune/lune/app/internal/settings"
 )
 
-func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
-	home, err := os.MkdirTemp("", "lune-service-")
+func TestEmbeddedHostRetainsTurnUntilReconnect(t *testing.T) {
+	home, err := os.MkdirTemp("", "lune-embedded-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,31 +55,41 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 	finish := sync.OnceFunc(func() { close(release) })
 	defer finish()
 	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"local": map[string]any{"protocol": "responses", "baseURL": provider.URL + "/v1"}}, "profiles": map[string]any{"local": map[string]any{"provider": "local", "model": "local"}}, "defaultProfile": "local"}}
-	if err = store.SaveWebConfig("", doc, ""); err != nil {
+	if err = store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
-	svc, waitForService := startTestLocalService(t, store, 500*time.Millisecond)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := OpenLocal(exe, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(t.Context())
 	workspace := t.TempDir()
-	open := func() (io.ReadCloser, func(string, any) json.RawMessage) {
-		raw, _ := json.Marshal(localSession{Workspace: workspace})
-		conn, err := localPost("local/stdio", raw, true)
+	open := func() (*LocalSession, func(string, any) json.RawMessage) {
+		conn, err := h.Connect(t.Context(), workspace)
 		if err != nil {
 			t.Fatal(err)
 		}
-		enc, dec := json.NewEncoder(conn.(io.Writer)), json.NewDecoder(conn)
 		id := 0
 		return conn, func(method string, params any) json.RawMessage {
 			id++
-			if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+			data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+			if err := conn.Send(data); err != nil {
 				t.Fatal(err)
 			}
 			for {
 				var result struct {
-					ID     int
-					Result json.RawMessage
-					Error  json.RawMessage
+					ID            int
+					Result, Error json.RawMessage
 				}
-				if err := dec.Decode(&result); err != nil {
+				b, err := conn.Receive()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(b, &result); err != nil {
 					t.Fatal(err)
 				}
 				if result.ID != id {
@@ -107,20 +116,17 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 	}
 	a.Close()
 	deadline := time.Now().Add(4 * time.Second)
-	for {
-		svc.mu.Lock()
-		detached := svc.clients == 0
-		svc.mu.Unlock()
-		if detached {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("desktop did not detach")
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-a.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not detach")
 	}
-	if svc.tryDrain(time.Now().Add(time.Hour), time.Minute) {
-		t.Fatal("drained with active turn")
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	for _, entry := range h.spaces.entries {
+		if err := waitForOwnedWork(ctx, entry.mcp); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("drained with active turn: %v", err)
+		}
 	}
 	finish()
 	b, again := open()
@@ -135,87 +141,8 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// A stale handoff may not resolve to a different session by prefix.
-	raw, _ := json.Marshal(localSession{Workspace: workspace, Flags: CLIFlags{Resume: true, SessionID: session.ID[:len(session.ID)-1]}})
-	stale, err := localPost("local/tui", raw, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rejected terminalFrame
-	err = json.NewDecoder(stale).Decode(&rejected)
-	stale.Close()
-	if err != nil || !rejected.Done || rejected.Error == "" {
-		t.Fatalf("stale handoff accepted: %v %+v", err, rejected)
-	}
-	b.Close()
-	// Two independent terminal streams can attach to the same host, and
-	// losing both input pipes must release the host for idle shutdown.
-	var terminals []io.ReadCloser
-	for range 2 {
-		raw, _ := json.Marshal(localSession{Workspace: workspace, Size: tea.WindowSizeMsg{Width: 90, Height: 24}})
-		term, err := localPost("local/tui", raw, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer term.Close()
-		terminals = append(terminals, term)
-	}
-	for _, term := range terminals {
-		var f terminalFrame
-		if err := json.NewDecoder(term).Decode(&f); err != nil || f.Done || len(f.Data) == 0 {
-			t.Fatalf("terminal did not render: %v %s", err, f.Error)
-		}
-	}
-	for _, term := range terminals {
-		term.Close()
-	}
-	waitForService()
 	if calls.Load() != 1 {
 		t.Fatal("provider called more than once")
-	}
-}
-
-func TestUnauthenticatedLocalRequestsNeverOpenWorkspace(t *testing.T) {
-	svc := &localService{spaces: &webWorkspaces{token: rand.Text()}}
-	for _, path := range []string{"/local/tui", "/local/stdio", "/local/web", "/_lune/config/get", "/v1/runtime"} {
-		req := httptest.NewRequestWithContext(context.Background(), "POST", path, nil)
-		rec := httptest.NewRecorder()
-		svc.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("%s: %d", path, rec.Code)
-		}
-	}
-}
-
-func startTestLocalService(t *testing.T, store *settings.Store, idle time.Duration) (*localService, func()) {
-	t.Helper()
-	dir, err := serviceDirectory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := rand.Text()
-	if err = os.WriteFile(filepath.Join(dir, "access"), []byte(key), 0600); err != nil {
-		t.Fatal(err)
-	}
-	spaces := &webWorkspaces{sharedState: true, terminalPreferences: true, token: key, store: store, accounts: modelauth.New(store), diagnostics: io.Discard}
-	svc := &localService{spaces: spaces}
-	listener, err := listenLocal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	done := make(chan error, 1)
-	go func() { done <- svc.serve(listener, idle) }()
-	return svc, func() {
-		t.Helper()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(2*idle + 5*time.Second):
-			t.Fatal("service did not exit when idle")
-		}
 	}
 }
 
@@ -232,7 +159,7 @@ func TestIndependentWebPreferences(t *testing.T) {
 	if err = json.Unmarshal([]byte(`{"models":{"providers":{"p":{"protocol":"responses","baseURL":"https://example.invalid"}},"profiles":{"a":{"provider":"p","model":"A"},"b":{"provider":"p","model":"B"}},"defaultProfile":"a"}}`), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.SaveWebConfig("", doc, ""); err != nil {
+	if err = store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	prefs, _ := store.WorkspaceDefaults(ws, false)
@@ -242,7 +169,7 @@ func TestIndependentWebPreferences(t *testing.T) {
 	if err = prefs.SelectModel("a"); err != nil {
 		t.Fatal(err)
 	}
-	spaces := &webWorkspaces{store: store, token: rand.Text(), diagnostics: io.Discard}
+	spaces := &workspaceHost{store: store, token: rand.Text(), diagnostics: io.Discard}
 	defer spaces.shutdown(context.Background())
 	opened, err := spaces.open(ws)
 	if err != nil {
@@ -288,4 +215,13 @@ func TestIndependentWebPreferences(t *testing.T) {
 	if err != nil || local.ModelProfile != "a" || local.ReasoningEffort != "high" {
 		t.Error("overwrote terminal preference", err)
 	}
+}
+
+func testConfigRevision(t *testing.T, store *settings.Store, scope string) string {
+	t.Helper()
+	v, err := store.WebConfig(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Revision
 }

@@ -38,6 +38,16 @@ func NewWithOptions(client *lunecore.Core, token string, options Options) (*Serv
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("runtime host requires an access token")
 	}
+	return newServer(client, token, options)
+}
+
+// NewEmbedded builds a process-local dispatcher. With no bearer token
+// its HTTP handler rejects every request.
+func NewEmbedded(client *lunecore.Core, opts Options) (*Server, error) {
+	return newServer(client, "", opts)
+}
+
+func newServer(client *lunecore.Core, token string, options Options) (*Server, error) {
 	if client == nil {
 		return nil, errors.New("core is required")
 	}

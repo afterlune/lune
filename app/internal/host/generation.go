@@ -5,6 +5,7 @@ import "github.com/afterlune/lune/app/internal/modelruntime"
 // RequestTiming describes one provider attempt. A missing TTFT means the
 // provider did not stream a nonempty content delta.
 type RequestTiming struct {
+	StartedAtMs          int64   `json:"startedAtMs,omitempty"`
 	RequestDurationMs    int64   `json:"requestDurationMs,omitempty"`
 	TTFTMs               *int64  `json:"ttftMs,omitempty"`
 	GenerationDurationMs int64   `json:"generationDurationMs,omitempty"`
@@ -14,6 +15,9 @@ type RequestTiming struct {
 
 func requestTiming(t modelruntime.UsageTiming) RequestTiming {
 	out := RequestTiming{RequestDurationMs: max(0, t.RequestDuration.Milliseconds()), GenerationDurationMs: max(0, t.GenerationDuration.Milliseconds()), GenerationTokens: t.GenerationTokens, Estimated: t.Estimated}
+	if !t.StartedAt.IsZero() {
+		out.StartedAtMs = t.StartedAt.UnixMilli()
+	}
 	if t.HasFirstOutput {
 		ms := max(0, t.TimeToFirstToken.Milliseconds())
 		out.TTFTMs = &ms

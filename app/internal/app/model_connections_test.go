@@ -28,7 +28,7 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	}
 	defer store.Close()
 	var stdout, stderr bytes.Buffer
-	service := webWorkspaces{store: store, accounts: modelauth.New(store), diagnostics: &stderr}
+	service := workspaceHost{store: store, accounts: modelauth.New(store), diagnostics: &stderr}
 	if _, ready, err := service.projectFor(home); ready || err != nil {
 		t.Fatalf("fresh install: ready=%v err=%v", ready, err)
 	}

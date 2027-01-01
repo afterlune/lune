@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"time"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -270,4 +271,32 @@ func (c *Core) finishClose() {
 	c.closing = false
 	close(c.closeDone)
 	c.mu.Unlock()
+}
+
+// WaitForIdle is called after detaching the last frontend. Observe only
+// this Core's work, never unrelated queues in the shared workspace.
+func (c *Core) WaitForIdle(ctx context.Context) error {
+	for {
+		c.mu.RLock()
+		busy := c.tasks.anyRunning() || !c.tasks.idle() || len(c.retries) > 0
+		c.mu.RUnlock()
+		if !busy {
+			// The previous drain may still be releasing its lease or
+			// registering its next timer. Join it before deciding to exit.
+			if err := c.queue.wait(ctx); err != nil {
+				return err
+			}
+			c.mu.RLock()
+			idle := !c.tasks.anyRunning() && c.tasks.idle() && len(c.retries) == 0
+			c.mu.RUnlock()
+			if idle {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(75 * time.Millisecond):
+		}
+	}
 }

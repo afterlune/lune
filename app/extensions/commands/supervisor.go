@@ -62,6 +62,15 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 	stopping := ctx.Done()
 	for {
 		j.mu.Lock()
+		if j.detach && ctx.Err() == nil {
+			id := j.record.Info.ID
+			j.mu.Unlock()
+			m.mu.Lock()
+			delete(m.jobs, id)
+			m.mu.Unlock()
+			close(j.done)
+			return
+		}
 		j.observeWorker(h)
 		if !j.record.Info.Status.Active() {
 			m.finish(ctx, j)

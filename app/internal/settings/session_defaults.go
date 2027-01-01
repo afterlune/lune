@@ -47,7 +47,7 @@ func lastSessionKey(field, workspace string) string {
 	return "session." + field + "@" + hex.EncodeToString(digest[:8])
 }
 
-// WorkspaceDefaults separates a standalone Web server from a local service
+// WorkspaceDefaults separates a standalone Web server from embedded clients
 // even when they share a settings database.
 type WorkspaceDefaults struct {
 	store *Store

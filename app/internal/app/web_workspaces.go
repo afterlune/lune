@@ -25,7 +25,6 @@ import (
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/modelauth"
 	"github.com/afterlune/lune/app/internal/ptyterm"
 	"github.com/afterlune/lune/app/internal/settings"
@@ -41,20 +40,19 @@ type webWorkspace struct {
 }
 
 type webWorkspaceEntry struct {
-	retryWorkers *sqlite.Store
-	attached     int // direct client handles, guarded by lifecycleMu
-	workspace    webWorkspace
-	info         os.FileInfo
-	project      core.ProjectConfig
-	core         *core.Core
-	mcp          *bootstrap.Runtime
-	host         *runtimehost.Server
-	closing      bool
-	reloadError  string
+	attached    int // direct client handles, guarded by lifecycleMu
+	workspace   webWorkspace
+	info        os.FileInfo
+	project     core.ProjectConfig
+	core        *core.Core
+	mcp         *bootstrap.Runtime
+	host        *runtimehost.Server
+	closing     bool
+	reloadError string
 	// A pending candidate leaves the entire live configuration unchanged.
 	configPending bool
 	// stale means the active Core does not yet reflect the saved configuration.
-	// reloadError is set when applying it failed. Guarded by webWorkspaces.mu.
+	// reloadError is set when applying it failed. Guarded by workspaceHost.mu.
 	stale bool
 }
 
@@ -63,15 +61,17 @@ type webWorkspaceRecovery struct {
 	error string
 }
 
-type webWorkspaces struct {
-	terminalPreferences bool
-	accounts            *modelauth.Manager
-	token               string
-	diagnostics         io.Writer
-	initial             string
-	store               *settings.Store
-	sharedState         bool
-	newCore             func(core.Config) (*core.Core, error)
+type workspaceHost struct {
+	embedded                  bool
+	sandboxHelper, engramPath string
+	terminalPreferences       bool
+	accounts                  *modelauth.Manager
+	token                     string
+	diagnostics               io.Writer
+	initial                   string
+	store                     *settings.Store
+	sharedState               bool
+	newCore                   func(core.Config) (*core.Core, error)
 
 	lifecycleMu     sync.Mutex
 	mu              sync.Mutex
@@ -122,7 +122,7 @@ func workspaceHasPendingWork(client *core.Core) (bool, error) {
 	return coreHasPendingWork(ctx, client)
 }
 
-func (s *webWorkspaces) recordRecovery(workspaceID, path string, err error) {
+func (s *workspaceHost) recordRecovery(workspaceID, path string, err error) {
 	if strings.TrimSpace(workspaceID) == "" {
 		return
 	}
@@ -138,17 +138,17 @@ func (s *webWorkspaces) recordRecovery(workspaceID, path string, err error) {
 	s.mu.Unlock()
 }
 
-func (s *webWorkspaces) clearRecovery(workspaceID string) {
+func (s *workspaceHost) clearRecovery(workspaceID string) {
 	s.mu.Lock()
 	delete(s.recoveries, workspaceID)
 	s.mu.Unlock()
 }
 
-func (s *webWorkspaces) open(path string) (webWorkspace, error) {
+func (s *workspaceHost) open(path string) (webWorkspace, error) {
 	return s.openWithOptions(path, true)
 }
 
-func (s *webWorkspaces) openWithOptions(path string, touch bool) (webWorkspace, error) {
+func (s *workspaceHost) openWithOptions(path string, touch bool) (webWorkspace, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	ws, entry, err := s.openLocked(path, touch)
@@ -161,11 +161,11 @@ func (s *webWorkspaces) openWithOptions(path string, touch bool) (webWorkspace, 
 	return ws, nil
 }
 
-func (s *webWorkspaces) openLocked(path string, touch bool) (webWorkspace, *webWorkspaceEntry, error) {
+func (s *workspaceHost) openLocked(path string, touch bool) (webWorkspace, *webWorkspaceEntry, error) {
 	return s.openLockedWithProject(path, touch, nil)
 }
 
-func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override *core.ProjectConfig) (webWorkspace, *webWorkspaceEntry, error) {
+func (s *workspaceHost) openLockedWithProject(path string, touch bool, override *core.ProjectConfig) (webWorkspace, *webWorkspaceEntry, error) {
 	if s.store == nil {
 		return webWorkspace{}, nil, errors.New("web settings store is unavailable")
 	}
@@ -248,7 +248,10 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return webWorkspace{}, nil, err
 	}
 
-	helperPath := findSandboxHelper()
+	helperPath := s.sandboxHelper
+	if helperPath == "" {
+		helperPath = findSandboxHelper()
+	}
 	coreCfg := core.Config{
 		DurableRecovery:      true,
 		Workspace:            canonical,
@@ -269,37 +272,8 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	var mcpRT *bootstrap.Runtime
 	var client *core.Core
 	if newCore == nil {
-		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
+		mcpRT, sqlStore, err = openRuntime(coreCfg, toolchainRoots, helperPath, s.engramPath, false)
 		if err != nil {
-			return webWorkspace{}, nil, err
-		}
-		if s.accounts != nil {
-			logFile, logErr := newRotatingLogWriter(filepath.Join(stateDir, "logs", "tui.log"), tuiLogMaxBytes, tuiLogBackupCount)
-			if logErr != nil {
-				_ = sqlStore.Close()
-				return webWorkspace{}, nil, logErr
-			}
-			defer func() {
-				if client == nil {
-					_ = logFile.Close()
-				}
-			}()
-			coreCfg.Logger = slog.New(slog.NewTextHandler(logFile, nil))
-			coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, ext.ShutdownHook{Name: "workspace.log", Close: func(context.Context) error { return logFile.Close() }})
-		}
-		coreCfg.SessionStore = sqlStore.Session()
-		if coreCfg.WorkspaceCoordinator == nil {
-			coreCfg.WorkspaceCoordinator = sqlStore
-		}
-		coreCfg.LeaseGuard = sqlStore
-		coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, sqlStore.ShutdownHook())
-		mcpRT, err = bootstrap.New(bootstrap.Config{
-			Config:                coreCfg,
-			CommandToolchainPaths: toolchainRoots,
-			SandboxHelperPath:     helperPath,
-		})
-		if err != nil {
-			_ = sqlStore.Close()
 			return webWorkspace{}, nil, err
 		}
 		client = mcpRT.Core
@@ -341,7 +315,12 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		mcpCtrl.MCP = mcpRT
 		mcpCtrl.Commands = mcpRT
 	}
-	host, err := runtimehost.NewWithOptions(client, s.token, mcpCtrl)
+	var host *runtimehost.Server
+	if s.embedded {
+		host, err = runtimehost.NewEmbedded(client, mcpCtrl)
+	} else {
+		host, err = runtimehost.NewWithOptions(client, s.token, mcpCtrl)
+	}
 	if err != nil {
 		_ = client.Close(context.Background())
 		return webWorkspace{}, nil, err
@@ -383,9 +362,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		// session open checks ownership, identity and pending approvals.
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		entry.retryWorkers = sqlStore
-		if err := entry.restoreWorkers(ctx); err != nil {
-			coreCfg.Logger.Warn("worker recovery pending", "error", err)
+
+		if err := entry.restoreWorkers(ctx, sqlStore); err != nil {
+			coreCfg.Logger.Warn("worker recovery failed", "error", err)
 		}
 	}
 	if err := client.RestorePendingWork(context.Background()); err != nil {
@@ -396,7 +375,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	return ws, entry, nil
 }
 
-func (s *webWorkspaces) syncEntrySessions(ctx context.Context, entry *webWorkspaceEntry) ([]settings.WorkspaceSessionRecord, error) {
+func (s *workspaceHost) syncEntrySessions(ctx context.Context, entry *webWorkspaceEntry) ([]settings.WorkspaceSessionRecord, error) {
 	if s.store == nil || entry == nil || entry.core == nil {
 		return []settings.WorkspaceSessionRecord{}, nil
 	}
@@ -457,7 +436,7 @@ func (s *webWorkspaces) syncEntrySessions(ctx context.Context, entry *webWorkspa
 	return saved, nil
 }
 
-func (s *webWorkspaces) workspaceView(ws webWorkspace) webWorkspaceView {
+func (s *workspaceHost) workspaceView(ws webWorkspace) webWorkspaceView {
 	name := filepath.Base(ws.Path)
 	if name == "" || name == string(filepath.Separator) {
 		name = ws.Path
@@ -489,13 +468,13 @@ func (s *webWorkspaces) workspaceView(ws webWorkspace) webWorkspaceView {
 	return view
 }
 
-func (s *webWorkspaces) closeWorkspace(id string) error {
+func (s *workspaceHost) closeWorkspace(id string) error {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	return s.closeWorkspaceLocked(id, true)
 }
 
-func (s *webWorkspaces) closeWorkspaceLocked(id string, persistClose bool) error {
+func (s *workspaceHost) closeWorkspaceLocked(id string, persistClose bool) error {
 	s.mu.Lock()
 	entry := s.entries[id]
 	if entry == nil {
@@ -587,13 +566,13 @@ func (s *webWorkspaces) closeWorkspaceLocked(id string, persistClose bool) error
 	return entry.host.Shutdown(ctx)
 }
 
-func (s *webWorkspaces) reloadAffected(scope string) ([]webWorkspace, bool, bool, []string, error) {
+func (s *workspaceHost) reloadAffected(scope string) ([]webWorkspace, bool, bool, []string, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	return s.reloadAffectedLocked(scope)
 }
 
-func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]webWorkspace, bool, bool, []string, error) {
+func (s *workspaceHost) reloadAffectedLocked(scope string) ([]webWorkspace, bool, bool, []string, error) {
 	canonicalScope := strings.TrimSpace(scope)
 	if canonicalScope != "" {
 		if resolved, err := filepath.EvalSymlinks(canonicalScope); err == nil {
@@ -705,7 +684,7 @@ func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]webWorkspace, bool
 // workspace Core supports it, skipping unchanged workspaces and preserving
 // active WebSockets and terminals. It falls back to full Core rebuild when
 // configuration removes required fields or Core is not yet running.
-func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotReloaded bool, configPending bool, mcpWarnings []string, err error) {
+func (s *workspaceHost) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotReloaded bool, configPending bool, mcpWarnings []string, err error) {
 	if entry == nil {
 		return false, false, nil, errors.New("workspace not found")
 	}
@@ -790,7 +769,7 @@ func (e *webWorkspaceReloadError) hasFailures() bool {
 	return len(e.failures) > 0
 }
 
-func (s *webWorkspaces) reloadWorkspaceEntryLocked(entry *webWorkspaceEntry) error {
+func (s *workspaceHost) reloadWorkspaceEntryLocked(entry *webWorkspaceEntry) error {
 	if entry == nil {
 		return errors.New("workspace not found")
 	}
@@ -867,7 +846,7 @@ func (s *webWorkspaces) reloadWorkspaceEntryLocked(entry *webWorkspaceEntry) err
 	return restorePrevious(reloadErr)
 }
 
-func (s *webWorkspaces) configSavedResult(scope string) (map[string]any, error) {
+func (s *workspaceHost) configSavedResult(scope string) (map[string]any, error) {
 	opened := s.listOpened()
 	s.mu.Lock()
 	pendingPath := s.pendingInitial
@@ -918,7 +897,7 @@ func (s *webWorkspaces) configSavedResult(scope string) (map[string]any, error) 
 	return result, nil
 }
 
-func (s *webWorkspaces) listOpened() []webWorkspace {
+func (s *workspaceHost) listOpened() []webWorkspace {
 	s.mu.Lock()
 	entriesCopy := make(map[string]*webWorkspaceEntry, len(s.entries))
 	for id, entry := range s.entries {
@@ -951,7 +930,7 @@ func (s *webWorkspaces) listOpened() []webWorkspace {
 	return items
 }
 
-func (s *webWorkspaces) defaultRuntimeHandler() http.Handler {
+func (s *workspaceHost) defaultRuntimeHandler() http.Handler {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if entry := s.entries[s.initial]; entry != nil && !entry.closing && entry.host != nil {
@@ -966,7 +945,7 @@ func (s *webWorkspaces) defaultRuntimeHandler() http.Handler {
 	return nil
 }
 
-func (s *webWorkspaces) listOpenedDetailed(ctx context.Context) []webWorkspaceView {
+func (s *workspaceHost) listOpenedDetailed(ctx context.Context) []webWorkspaceView {
 	opened := s.listOpened()
 	s.mu.Lock()
 	entries := make(map[string]*webWorkspaceEntry, len(s.entries))
@@ -1097,7 +1076,7 @@ func (s *webWorkspaces) listOpenedDetailed(ctx context.Context) []webWorkspaceVi
 	return views
 }
 
-func (s *webWorkspaces) reloadWorkspace(id string) error {
+func (s *workspaceHost) reloadWorkspace(id string) error {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	s.mu.Lock()
@@ -1132,7 +1111,7 @@ func (s *webWorkspaces) reloadWorkspace(id string) error {
 	return err
 }
 
-func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
+func (s *workspaceHost) serve(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/workspaces/"); ok {
 		id, tail, _ := strings.Cut(rest, "/")
 		s.mu.Lock()
@@ -1152,7 +1131,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 		entry.host.ServeHTTP(w, request)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+	if s.token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -1161,38 +1140,67 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
 		return
 	}
-	var input struct {
-		ID             string                  `json:"id"`
-		SessionID      string                  `json:"sessionId"`
-		Path           string                  `json:"path"`
-		Language       string                  `json:"language"`
-		Theme          string                  `json:"theme"`
-		Scope          string                  `json:"scope"`
-		Document       map[string]any          `json:"document"`
-		ImportID       string                  `json:"importId"`
-		Text           string                  `json:"text"`
-		Mode           string                  `json:"mode"`
-		Address        string                  `json:"address"`
-		Name           string                  `json:"name"`
-		Token          *string                 `json:"token"`
-		RememberToken  bool                    `json:"rememberToken"`
-		Provider       string                  `json:"provider"`
-		Protocol       string                  `json:"protocol"`
-		BaseURL        string                  `json:"baseURL"`
-		APIKey         *string                 `json:"apiKey"`
-		APIKeyEnv      string                  `json:"apiKeyEnv"`
-		PermissionMode string                  `json:"permissionMode"`
-		Preferences    *settings.UIPreferences `json:"preferences"`
-	}
+	var input workspaceRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
+	result, err := s.request(r.Context(), strings.TrimPrefix(r.URL.Path, "/_lune/"), input)
+	if errors.Is(err, errUnknownMethod) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		if errors.Is(err, errWebWorkspaceBusy) || errors.Is(err, settings.ErrConfigConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		if errors.Is(err, errWebConfigRequired) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "needsSetup": true})
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+type workspaceRequest struct {
+	Revision       string                  `json:"revision"`
+	ID             string                  `json:"id"`
+	SessionID      string                  `json:"sessionId"`
+	Path           string                  `json:"path"`
+	Language       string                  `json:"language"`
+	Theme          string                  `json:"theme"`
+	Scope          string                  `json:"scope"`
+	Document       map[string]any          `json:"document"`
+	ImportID       string                  `json:"importId"`
+	Text           string                  `json:"text"`
+	Mode           string                  `json:"mode"`
+	Address        string                  `json:"address"`
+	Name           string                  `json:"name"`
+	Token          *string                 `json:"token"`
+	RememberToken  bool                    `json:"rememberToken"`
+	Provider       string                  `json:"provider"`
+	Protocol       string                  `json:"protocol"`
+	BaseURL        string                  `json:"baseURL"`
+	APIKey         *string                 `json:"apiKey"`
+	APIKeyEnv      string                  `json:"apiKeyEnv"`
+	PermissionMode string                  `json:"permissionMode"`
+	Preferences    *settings.UIPreferences `json:"preferences"`
+}
+
+var errUnknownMethod = errors.New("unknown workspace request")
+
+func (s *workspaceHost) request(ctx context.Context, method string, input workspaceRequest) (any, error) {
 	var result any
 	var err error
-	switch r.URL.Path {
-	case "/_lune/workspaces":
+	switch method {
+	case "workspaces":
 		language, theme := "", ""
 		var recent []settings.RecentWorkspace
 		if s.store != nil {
@@ -1200,7 +1208,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			theme, _ = s.store.WebTheme()
 			recent, _ = s.store.RecentWorkspaces()
 		}
-		opened := s.listOpenedDetailed(r.Context())
+		opened := s.listOpenedDetailed(ctx)
 		s.mu.Lock()
 		initial := s.initial
 		needsSetup := s.needsSetup
@@ -1233,12 +1241,12 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 				result.(map[string]any)["preferences"] = preferences
 			}
 		}
-	case "/_lune/language":
+	case "language":
 		if s.store != nil {
 			err = s.store.SaveWebLanguage(input.Language)
 		}
 		result = map[string]string{"language": input.Language}
-	case "/_lune/preferences":
+	case "preferences":
 		if s.store != nil {
 			if input.Preferences != nil {
 				err = s.store.SaveWebUIPreferences(*input.Preferences)
@@ -1254,16 +1262,16 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			preferences, err = s.store.WebUIPreferences()
 		}
 		result = map[string]any{"ok": err == nil, "preferences": preferences}
-	case "/_lune/open-workspace":
+	case "open-workspace":
 		var ws webWorkspace
 		ws, err = s.open(input.Path)
 		if err == nil {
 			result = s.workspaceView(ws)
 		}
-	case "/_lune/close-workspace":
+	case "close-workspace":
 		err = s.closeWorkspace(input.ID)
 		result = map[string]any{"ok": err == nil}
-	case "/_lune/workspaces/select":
+	case "workspaces/select":
 		s.mu.Lock()
 		entry := s.entries[input.ID]
 		_, recoverable := s.recoveries[input.ID]
@@ -1277,7 +1285,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			err = s.store.SelectWorkspace(input.ID)
 		}
 		result = map[string]any{"ok": err == nil}
-	case "/_lune/workspaces/active-session":
+	case "workspaces/active-session":
 		if input.ID == "" && input.Path != "" && s.store != nil {
 			rec, _, lookupErr := s.store.WorkspaceByPath(input.Path)
 			if lookupErr != nil {
@@ -1294,11 +1302,11 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 		} else if strings.TrimSpace(input.SessionID) == "" {
 			err = errors.New("sessionId is required")
 		} else if s.store != nil {
-			_, _ = s.syncEntrySessions(r.Context(), entry)
+			_, _ = s.syncEntrySessions(ctx, entry)
 			err = s.store.RememberWorkspaceActiveSession(input.ID, input.SessionID)
 		}
 		result = map[string]any{"ok": err == nil}
-	case "/_lune/workspaces/sessions/sync":
+	case "workspaces/sessions/sync":
 		s.mu.Lock()
 		entry := s.entries[input.ID]
 		s.mu.Unlock()
@@ -1306,39 +1314,39 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("workspace not found")
 		} else {
 			var sessions []settings.WorkspaceSessionRecord
-			sessions, err = s.syncEntrySessions(r.Context(), entry)
+			sessions, err = s.syncEntrySessions(ctx, entry)
 			if err == nil {
 				result = map[string]any{"ok": true, "sessions": sessions}
 			}
 		}
-	case "/_lune/workspaces/delegation":
+	case "workspaces/delegation":
 		result = map[string]any{"items": s.delegationViews(input.ID)}
-	case "/_lune/reload-workspace":
+	case "reload-workspace":
 		err = s.reloadWorkspace(input.ID)
 		result = map[string]any{"ok": err == nil}
-	case "/_lune/browse-directories":
+	case "browse-directories":
 		result, err = s.browse(input.Path)
-	case "/_lune/config/get":
+	case "config/get":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
 			result, err = s.store.WebConfig(input.Scope)
 		}
-	case "/_lune/config/import":
+	case "config/import":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
 			result, err = s.store.PrepareWebImport(input.Text)
 		}
-	case "/_lune/providers/models":
+	case "providers/models":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
 			var models []settings.ProviderModelInfo
-			models, err = s.store.FetchWebProviderModels(r.Context(), input.Scope, input.Provider)
+			models, err = s.store.FetchWebProviderModels(ctx, input.Scope, input.Provider)
 			result = map[string]any{"models": models}
 		}
-	case "/_lune/providers/test":
+	case "providers/test":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
@@ -1347,7 +1355,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			if input.APIKey != nil {
 				apiKey = input.APIKey
 			}
-			models, testErr := s.store.TestWebProvider(r.Context(), input.Scope, settings.ProviderTestInput{
+			models, testErr := s.store.TestWebProvider(ctx, input.Scope, settings.ProviderTestInput{
 				Provider: input.Provider, Protocol: input.Protocol, BaseURL: input.BaseURL, APIKey: apiKey, APIKeyEnv: input.APIKeyEnv,
 			})
 			if testErr != nil {
@@ -1356,25 +1364,25 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 				result = map[string]any{"ok": true, "durationMs": time.Since(started).Milliseconds(), "modelCount": len(models), "models": models}
 			}
 		}
-	case "/_lune/config/save":
+	case "config/save":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
-			err = s.store.SaveWebConfig(input.Scope, input.Document, input.ImportID)
+			err = s.store.SaveWebConfig(input.Scope, input.Revision, input.Document, input.ImportID)
 			if err == nil {
 				result, err = s.configSavedResult(input.Scope)
 			}
 		}
-	case "/_lune/config/reset":
+	case "config/reset":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
-			err = s.store.ResetWebWorkspaceConfig(input.Scope)
+			err = s.store.ResetWebWorkspaceConfig(input.Scope, input.Revision)
 			if err == nil {
 				result, err = s.configSavedResult(input.Scope)
 			}
 		}
-	case "/_lune/connections/list":
+	case "connections/list":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
@@ -1382,7 +1390,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			items, err = s.store.WebConnections()
 			result = map[string]any{"items": items, "notice": ""}
 		}
-	case "/_lune/connections/save":
+	case "connections/save":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
@@ -1393,14 +1401,14 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			err = s.store.SaveWebConnection(mode, input.Address, input.Name, input.Token, input.RememberToken)
 			result = map[string]any{"ok": err == nil}
 		}
-	case "/_lune/connections/delete":
+	case "connections/delete":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
 			err = s.store.DeleteWebConnection(input.Mode, input.Address)
 			result = map[string]any{"ok": err == nil}
 		}
-	case "/_lune/connections/token":
+	case "connections/token":
 		if s.store == nil {
 			err = errors.New("settings database is unavailable")
 		} else {
@@ -1408,7 +1416,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			tok, err = s.store.WebRemoteToken(input.Address)
 			result = map[string]string{"token": tok}
 		}
-	case "/_lune/workspaces/permission":
+	case "workspaces/permission":
 		var mode core.PermissionMode
 		mode, err = slashcmd.ParsePermissionMode(input.PermissionMode)
 		if err == nil {
@@ -1434,29 +1442,12 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	default:
-		http.NotFound(w, r)
-		return
+		return nil, errUnknownMethod
 	}
-
-	if err != nil {
-		if errors.Is(err, errWebWorkspaceBusy) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		if errors.Is(err, errWebConfigRequired) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusPreconditionFailed)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "needsSetup": true})
-			return
-		}
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result)
+	return result, err
 }
 
-func (s *webWorkspaces) browse(path string) (any, error) {
+func (s *workspaceHost) browse(path string) (any, error) {
 	if strings.TrimSpace(path) == "" {
 		s.mu.Lock()
 		if len(s.order) > 0 && s.entries[s.order[0]] != nil {
@@ -1511,7 +1502,7 @@ func (s *webWorkspaces) browse(path string) (any, error) {
 	return map[string]any{"path": path, "parent": parent, "directories": directories, "recent": recent}, nil
 }
 
-func (s *webWorkspaces) shutdown(ctx context.Context) error {
+func (s *workspaceHost) shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
 	entries := make([]*webWorkspaceEntry, 0, len(s.entries))
@@ -1550,7 +1541,7 @@ type webDelegationView struct {
 	ConfigStale      bool   `json:"configStale"`
 }
 
-func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
+func (s *workspaceHost) delegationViews(id string) []webDelegationView {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 
@@ -1594,7 +1585,7 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 
 // deferReload marks matching workspaces stale and reloads them once their
 // active, queued, and paused work has finished, so saved limits are applied.
-func (s *webWorkspaces) deferReload(scope string) {
+func (s *workspaceHost) deferReload(scope string) {
 	canonicalScope := strings.TrimSpace(scope)
 	if canonicalScope != "" {
 		if resolved, err := filepath.EvalSymlinks(canonicalScope); err == nil {
@@ -1646,8 +1637,8 @@ func (s *webWorkspaces) deferReload(scope string) {
 	}()
 }
 
-func (w *webWorkspaces) requiresSetup() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.needsSetup }
-func (workspaces *webWorkspaces) restore(workspace string, stderr io.Writer) error {
+func (w *workspaceHost) requiresSetup() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.needsSetup }
+func (workspaces *workspaceHost) restore(workspace string, stderr io.Writer) error {
 	if records, listErr := workspaces.store.ListWorkspaces(true); listErr == nil {
 		for _, rec := range records {
 			info, statErr := os.Stat(rec.Path)
@@ -1714,22 +1705,34 @@ func (workspaces *webWorkspaces) restore(workspace string, stderr io.Writer) err
 }
 
 // Called under lifecycleMu. A busy session may belong to a short-lived CLI.
-// Keep discovery pending so the service retries before declaring itself idle.
-func (e *webWorkspaceEntry) restoreWorkers(ctx context.Context) error {
-	if e.retryWorkers == nil {
+func (e *webWorkspaceEntry) restoreWorkers(ctx context.Context, store *sqlite.Store) error {
+	if store == nil {
 		return nil
 	}
-	active, err := e.retryWorkers.ActiveCommandSessions(ctx, e.workspace.Path)
+	active, err := store.ActiveCommandSessions(ctx, e.workspace.Path)
 	if err != nil {
 		return err
 	}
 	for _, id := range active {
-		if attachErr := e.core.RestoreSessionResources(ctx, id); attachErr != nil {
+		if attachErr := e.core.RestoreSessionResources(ctx, id); attachErr != nil && !errors.Is(attachErr, core.ErrSessionInUse) {
 			err = errors.Join(err, attachErr)
 		}
 	}
-	if err == nil {
-		e.retryWorkers = nil
-	}
 	return err
+}
+
+func (w *workspaceHost) projectFor(path string) (core.ProjectConfig, bool, error) {
+	if w.accounts == nil {
+		// An independent server has no access to local accounts or config.json.
+		cfg, ready, err := w.store.EffectiveWebConfig(path)
+		if err == nil && ready {
+			err = cfg.RequireCredentials()
+		}
+		return cfg.ProjectConfig, ready, err
+	}
+	base, err := localBase(w.store, path, w.diagnostics, false)
+	if err != nil {
+		return core.ProjectConfig{}, false, err
+	}
+	return newTerminalCatalog(w.store, w.accounts, base.ProjectConfig).project(context.Background(), w.diagnostics)
 }

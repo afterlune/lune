@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,8 +11,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/extensions/workspacereview"
 	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/taskdiff"
 	"github.com/afterlune/lune/app/tools"
@@ -32,18 +34,7 @@ type checkout struct {
 }
 
 func gitIn(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}, args...)...)
-	cmd.Dir = dir
-	for _, item := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(item), "GIT_") {
-			cmd.Env = append(cmd.Env, item)
-		}
-	}
-	b, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", args[0], err)
-	}
-	return string(b), nil
+	return workspacereview.RunCheckoutGit(dir, args...)
 }
 func projectFiles(path string) ([]string, error) {
 	list, err := gitIn(path, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
@@ -68,7 +59,7 @@ func projectFiles(path string) ([]string, error) {
 	return result, nil
 }
 
-func createCheckout(root *os.Root, state string) (string, error) {
+func createCheckout(ctx context.Context, root *os.Root, state string) (string, error) {
 	top, err := gitIn(root.Name(), "rev-parse", "--show-toplevel")
 	if err != nil || filepath.Clean(strings.TrimSuffix(top, "\n")) != root.Name() {
 		return "", errors.New("isolation requires a Git repository root with a commit")
@@ -116,6 +107,9 @@ func createCheckout(root *os.Root, state string) (string, error) {
 		return "", err
 	}
 	for _, name := range files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		f, data, e := tools.ReviewFile(root, state, name)
 		if e != nil {
 			return "", e
@@ -165,49 +159,95 @@ func openCheckout(origin, state, id string) (checkout, error) {
 	}
 	return c, nil
 }
-func (c checkout) diff(source, tree *os.Root, state string, out io.Writer) error {
+
+// A FileReview is a before/after pair bound to the exact versions inspected.
+// A caller cannot supply replacement text. Publishing rereads both files.
+type FileReview struct {
+	Path, Kind, Before, After, Reason string
+	Added, Removed                    int
+	origin, tree                      tools.ReviewedFile
+}
+
+func (c checkout) names() ([]string, error) {
 	files, err := projectFiles(c.Tree)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for n := range c.Base {
 		files = append(files, n)
 	}
 	slices.Sort(files)
-	for _, name := range slices.Compact(files) {
+	return slices.Compact(files), nil
+}
+func (c checkout) inspect(source, tree *os.Root, state, name string) (FileReview, error) {
+	v := FileReview{Path: filepath.ToSlash(name)}
+	base := c.Base[name]
+	edited, data, err := tools.ReviewFile(tree, state, name)
+	if err != nil {
+		return v, err
+	}
+	current, original, err := tools.ReviewFile(source, state, name)
+	if err != nil {
+		return v, err
+	}
+	v.origin, v.tree = current, edited
+	switch {
+	case edited.Version != "" && current.Hash == edited.Hash && current.Mode == edited.Mode:
+		v.Kind = "matched"
+	case current != base:
+		v.Kind = "conflict"
+		v.Reason = "original file has changed"
+	case edited.Version == "":
+		v.Kind = "deleted"
+		v.Reason = "deletion requires manual review"
+	case base.Version != "" && edited.Mode != base.Mode || base.Version == "" && edited.Mode != 0644 && !(runtime.GOOS == "windows" && edited.Mode == 0666):
+		v.Kind = "mode changed"
+		v.Reason = "file mode requires manual review"
+	case base.Version == "":
+		v.Kind = "created"
+	default:
+		v.Kind = "modified"
+	}
+	if len(data) > taskdiff.MaxSourceBytes || len(original) > taskdiff.MaxSourceBytes || !utf8.Valid(data) || !utf8.Valid(original) || bytes.IndexByte(data, 0) >= 0 || bytes.IndexByte(original, 0) >= 0 {
+		if v.Reason == "" {
+			v.Reason = "no complete text preview"
+		}
+	} else {
+		v.Before, v.After = string(original), string(data)
+	}
+	return v, nil
+}
+
+func (c checkout) changes(ctx context.Context, source, tree *os.Root, state string, visit func(FileReview) error) error {
+	names, err := c.names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v, err := c.inspect(source, tree, state, name)
+		if err != nil {
+			return err
+		}
 		base := c.Base[name]
-		edited, data, err := tools.ReviewFile(tree, state, name)
-		if err != nil {
+		if v.tree.Hash == base.Hash && v.tree.Mode == base.Mode || v.Kind == "matched" {
+			continue
+		}
+		if err := visit(v); err != nil {
 			return err
 		}
-		if edited.Hash == base.Hash && edited.Mode == base.Mode {
-			continue
+	}
+	return nil
+}
+func (c checkout) diff(ctx context.Context, source, tree *os.Root, state string, out io.Writer) error {
+	return c.changes(ctx, source, tree, state, func(v FileReview) error {
+		fmt.Fprintf(out, "%s %q\n", v.Kind, v.Path)
+		if v.Kind == "conflict" {
+			return nil
 		}
-		current, original, err := tools.ReviewFile(source, state, name)
-		if err != nil {
-			return err
-		}
-		// Equal bytes and permissions leave no difference to publish. Keep
-		// the original version fence for any subsequent edit.
-		if current.Hash == edited.Hash && current.Mode == edited.Mode {
-			continue
-		}
-		kind := "modified"
-		switch {
-		case current != base:
-			kind = "conflict"
-		case edited.Version == "":
-			kind = "deleted"
-		case base.Version == "":
-			kind = "created"
-		case base.Mode != edited.Mode:
-			kind = "mode changed"
-		}
-		fmt.Fprintf(out, "%s %q\n", kind, name)
-		if kind == "conflict" {
-			continue
-		}
-		if d := taskdiff.Preview(name, string(original), string(data)); d != nil {
+		if d := taskdiff.Preview(v.Path, v.Before, v.After); d != nil && v.Reason != "no complete text preview" {
 			for _, line := range d.Changes[0].Lines {
 				if line.Kind != "context" {
 					fmt.Fprintf(out, "  %s %q\n", line.Kind, line.Text)
@@ -219,8 +259,55 @@ func (c checkout) diff(source, tree *os.Root, state string, out io.Writer) error
 		} else {
 			fmt.Fprintln(out, "  preview omitted")
 		}
+		return nil
+	})
+}
+
+func (c checkout) publish(ctx context.Context, source, tree *os.Root, state string, shown FileReview) error {
+	name := filepath.FromSlash(shown.Path)
+	now, err := c.inspect(source, tree, state, name)
+	if err != nil {
+		return err
 	}
-	return nil
+	if now.Kind == "matched" {
+		return nil
+	}
+	if now.origin != shown.origin || now.tree != shown.tree || now.Kind != shown.Kind {
+		return errors.New("file changed after review")
+	}
+	if now.Reason != "" || now.tree.Hash == c.Base[name].Hash {
+		return errors.New("requires a changed regular file without deletion or mode changes")
+	}
+	return tools.ApplyReviewedFile(ctx, source, state, name, now.origin.Version, []byte(now.After))
+}
+
+func restoreReview(ctx context.Context, root *os.Root, state, id, execution, name string) (FileReview, error) {
+	v := FileReview{Path: filepath.ToSlash(name), Kind: "restore"}
+	e, err := session.ConfirmedChange(ctx, filepath.Join(state, sqlite.DatabaseFile), root.Name(), id, execution, v.Path)
+	if err != nil {
+		return v, err
+	}
+	current, data, err := tools.ReviewFile(root, state, name)
+	if err != nil {
+		return v, err
+	}
+	v.origin = current
+	v.Before = string(data)
+	v.After, err = e.Restore(v.Before, current.Version)
+	v.Added, v.Removed = e.File.Removed, e.File.Added
+	return v, err
+}
+
+func restoreFile(ctx context.Context, root *os.Root, state, id, execution string, shown FileReview) error {
+	name := filepath.FromSlash(shown.Path)
+	v, err := restoreReview(ctx, root, state, id, execution, name)
+	if err != nil {
+		return err
+	}
+	if v.origin != shown.origin || v.After != shown.After {
+		return errors.New("file changed after review")
+	}
+	return tools.ApplyReviewedFile(ctx, root, state, name, v.origin.Version, []byte(v.After))
 }
 
 func runIsolation(args []string, stdin *os.File, out io.Writer) error {
@@ -267,7 +354,7 @@ func runIsolation(args []string, stdin *os.File, out io.Writer) error {
 		if len(args) != 1 {
 			return usage
 		}
-		path, err := createCheckout(root, dir)
+		path, err := createCheckout(ctx, root, dir)
 		if err == nil {
 			fmt.Fprintln(out, path)
 		}
@@ -277,22 +364,14 @@ func runIsolation(args []string, stdin *os.File, out io.Writer) error {
 			return usage
 		}
 		name := filepath.FromSlash(args[3])
-		e, err := session.ConfirmedChange(ctx, filepath.Join(state, sqlite.DatabaseFile), workspacePath, args[1], args[2], filepath.ToSlash(name))
-		if err != nil {
-			return err
-		}
-		current, bytes, err := tools.ReviewFile(root, state, name)
-		if err != nil {
-			return err
-		}
-		before, err := e.Restore(string(bytes), current.Version)
+		v, err := restoreReview(ctx, root, state, args[1], args[2], name)
 		if err != nil {
 			return err
 		}
 		if err = confirm(fmt.Sprintf("Restore %q to its exact pre-task contents", name)); err != nil {
 			return err
 		}
-		return tools.ApplyReviewedFile(ctx, root, state, name, current.Version, []byte(before))
+		return restoreFile(ctx, root, state, args[1], args[2], v)
 	}
 	if len(args) < 2 {
 		return usage
@@ -306,13 +385,7 @@ func runIsolation(args []string, stdin *os.File, out io.Writer) error {
 		if err = confirm(fmt.Sprintf("Permanently discard the entire isolated checkout %q, including untracked and ignored files", c.Tree)); err != nil {
 			return err
 		}
-		if _, err = openCheckout(workspacePath, dir, id); err != nil {
-			return err
-		}
-		if _, err = gitIn(workspacePath, "worktree", "remove", "--force", c.Tree); err != nil {
-			return err
-		}
-		return os.Remove(filepath.Join(dir, id+".json"))
+		return discardCheckout(ctx, workspacePath, dir, id)
 	}
 	tree, err := os.OpenRoot(c.Tree)
 	if err != nil {
@@ -320,33 +393,25 @@ func runIsolation(args []string, stdin *os.File, out io.Writer) error {
 	}
 	defer tree.Close()
 	if args[0] == "diff" && len(args) == 2 {
-		return c.diff(root, tree, state, out)
+		return c.diff(ctx, root, tree, state, out)
 	}
 	if args[0] != "apply" || len(args) != 3 {
 		return usage
 	}
 	name := filepath.FromSlash(args[2])
-	base := c.Base[name]
-	current, _, err := tools.ReviewFile(root, state, name)
+	v, err := c.inspect(root, tree, state, name)
 	if err != nil {
 		return err
 	}
-	edited, data, err := tools.ReviewFile(tree, state, name)
-	if err != nil {
-		return err
-	}
-	if edited.Version != "" && current.Hash == edited.Hash && current.Mode == edited.Mode {
+	if v.Kind == "matched" {
 		_, err = fmt.Fprintf(out, "already matches %q\n", name)
 		return err
 	}
-	if current != base {
-		return errors.New("conflict: original file has changed")
+	if v.Reason != "" {
+		return fmt.Errorf("%s: %s", v.Kind, v.Reason)
 	}
-	if edited.Version == "" || edited.Hash == base.Hash || base.Version != "" && edited.Mode != base.Mode || base.Version == "" && edited.Mode != 0644 {
-		return errors.New("requires a changed regular file without deletion or mode changes")
-	}
-	if err = confirm(fmt.Sprintf("Apply %q from %s (SHA256 %s)", name, id, edited.Hash)); err != nil {
+	if err = confirm(fmt.Sprintf("Apply %q from %s (SHA256 %s)", name, id, v.tree.Hash)); err != nil {
 		return err
 	}
-	return tools.ApplyReviewedFile(ctx, root, state, name, base.Version, data)
+	return c.publish(ctx, root, tree, state, v)
 }

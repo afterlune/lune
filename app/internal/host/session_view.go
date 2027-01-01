@@ -319,6 +319,27 @@ func (r *SessionRuntime) ControlView(ctx context.Context) (SessionView, error) {
 	return r.core.readSession(ctx, r.sessionID, false, storage.ViewQuery{})
 }
 
+// CommittedView returns only history and public metadata from one Store
+// snapshot. It never opens a runtime, claims a lease or consumes a reply.
+func (c *Core) CommittedView(ctx context.Context, id string) (SessionView, error) {
+	saved, err := c.getSession(ctx, id)
+	if err != nil {
+		return SessionView{}, err
+	}
+	if err = c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return SessionView{}, err
+	}
+	entries, err := saved.Timeline()
+	if err != nil {
+		return SessionView{}, err
+	}
+	revision, err := timelineRevision(id, saved.History, saved.Origins)
+	if err != nil {
+		return SessionView{}, err
+	}
+	return SessionView{Session: publicSession(saved), Entries: entries, Revision: revision}, nil
+}
+
 // AnalysisView includes the receipt of the linked execution, even if a
 // later turn has completed. Never substitute the session's latest result.
 func (c *Core) AnalysisView(ctx context.Context, id string) (SessionView, error) {

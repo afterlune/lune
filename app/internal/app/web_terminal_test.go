@@ -27,7 +27,7 @@ func TestWebTerminalEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	const wsID = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	ws := &webWorkspaces{
+	ws := &workspaceHost{
 		token: "term-secret",
 		entries: map[string]*webWorkspaceEntry{
 			wsID: {

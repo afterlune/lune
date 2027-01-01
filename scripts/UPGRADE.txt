@@ -1,6 +1,6 @@
 ## Upgrading from v0.1.1
 
-Finish active work and stop Lune, including its local service. Back up your
+Finish active work and stop all Lune processes. Back up your
 workspaces and move the old Lune data directory to a safe backup location
 before rerunning the installer. Keep the backup private.
 

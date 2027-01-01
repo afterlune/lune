@@ -30,7 +30,7 @@ func TestProviderReadFailureDoesNotSendAnonymousRequests(t *testing.T) {
 	const name = "LUNE_TEST_ABSENT_ENV"
 	t.Setenv(name, "  ")
 	input := ProviderTestInput{Provider: "test", Protocol: "responses", BaseURL: srv.URL}
-	if err := store.SaveWebConfig("", map[string]any{"models": map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{"models": map[string]any{
 		"providers": map[string]any{"test": map[string]any{"protocol": input.Protocol, "baseURL": srv.URL, "apiKeyEnv": name}},
 	}}, ""); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestFetchWebProviderModelsDoesNotFollowRedirects(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveWebConfig("", map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers":      map[string]any{"redirect": map[string]any{"protocol": "responses", "baseURL": redirect.URL, "apiKey": "redirect-secret"}},
 			"profiles":       map[string]any{"chat": map[string]any{"provider": "redirect", "model": "test-model"}},
@@ -190,7 +190,7 @@ func TestTestWebProviderDoesNotReuseCredentialAcrossOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveWebConfig("", map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers":      map[string]any{"test": map[string]any{"protocol": "responses", "baseURL": first.URL + "/v1", "apiKey": secret}},
 			"profiles":       map[string]any{"chat": map[string]any{"provider": "test", "model": "test-model"}},
@@ -234,7 +234,7 @@ func TestTestWebProviderUsesEffectiveCredentialSourceForOriginChange(t *testing.
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveWebConfig("", map[string]any{
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), map[string]any{
 		"models": map[string]any{
 			"providers":      map[string]any{"test": map[string]any{"protocol": "responses", "baseURL": first.URL, "apiKeyEnv": oldEnv}},
 			"profiles":       map[string]any{"chat": map[string]any{"provider": "test", "model": "test-model"}},
@@ -270,7 +270,7 @@ func TestProviderDefaultsRespectCredentialOrigin(t *testing.T) {
 	defer store.Close()
 	provider := map[string]any{"protocol": "chat-completions", "apiKey": rand.Text()}
 	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"test": provider}}}
-	if err := store.SaveWebConfig("", doc, ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	_, url, _, _, err := store.resolveProviderForFetch("", "test")
@@ -279,7 +279,7 @@ func TestProviderDefaultsRespectCredentialOrigin(t *testing.T) {
 	}
 	delete(provider, "apiKey")
 	provider["protocol"] = "gemini-native"
-	if err := store.SaveWebConfig("", doc, ""); err == nil || err.Error() != providerOriginCredentialError {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err == nil || err.Error() != providerOriginCredentialError {
 		t.Fatal("reused key across default endpoints", err)
 	}
 }
@@ -301,7 +301,7 @@ func TestProviderReplacesRejectedCredential(t *testing.T) {
 	defer store.Close()
 	provider := map[string]any{"baseURL": srv.URL, "protocol": "responses", "apiKey": rejected}
 	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"test": provider}}}
-	if err := store.SaveWebConfig("", doc, ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	checkRejected := func() {
@@ -317,7 +317,7 @@ func TestProviderReplacesRejectedCredential(t *testing.T) {
 	}
 	checkRejected()
 	provider["apiKey"] = next
-	if err := store.SaveWebConfig("", doc, ""); err != nil {
+	if err := store.SaveWebConfig("", testConfigRevision(t, store, ""), doc, ""); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := store.FetchWebProviderModels(t.Context(), "", "test"); err != nil || len(list) != 1 || list[0].ID != "ok" {

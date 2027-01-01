@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -469,6 +470,9 @@ func handleCoreCLIResume(client cliCore, currentSessionID, line string, stdout, 
 		return currentSessionID, nil, nil
 	}
 	rt, err := client.OpenSessionRuntime(ctx, targetID)
+	if errors.Is(err, core.ErrSessionInUse) {
+		return currentSessionID, nil, printCommittedHistory(ctx, client, targetID, stdout)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: open session runtime: %v\n", err)
 		return currentSessionID, nil, nil
@@ -602,4 +606,36 @@ func handleCoreCLIRewind(client cliCore, sessionID, line string, preview *rewind
 	}
 	*preview = rewind.Preview{}
 	fmt.Fprintf(stdout, "Rewound %d turn(s).\n", removed)
+}
+
+func printCommittedHistory(ctx context.Context, c cliCore, id string, out io.Writer) error {
+	session, err := c.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	entries, err := session.Timeline()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Session in use by another process. Read-only committed history:")
+	for _, e := range entries {
+		var item struct {
+			Type, Role, Name string
+			Content, Output  json.RawMessage
+		}
+		if json.Unmarshal(e.Item, &item) != nil {
+			continue
+		}
+		switch item.Type {
+		case "message":
+			if item.Role == "user" || item.Role == "assistant" {
+				fmt.Fprintf(out, "%s: %s\n", item.Role, terminaltext.Sanitize(cliExtractMessageContent(item.Content)))
+			}
+		case "function_call", "custom_tool_call":
+			fmt.Fprintf(out, "tool: %s\n", terminaltext.Sanitize(item.Name))
+		case "function_call_output", "custom_tool_call_output":
+			fmt.Fprintln(out, terminaltext.Sanitize(cliExtractToolOutputString(item.Output)))
+		}
+	}
+	return nil
 }
