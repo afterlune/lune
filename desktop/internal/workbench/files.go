@@ -87,6 +87,7 @@ func (w *Window) folder(dir string, offset int) {
 				page.Items = slices.Concat(prev.Items, page.Items)
 			}
 			f.dirs[dir] = page
+			w.watchFolders()
 			f.rebuild()
 			for _, e := range page.Items {
 				p := path.Join(dir, e.Name)
@@ -198,6 +199,7 @@ func (w *Window) fileBrowser() {
 						return
 					}
 					f.expanded[e.path] = !e.open
+					w.watchFolders()
 					f.rebuild()
 					if !e.open && f.dirs[e.path] == nil {
 						w.folder(e.path, 0)

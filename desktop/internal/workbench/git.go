@@ -1,13 +1,11 @@
 package workbench
 
 import (
-	"context"
 	"fmt"
 	"path"
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	review "github.com/afterlune/lune/app/extensions/workspacereview"
 	s "github.com/egoist/mygo/style"
@@ -18,6 +16,7 @@ import (
 var gitIcon = shape("M6 3v12m12-6c0 6-12 3-12 8M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0")
 
 type gitPanel struct {
+	again            bool
 	repo             *ui.Signal[*review.Repository]
 	selected         *ui.Signal[review.Change]
 	preview          *ui.Signal[review.Preview]
@@ -32,23 +31,6 @@ type gitPanel struct {
 
 func newGitPanel() *gitPanel {
 	return &gitPanel{repo: ui.NewSignal[*review.Repository](nil), selected: ui.NewSignal(review.Change{}), preview: ui.NewSignal(review.Preview{}), problem: ui.NewSignal(""), message: ui.NewSignal(""), busy: ui.NewSignal(false), tree: ui.NewSignal(false), history: ui.NewSignalFunc[[]review.Commit](nil, nil), commit: ui.NewSignal("")}
-}
-
-func (w *Window) monitorWorkspace(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	if w.desktop.hidden.Peek() {
-		w.ui.After(3*time.Second, func() { w.monitorWorkspace(ctx) })
-		return
-	}
-	if (w.panelVisible("git") || w.panelVisible("files")) && (w.git.repo.Peek() != nil || w.git.problem.Peek() == "") {
-		w.refreshGit(false)
-	}
-	if w.panelVisible("files") {
-		w.checkDocument()
-	}
-	w.ui.After(3*time.Second, func() { w.monitorWorkspace(ctx) })
 }
 
 func (w *Window) refreshGit(force bool) {
@@ -75,6 +57,10 @@ func (w *Window) refreshGit(force bool) {
 				return
 			}
 			g.loading = false
+			if g.again {
+				g.again = false
+				defer w.refreshGit(false)
+			}
 			if err != nil {
 				g.problem.Set(tr(err.Error()))
 			} else if force {
@@ -114,7 +100,7 @@ func (w *Window) gitWrite(repo review.Repository, p *review.Preview, message str
 	}
 	g.busy.Set(true)
 	g.seq++
-	g.loading = false
+	g.loading, g.again = false, false
 	g.problem.Set("")
 	// A user-approved Git operation finishes once, even if the view detaches.
 	go func() {
@@ -161,6 +147,10 @@ func (w *Window) gitHistory() {
 				return
 			}
 			g.loading = false
+			if g.again {
+				g.again = false
+				defer w.refreshGit(false)
+			}
 			if err != nil {
 				g.problem.Set(tr(err.Error()))
 				return

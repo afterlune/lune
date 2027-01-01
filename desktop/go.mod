@@ -6,6 +6,7 @@ require (
 	github.com/afterlune/lune/app v0.0.0
 	github.com/coder/websocket v1.8.14
 	github.com/egoist/mygo v1.0.0-beta.19
+	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-keyring/keyring v0.4.0
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.50.0

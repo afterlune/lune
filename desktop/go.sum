@@ -50,6 +50,8 @@ github.com/egoist/mygo v1.0.0-beta.19 h1:pbvUFO4UJRTgae76KOo8RegfdG1gupunWFXjqGJ
 github.com/egoist/mygo v1.0.0-beta.19/go.mod h1:caWCQxEGkin28tUqc515hTKY7sRpXbkVDRs9/kBNCGc=
 github.com/eiannone/keyboard v0.0.0-20220611211555-0d226195f203 h1:XBBHcIb256gUJtLmY22n99HaZTz+r2Z51xUPi01m3wg=
 github.com/eiannone/keyboard v0.0.0-20220611211555-0d226195f203/go.mod h1:E1jcSv8FaEny+OP/5k9UxZVw9YFWGj7eI4KR/iOBqCg=
+github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
+github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/go-freedesktop/secretservice v0.2.0 h1:0dGEmwZUgv2OYgyZfTrWEa3lW6UTU7UGexasvvOVh1A=
 github.com/go-freedesktop/secretservice v0.2.0/go.mod h1:fMp0iq3TC6eRl2Y/f2J6mIKYExtaDi6peuINZ5zevsw=
 github.com/go-keyring/keyring v0.4.0 h1:4fTb1f/73XXMO1xBFf53za1dlHBRPUHQQpVXK1tel7w=

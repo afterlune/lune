@@ -62,8 +62,8 @@ func (w *Window) Bind(win *mygo.Window) {
 	d.window = win
 	win.OnHide(func() { d.hidden.Set(true) })
 	win.OnMinimize(func() { d.hidden.Set(true) })
-	win.OnShow(func() { d.hidden.Set(false) })
-	win.OnRestore(func() { d.hidden.Set(false) })
+	win.OnShow(w.workspaceShown)
+	win.OnRestore(w.workspaceShown)
 	if err := w.register(d.prefs.Peek().Shortcut); err != nil {
 		d.startupError = err.Error()
 	} else {

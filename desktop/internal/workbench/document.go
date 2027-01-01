@@ -60,6 +60,7 @@ func (f *fileTree) show(d *document) {
 func (w *Window) previewFile(name string) { w.openDocument(name, 0) }
 func (w *Window) openDocument(name string, line int) {
 	f := w.tree
+	defer w.watchFolders()
 	if last := f.file.Peek(); last != "" && last != name && f.document(last) != nil {
 		f.previous = last
 	}

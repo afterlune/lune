@@ -19,6 +19,7 @@ import (
 )
 
 type Window struct {
+	watchDirs    chan []string
 	writer       recoveryWriter
 	scheduleWake chan struct{}
 	updates      taskUpdates

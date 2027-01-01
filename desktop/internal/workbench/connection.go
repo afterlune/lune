@@ -91,6 +91,7 @@ func (w *Window) leave() {
 	w.nav.archived.Set(false)
 	w.nav.more.Set(false)
 	w.scope = ""
+	w.watchDirs = nil
 	w.draftKey = ""
 }
 
