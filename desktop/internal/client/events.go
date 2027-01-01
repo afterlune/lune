@@ -11,6 +11,7 @@ import (
 )
 
 type Event struct {
+	Team                                                            *AgentReport
 	AgentTask, AgentRole, Provider, ModelProfile, Model, OccurredAt string
 	Extension                                                       *struct{ Extension, Type string }
 	Compaction                                                      *struct {

@@ -52,6 +52,7 @@ type ExtensionEvent struct {
 // Event is a structured runtime notification. Arguments and response payloads
 // are transient; clients should not persist or log them without sanitizing.
 type Event struct {
+	Team            *AgentReport             `json:"team,omitempty"`
 	RequestID       string                   `json:"requestId,omitempty"`
 	RequestAttempt  int                      `json:"requestAttempt,omitempty"`
 	RequestChanges  []string                 `json:"requestChanges,omitempty"`

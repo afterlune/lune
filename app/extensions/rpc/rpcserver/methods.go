@@ -277,7 +277,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		caps := []string{
 			"session.defaults", "session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 			"turn.cancelQueued", "turn.cancelWaiting", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
-			"turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view", "session.trajectory",
+			"agent.interrupt", "turn.plan", "turn.lookupSubmission", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view", "session.trajectory",
 			"goal.manage", "question.draft", "command.control", "turn.pause", "command.resolve", "command.stopMatching", "mcp.inspect", "workspace.files",
 			"permission.manage", "session.permission",
 			"review.workspace", "review.draft",
@@ -516,6 +516,19 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				core.TurnResult
 				ProposedPlan *plan.ProposedPlan `json:"proposedPlan,omitempty"`
 			}{TurnResult: res, ProposedPlan: proposed}, nil
+		})
+	case "agent.interrupt":
+		var p struct {
+			SessionID   string `json:"sessionId"`
+			ExecutionID string `json:"executionId"`
+			AgentID     string `json:"agentId"`
+		}
+		if err := c.readParams(raw, &p); err != nil {
+			return nil, err
+		}
+		return c.withDormantRuntime(c.ctx, p.SessionID, func(rt *core.SessionRuntime) (any, error) {
+			stopped, err := rt.InterruptAgent(c.ctx, p.ExecutionID, p.AgentID)
+			return map[string]bool{"interrupted": stopped}, err
 		})
 	case "turn.interrupt", "turn.pause":
 		var params struct {

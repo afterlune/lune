@@ -253,7 +253,8 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 		return TaskState{}, errors.Join(context.Canceled, errExecutionInterrupted)
 	}
 	state := TaskState{
-		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
+		delegation: setup.saved.Delegation,
+		Status:     TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
 		MaxOutputTokens: taskOptions.MaxOutputTokens, ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
 		ModelOverride: taskOptions.Model,
@@ -314,6 +315,11 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 }
 
 func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {
+	if link := state.delegation; link != nil && event.Type == model.ModelStreamTextDelta {
+		if root, ok := c.runningTask(link.RootSessionID); ok && root.ExecutionID == link.RootExecutionID {
+			c.publishLiveEvent(Event{Kind: EventModelStream, SessionID: root.SessionID, TaskID: root.TaskID, ExecutionID: root.ExecutionID, AgentID: link.AgentID, ModelProfile: profile, Model: modelID, Stream: &ModelStreamEvent{Type: string(event.Type), Delta: event.Delta, RequestID: event.RequestID, RequestAttempt: event.RequestAttempt}})
+		}
+	}
 	stream := &ModelStreamEvent{
 		RequestID: event.RequestID, Purpose: event.Purpose, RequestAttempt: event.RequestAttempt,
 		Type: string(event.Type), ItemID: event.ItemID, OutputIndex: event.OutputIndex,

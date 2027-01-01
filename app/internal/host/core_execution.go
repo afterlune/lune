@@ -146,7 +146,6 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	}
 	defer c.endTask(sessionID, taskState.TaskID, cancelTask)
 	ctx = taskCtx
-	taskState.delegation = saved.Delegation
 	tracer, _ := c.extensions.tracer.Get()
 	ctx, turnSpan := observe.Start(ctx, tracer, observe.SpanTurn,
 		observe.String("session_id", sessionID),

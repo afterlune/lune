@@ -16,10 +16,11 @@ import (
 )
 
 type treeProvider struct {
-	mu       sync.Mutex
-	requests []string
-	parallel chan struct{}
-	arrived  int
+	mu                   sync.Mutex
+	requests             []string
+	parallel             chan struct{}
+	arrived              int
+	hold, ready, stopped chan struct{}
 }
 
 func (*treeProvider) Name() string { return "stub" }
@@ -57,6 +58,15 @@ func (p *treeProvider) CreateResponse(ctx context.Context, req model.ModelReques
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-p.parallel:
+		}
+		if p.hold != nil {
+			p.ready <- struct{}{}
+			select {
+			case <-ctx.Done():
+				p.stopped <- struct{}{}
+				return nil, ctx.Err()
+			case <-p.hold:
+			}
 		}
 	case strings.Contains(input, `"child-work"`):
 		call("unsafe-work", "write")
@@ -234,3 +244,83 @@ func TestDelegationConsent(t *testing.T) {
 type remoteProvider struct{ *planRuntimeProvider }
 
 func (remoteProvider) Name() string { return "remote" }
+
+func TestInterruptOneManagedChild(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	project, _ := testProjectWithProvider()
+	project.Runtime.MaxParallelAgents = 2
+	provider := &treeProvider{parallel: make(chan struct{}), ready: make(chan struct{}, 2), hold: make(chan struct{}), stopped: make(chan struct{}, 2)}
+	release := sync.OnceFunc(func() { close(provider.hold) })
+	rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": provider}}, SubagentOptions: &subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	defer release()
+	sess, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := rt.OpenSessionRuntime(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close(context.Background())
+	input, _ := core.NewTaskInput("root-work")
+	admission, err := root.SubmitTurn(ctx, core.TurnRequest{Input: input}, core.StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case <-provider.ready:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	events, err := rt.RuntimeEventsAfter(ctx, sess.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, row := range events {
+		var e core.Event
+		if json.Unmarshal(row.Payload, &e) == nil && e.Kind == core.EventAgentStarted && e.ExecutionID == admission.ExecutionID {
+			ids = append(ids, e.AgentID)
+		}
+	}
+	if len(ids) != 2 || ids[0] == ids[1] {
+		t.Fatal("expected two distinct delegates", ids)
+	}
+	if ok, _ := root.InterruptAgent(ctx, "previous", ids[0]); ok {
+		t.Fatal("stale identity accepted")
+	}
+	if ok, e := root.InterruptAgent(ctx, admission.ExecutionID, ids[0]); e != nil || !ok {
+		t.Fatal("child stop rejected", e)
+	}
+	select {
+	case <-provider.stopped:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	release()
+	result, err := root.WaitTurn(ctx, admission.ExecutionID)
+	if err != nil || result.Status != core.TaskCompleted {
+		t.Fatalf("parent completion: %v %v", result.Status, err)
+	}
+	events, err = rt.RuntimeEventsAfter(ctx, sess.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]core.TaskStatus{}
+	for _, row := range events {
+		var e core.Event
+		if json.Unmarshal(row.Payload, &e) == nil && e.Kind == core.EventAgentFinished && e.Team != nil {
+			statuses[e.AgentID] = e.Status
+		}
+	}
+	if statuses[ids[0]] != core.TaskCancelled || statuses[ids[1]] != core.TaskCompleted {
+		t.Fatal(statuses)
+	}
+}

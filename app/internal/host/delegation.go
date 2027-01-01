@@ -92,7 +92,13 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 		return result, err
 	}
 	ctx = context.WithValue(ctx, childKey{}, link)
+	c.delegateEvent(ctx, link, settings, TaskRunning)
 	result, err = c.joinChild(ctx, link, history, settings, input, limit)
+	status := result.Status
+	if status == "" {
+		status = TaskPaused
+	}
+	c.delegateEvent(context.WithoutCancel(ctx), link, settings, status)
 	if result.Status == TaskPaused || (err != nil && result.Status == "") {
 		return result, &internaltool.ChildPause{Cause: errors.Join(&TaskPausedError{BudgetReason: result.BudgetReason}, err)}
 	}

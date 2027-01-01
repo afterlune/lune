@@ -5,7 +5,14 @@ import (
 	"errors"
 )
 
+type AgentReport struct {
+	Tools                 []string
+	Files, Added, Removed int
+	Partial               bool
+}
 type TraceEvent struct {
+	Model, Role                                      string
+	Team                                             *AgentReport
 	Kind, Execution, Invocation, Agent, Name, Status string
 	At, Duration                                     int64
 }

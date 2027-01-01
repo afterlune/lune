@@ -9,14 +9,17 @@ import (
 // Project only timing and correlation metadata. Message bodies come from the
 // retained session view, never from the event journal after a rewind.
 type trajectoryEvent struct {
-	Kind       core.EventKind `json:"kind"`
-	Execution  string         `json:"execution"`
-	At         int64          `json:"at"`
-	Invocation string         `json:"invocation,omitempty"`
-	Agent      string         `json:"agent,omitempty"`
-	Name       string         `json:"name,omitempty"`
-	Status     string         `json:"status,omitempty"`
-	Duration   int64          `json:"duration,omitempty"`
+	Team       *core.AgentReport `json:"team,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	Role       string            `json:"role,omitempty"`
+	Kind       core.EventKind    `json:"kind"`
+	Execution  string            `json:"execution"`
+	At         int64             `json:"at"`
+	Invocation string            `json:"invocation,omitempty"`
+	Agent      string            `json:"agent,omitempty"`
+	Name       string            `json:"name,omitempty"`
+	Status     string            `json:"status,omitempty"`
+	Duration   int64             `json:"duration,omitempty"`
 }
 type trajectoryPage struct {
 	Events []trajectoryEvent `json:"events"`
@@ -58,7 +61,7 @@ func (c *connection) trajectory(raw json.RawMessage) (any, *rpcError) {
 			default:
 				continue
 			}
-			ev := trajectoryEvent{Kind: e.Kind, Execution: e.ExecutionID, At: r.CreatedAt.UnixMilli(), Agent: e.AgentID, Status: string(e.Status)}
+			ev := trajectoryEvent{Team: e.Team, Model: e.ModelProfile, Role: e.AgentRole, Kind: e.Kind, Execution: e.ExecutionID, At: r.CreatedAt.UnixMilli(), Agent: e.AgentID, Status: string(e.Status)}
 			if e.Tool.InvocationID != "" {
 				ev.Invocation = e.Tool.InvocationID
 				ev.Duration = e.Tool.Duration.Milliseconds()
