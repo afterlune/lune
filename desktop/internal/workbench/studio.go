@@ -23,6 +23,7 @@ type layoutPrefs struct {
 }
 
 type studio struct {
+	paneViews [2]ui.Element
 	layoutPrefs
 	narrow, trajectory *ui.Signal[bool]
 	changed            *ui.Signal[int]

@@ -99,6 +99,15 @@ func (w *Window) commandsForKeys() []binding {
 				w.toggle("terminal")
 			}
 		}},
+		{"Previous panel", ui.Cmd | ui.Shift, ui.KeyBracketLeft, func() { w.cyclePanel(-1) }},
+		{"Next panel", ui.Cmd | ui.Shift, ui.KeyBracketRight, func() { w.cyclePanel(1) }},
+		{"Float or dock panel", ui.Cmd | ui.Shift, ui.KeyF6, func() {
+			if w.panel.Peek() != "" && !w.desktop.quick.Peek() {
+				if id := w.studio.dock.Peek().Panes[w.focusedPane()].Active; id != "" {
+					w.floatTab(id, mygo.Rectangle{})
+				}
+			}
+		}},
 		{"Task center", ui.Cmd | ui.Shift, ui.KeyJ, w.taskCenter},
 		{"Automations", ui.Cmd | ui.Shift, ui.KeyA, w.automations},
 	}

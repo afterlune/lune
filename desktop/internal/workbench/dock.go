@@ -227,6 +227,7 @@ func (w *Window) restoreFloats() {
 	w.studio.dock.Set(layout)
 	for id, bounds := range floats {
 		if f := t.floating[id]; f != nil {
+			fitWindow(f, 340, 260)
 			f.ShowInactive()
 			continue
 		}
@@ -239,6 +240,50 @@ func (w *Window) restoreFloats() {
 		w.floatTab(id, bounds)
 	}
 }
+func fitBounds(b, area mygo.Rectangle, minW, minH int) mygo.Rectangle {
+	if area.Width <= 0 || area.Height <= 0 {
+		return b
+	}
+	b.Width = min(area.Width, max(minW, b.Width))
+	b.Height = min(area.Height, max(minH, b.Height))
+	b.X = min(max(area.X, b.X), area.X+area.Width-b.Width)
+	b.Y = min(max(area.Y, b.Y), area.Y+area.Height-b.Height)
+	return b
+}
+func fitWindow(win *mygo.Window, minW, minH int) {
+	if win == nil || win.IsDestroyed() || win.IsFullScreen() || win.IsMinimized() || win.IsMaximized() {
+		return
+	}
+	old := win.Bounds()
+	if next := fitBounds(old, mygo.Screen.DisplayMatching(old).WorkArea, minW, minH); next != old {
+		win.SetBounds(next)
+	}
+}
+func (w *Window) fitDisplays() {
+	if w.desktop.quick.Peek() {
+		fitWindow(w.desktop.window, 440, 440)
+	} else {
+		fitWindow(w.desktop.window, 980, 680)
+	}
+	if active := w.studio.spaces[w.toolKey()]; active != nil {
+		for _, win := range active.floating {
+			fitWindow(win, 340, 260)
+		}
+	}
+}
+func (w *Window) dockFloating(key, id string, source *mygo.Window, side int) {
+	w.post(w.life, func() {
+		if source == nil || w.toolKey() != key || w.tools().floating[id] != source {
+			return
+		}
+		w.moveTab(id, side, "")
+		if win := w.desktop.window; win != nil {
+			win.Show()
+			win.Focus()
+		}
+	})
+}
+
 func (w *Window) floatTab(id string, b mygo.Rectangle) {
 	if w.desktop.window == nil {
 		return
@@ -259,12 +304,7 @@ func (w *Window) floatTab(id string, b mygo.Rectangle) {
 		b = mygo.Rectangle{X: p.X - 150, Y: p.Y - 20, Width: 660, Height: 520}
 	}
 	area := mygo.Screen.DisplayMatching(b).WorkArea
-	if area.Width > 0 {
-		b.Width = min(area.Width, max(340, b.Width))
-		b.Height = min(area.Height, max(260, b.Height))
-		b.X = min(max(area.X, b.X), area.X+area.Width-b.Width)
-		b.Y = min(max(area.Y, b.Y), area.Y+area.Height-b.Height)
-	}
+	b = fitBounds(b, area, 340, 260)
 	if w.studio.dock.Peek().location(id) >= 0 {
 		w.removeTab(id)
 	}
@@ -272,6 +312,12 @@ func (w *Window) floatTab(id string, b mygo.Rectangle) {
 	win = mygo.NewWindow(mygo.WindowOptions{TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true, TitleBarHeight: 34, Title: label + " · " + filepath.Base(w.target.label()) + " · Lune", X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, MinWidth: 340, MinHeight: 260, Content: ui.View(func() {
 		ui.Current().SetThemes(windowTheme(ui.LightTheme()), windowTheme(ui.DarkTheme()))
 		ui.Current().SetMenuPresentation(ui.PopoverMenus)
+		ui.DynamicOn(func() string { return w.desktop.prefs.Get().Bindings }, func(raw string) {
+			shortcut := w.keyMap(raw)["Float or dock panel"]
+			if !shortcut.IsZero() {
+				ui.Shortcut(shortcut.Mods, shortcut.Key, func() { w.dockFloating(key, id, win, 0) })
+			}
+		})
 		ui.Column().Style(s.Background(canvas), s.TextColor(ink), s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			w.titleBar(func() *mygo.Window { return win }, label, false)
 			ui.Show(func() bool { _ = w.dir.Get(); return w.toolKey() == key }, func() {
@@ -281,26 +327,28 @@ func (w *Window) floatTab(id string, b mygo.Rectangle) {
 						if f == nil {
 							return
 						}
-						src, r := f.ContentBounds(), w.desktop.window.ContentBounds()
+						src := f.ContentBounds()
 						if at.X >= 0 && at.X < float32(src.Width) && at.Y >= 0 && at.Y < float32(src.Height) {
 							return
 						}
-						p := mygo.Point{X: src.X + int(at.X), Y: src.Y + int(at.Y)}
-						if p.X >= r.X && p.X < r.X+r.Width && p.Y >= r.Y && p.Y < r.Y+r.Height {
-							w.post(w.life, func() {
-								if w.toolKey() == key {
-									w.moveTab(id, 0, "")
-								}
-							})
+						// Window-relative coordinates use the source DPI. Let
+						// the OS map the cursor on the destination monitor.
+						cursor := mygo.Screen.CursorScreenPoint()
+						main := w.desktop.window.ContentBounds()
+						if cursor.X < main.X || cursor.Y < main.Y || cursor.X >= main.X+main.Width || cursor.Y >= main.Y+main.Height {
+							return
 						}
-					})
-					iconButton(tr("Dock"), sidebarIcon, func() {
-						w.post(w.life, func() {
-							if w.toolKey() == key {
-								w.moveTab(id, 0, "")
+						side := 0
+						if pane := w.studio.paneViews[1]; pane.Valid() {
+							b := pane.Bounds()
+							x, y := float32(cursor.X-main.X), float32(cursor.Y-main.Y)
+							if x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+								side = 1
 							}
-						})
+						}
+						w.dockFloating(key, id, f, side)
 					})
+					iconButton(tr("Dock"), sidebarIcon, func() { w.dockFloating(key, id, win, 0) })
 				})
 				w.panelBody(id)
 			})
@@ -344,7 +392,14 @@ func (w *Window) inspector() {
 type dockDrag struct{ id string }
 
 func (w *Window) renderPane(side int, p pane) {
-	ui.Column().Style(fill, s.MinWidth(0), s.MinHeight(0)).Children(func() {
+	paneView := ui.Column().Style(fill, s.MinWidth(0), s.MinHeight(0))
+	w.studio.paneViews[side] = paneView
+	ui.OnCleanup(func() {
+		if w.studio.paneViews[side] == paneView {
+			w.studio.paneViews[side] = ui.Element{}
+		}
+	})
+	paneView.Children(func() {
 		ui.Row().Style(s.Height(40), s.Align(s.Center), s.Padding(0, 5), s.Background(subtle), s.BorderWidth(0, 0, .5, 0), s.BorderColor(line)).OnDrop(func(d dockDrag, _ ui.Point) { w.moveTab(d.id, side, "") }).Children(func() {
 			ui.Row().Style(fill, s.Overflow(s.ScrollX)).Children(func() {
 				for _, id := range p.Tabs {
@@ -409,7 +464,44 @@ func (w *Window) renderPane(side int, p pane) {
 		}).Children(func() { w.panelBody(p.Active) })
 	})
 }
+func (w *Window) focusedPane() int {
+	if pane := w.studio.paneViews[1]; pane.Valid() && pane.FocusWithin() {
+		return 1
+	}
+	return 0
+}
+func (w *Window) cyclePanel(delta int) {
+	if w.panel.Peek() == "" || w.desktop.quick.Peek() {
+		return
+	}
+	p := w.studio.dock.Peek().Panes[w.focusedPane()]
+	index := slices.Index(p.Tabs, p.Active)
+	if index < 0 {
+		return
+	}
+	visible := w.tabs()
+	for i := 1; i < len(p.Tabs); i++ {
+		id := p.Tabs[(index+delta*i+len(p.Tabs))%len(p.Tabs)]
+		if slices.ContainsFunc(visible, func(t panelTab) bool { return t.id == id }) {
+			w.openPanel(id)
+			return
+		}
+	}
+}
 func (w *Window) tabMenu(m *ui.Menu, p pane, id string, side int) {
+	i := slices.Index(p.Tabs, id)
+	if i > 0 {
+		m.Item(tr("Move left")).OnClick(func() { w.moveTab(id, side, p.Tabs[i-1]) })
+	}
+	if i >= 0 && i+1 < len(p.Tabs) {
+		m.Item(tr("Move right")).OnClick(func() {
+			before := ""
+			if i+2 < len(p.Tabs) {
+				before = p.Tabs[i+2]
+			}
+			w.moveTab(id, side, before)
+		})
+	}
 	m.Item(tr("Float window")).OnClick(func() { w.floatTab(id, mygo.Rectangle{}) })
 	m.Item(tr("Maximize panel")).Checked(w.studio.maximized.Peek()).OnClick(func() { w.studio.maximized.Set(!w.studio.maximized.Peek()) })
 	for i, label := range []string{"Split down", "Split right"} {
@@ -430,7 +522,7 @@ func (w *Window) tabMenu(m *ui.Menu, p pane, id string, side int) {
 				}
 			}
 			if before := w.studio.dock.Peek(); before.location("files") >= 0 && d.location("files") < 0 {
-				w.beforeCloseDocs(w.tree.docs.Peek(), func() { w.tree.docs.Set(nil); w.tree.show(nil); w.applyDock(d) })
+				w.beforeCloseDocs(w.tree.docs.Peek(), func() { w.tree.docs.Set(nil); w.tree.show(nil); w.backupEditors(); w.applyDock(d) })
 				return
 			}
 			w.applyDock(d)

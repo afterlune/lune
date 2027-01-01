@@ -60,6 +60,11 @@ func (w *Window) Prepare() {
 func (w *Window) Bind(win *mygo.Window) {
 	d := &w.desktop
 	d.window = win
+	unwatch := mygo.Screen.OnDisplaysChanged(func() {
+		if w.ui != nil {
+			w.post(w.life, w.fitDisplays)
+		}
+	})
 	win.OnHide(func() { d.hidden.Set(true) })
 	win.OnMinimize(func() { d.hidden.Set(true) })
 	win.OnShow(w.workspaceShown)
@@ -108,6 +113,7 @@ func (w *Window) Bind(win *mygo.Window) {
 	w.startServices()
 	win.OnFocus(func() { w.markRead() })
 	win.OnClosed(func() {
+		unwatch()
 		if d.shortcut != "" {
 			mygo.GlobalShortcut.Unregister(d.shortcut)
 		}
@@ -172,7 +178,7 @@ func (w *Window) toggleQuick() {
 	if d.quick.Peek() {
 		win.SetAlwaysOnTop(false)
 		win.SetMinimumSize(980, 680)
-		win.SetBounds(d.normal)
+		win.SetBounds(fitBounds(d.normal, mygo.Screen.DisplayMatching(d.normal).WorkArea, 980, 680))
 		if d.maximized {
 			win.Maximize()
 		}

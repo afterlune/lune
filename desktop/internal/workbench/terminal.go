@@ -19,18 +19,18 @@ type terminalPair struct {
 	across        bool
 }
 type console struct {
-	activity   *ui.Signal[terminal.ShellPhase]
-	name       *ui.Signal[string]
-	dir, shell string
-	font       terminal.Font
-	searching  *ui.Signal[bool]
-	query      *ui.Signal[string]
-	matches    *ui.Signal[terminal.SearchStatus]
-	focused    bool
-	view       ui.Element
-	number     int
-	term       *terminal.Terminal
-	exited     *ui.Signal[bool]
+	activity              *ui.Signal[terminal.ShellPhase]
+	name                  *ui.Signal[string]
+	dir, shell            string
+	font                  terminal.Font
+	searching             *ui.Signal[bool]
+	query                 *ui.Signal[string]
+	matches               *ui.Signal[terminal.SearchStatus]
+	focused, focusOnMount bool
+	view                  ui.Element
+	number                int
+	term                  *terminal.Terminal
+	exited                *ui.Signal[bool]
 }
 
 func (w *Window) newShell(replace *console) {
@@ -154,6 +154,8 @@ func (w *Window) selectShell(tab *console) {
 	w.activeShell.Set(tab)
 	if tab.view.Valid() {
 		tab.view.Focus()
+	} else {
+		tab.focusOnMount = true
 	}
 }
 func (w *Window) splitTerminal(across bool) {
@@ -267,7 +269,15 @@ func (w *Window) terminalPane(tab *console) {
 				w.activeShell.Set(tab)
 			}
 		})
-		if w.activeShell.Peek() == tab && !tab.searching.Peek() {
+		view := tab.view
+		ui.OnCleanup(func() {
+			if tab.view == view {
+				tab.view = ui.Element{}
+				tab.focused = false
+			}
+		})
+		if w.activeShell.Peek() == tab && tab.focusOnMount && !tab.searching.Peek() {
+			tab.focusOnMount = false
 			// The split may still be collapsed when this branch is built.
 			tab.view.AutoFocus()
 		}

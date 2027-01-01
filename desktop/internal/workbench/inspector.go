@@ -53,7 +53,9 @@ func (w *Window) openPanel(panel string) {
 		if w.activeShell.Peek() == nil {
 			w.newShell(nil)
 		}
-		if w.activeShell.Peek() == nil {
+		if current := w.activeShell.Peek(); current != nil {
+			current.focusOnMount = true
+		} else {
 			return
 		}
 	}
@@ -104,6 +106,12 @@ func (w *Window) panelMenu(m *ui.Menu) {
 }
 
 func (w *Window) panelBody(panel string) {
+	// A manual terminal belongs to the workspace and stays mounted when
+	// synchronizing a session. Recreating it would steal IME focus.
+	if panel == "terminal" {
+		ui.Show(func() bool { return !w.remote.Get() && w.dir.Get() != "" }, w.terminals)
+		return
+	}
 	ui.Dynamic(func() {
 		_ = w.ready.Get()
 		if !slices.ContainsFunc(w.tabs(), func(t panelTab) bool { return t.id == panel }) {
@@ -116,8 +124,6 @@ func (w *Window) panelBody(panel string) {
 			w.gitView()
 		case "files":
 			w.fileBrowser()
-		case "terminal":
-			w.terminals()
 		case "commands":
 			w.commands()
 		case "changes":

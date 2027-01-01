@@ -10,6 +10,7 @@ import (
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/afterlune/lune/desktop/internal/testservice"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -324,5 +325,53 @@ func TestTraceLayerControlsAndChatJump(t *testing.T) {
 	click("Hide idle gaps")
 	if w.studio.trace.scale.Peek() != activeTime {
 		t.Fatal("scale change lost")
+	}
+}
+
+func TestDetachedWindowBoundsAfterDisplayChange(t *testing.T) {
+	area := mygo.Rectangle{X: -1440, Y: -120, Width: 1440, Height: 850}
+	for _, tc := range []struct{ before, want mygo.Rectangle }{
+		{mygo.Rectangle{X: 2000, Y: 900, Width: 660, Height: 520}, mygo.Rectangle{X: -660, Y: 210, Width: 660, Height: 520}},
+		{mygo.Rectangle{X: -2900, Y: -1030, Width: 2800, Height: 1800}, area},
+		{mygo.Rectangle{X: -400, Y: 30, Width: 150, Height: 70}, mygo.Rectangle{X: -400, Y: 30, Width: 340, Height: 260}},
+	} {
+		got := fitBounds(tc.before, area, 340, 260)
+		if got != tc.want || fitBounds(got, area, 340, 260) != got {
+			t.Fatal(tc, got)
+		}
+	}
+	b := mygo.Rectangle{X: 4, Y: 7, Width: 600, Height: 320}
+	if fitBounds(b, mygo.Rectangle{}, 340, 260) != b {
+		t.Fatal("empty monitor list destroyed bounds")
+	}
+}
+
+func TestPanelKeyboardNavigation(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.openPanel("files")
+	w.openPanel("changes")
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	tt.Frame()
+	if w.panel.Peek() != "files" {
+		t.Fatal("next panel", w.panel.Peek())
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketLeft)
+	tt.Frame()
+	if w.panel.Peek() != "changes" {
+		t.Fatal("previous panel", w.panel.Peek())
+	}
+	if err := tt.Click("Tab actions"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if err := tt.Click("Move left"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !slices.Equal(w.studio.dock.Peek().Panes[0].Tabs, []string{"changes", "files"}) {
+		t.Fatal("lost or duplicated moved panel")
 	}
 }

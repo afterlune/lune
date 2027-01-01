@@ -231,6 +231,19 @@ func TestTerminalTabs(t *testing.T) {
 	if w.input.Peek() != "" {
 		t.Fatal("terminal text reached the chat draft")
 	}
+	if err := tt.Focus("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Compose("zhong", 5)
+	w.ready.Set(false)
+	tt.Frame()
+	w.ready.Set(true)
+	tt.Frame()
+	tt.Compose("", 0)
+	tt.Type("中文")
+	if w.input.Peek() != "中文" || first.focused {
+		t.Fatal("a background update moved typing to the terminal")
+	}
 	w.newShell(nil)
 	second := w.activeShell.Peek()
 	if second == nil || first == second {
