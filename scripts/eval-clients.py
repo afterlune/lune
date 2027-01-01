@@ -367,7 +367,7 @@ def exercise():
                                  input=answer, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         status = "passed" if (not rc and not checked.returncode and not server.missing
                               and server.attempts == len(server.steps) + 1) else "failed"
-        print(json.dumps(dict(status=status, requests=server.attempts, auxiliaryRequests=server.auxiliary,
+        print(json.dumps(dict(status=status, completed=rc == 0, requests=server.attempts, auxiliaryRequests=server.auxiliary,
                               missingFeedback=server.missing, exitCode=rc, verified=not checked.returncode)))
 
 

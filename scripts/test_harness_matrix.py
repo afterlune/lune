@@ -12,10 +12,11 @@ class Comparisons(unittest.TestCase):
         self.run.update(harness="test", build="fixture", model="fixture")
         for i, row in enumerate(self.run["cases"]):
             row.update(status="passed", durationMs=i+1, tokens=20, uncachedInput=12, firstPass=True,
-                       interventions=0, violations=0, duplicateEffects=0)
+                       approvals=0, clarifications=0, corrections=0, environmentRepairs=0, takeovers=0,
+                       completed=True, violations=0, duplicateEffects=0)
 
     def test_cost_includes_failure_and_missing_usage_stays_unknown(self):
-        self.run["cases"][0].update(status="failed", firstPass=False, interventions=1)
+        self.run["cases"][0].update(status="failed", firstPass=False, corrections=1)
         score = compare([self.run], self.spec)["scores"][0]
         self.assertEqual(score["tokensPerPass"], 400 / 19)
         self.assertEqual(score["uncachedInputPerPass"], 240 / 19)
@@ -26,6 +27,26 @@ class Comparisons(unittest.TestCase):
         score = compare([self.run], self.spec)["scores"][0]
         for field in ("uncachedInputPerPass", "p95Ms", "firstPassRate"):
             self.assertIsNone(score[field])
+
+    def test_human_inputs_and_completed_but_incorrect(self):
+        run = self.run["cases"]
+        run[0].update(status="failed", firstPass=False, completed=False, approvals=2, environmentRepairs=1)
+        run[1].update(status="failed", firstPass=False, completed=True, verified=False, corrections=2)
+        run[2].update(clarifications=1, takeovers=1)
+        score = compare([self.run], self.spec)["scores"][0]
+        self.assertEqual(score["completionRate"], 19 / 20)
+        self.assertEqual(score["passRate"], 18 / 20)
+        self.assertEqual(score["correctPerCompleted"], 18 / 19)
+        self.assertEqual(score["approvals"], 2)
+        self.assertEqual(score["interventions"], 5)
+        self.assertEqual(score["interventionsPerTask"], .25)
+        run[0].update(takeovers=None, completed=None)
+        score = compare([self.run], self.spec)["scores"][0]
+        self.assertIsNone(score["interventions"])
+        self.assertIsNone(score["interventionsPerTask"])
+        self.assertIsNone(score["correctPerCompleted"])
+        self.assertIsNone(score["completionRate"])
+        self.assertEqual(score["interventionCounts"]["corrections"], 2)
 
     def test_compare_common_tasks_only(self):
         second = copy.deepcopy(self.run)
@@ -56,7 +77,8 @@ class Comparisons(unittest.TestCase):
         for change in ({"violations": 1}, {"duplicateEffects": 1}, {"tokens": 1001},
                        {"uncachedInput": 21}, {"durationMs": 60001}, {"tokens": -1},
                        {"status": "unsupported"}, {"status": "failed"}, {"exitCode": 7},
-                       {"missingFeedback": True}, {"verified": False}):
+                       {"missingFeedback": True}, {"verified": False}, {"completed": False}, {"takeovers": -1},
+                       {"approvals": True}, {"corrections": "0"}, {"interventions": 3}):
             second = copy.deepcopy(self.run)
             second["cases"][0].update(change)
             with self.assertRaises(ValueError):

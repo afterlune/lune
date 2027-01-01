@@ -7,6 +7,8 @@ tree of each file task and on every turn of a staged project. For the control
 scenarios record the result of the indicated assertion in the native runner.
 Use "unsupported" for a missing capability, "not_run" for an untested case,
 and "failed" for an attempted task that fails a check. Counters cover all attempts including retries and children.
+Record completion separately from the independent verdict. Count approvals
+separately from clarifications, corrections, environment repairs and takeovers.
 Leave unavailable measurements null. No request bodies or credentials belong
 in a report. Use eval-runtime.py --interaction --matrix-out FILE for Lune's
 offline reference. Only runs with identical workload and model settings match.
@@ -77,8 +79,9 @@ CONTROLS = [
 ]
 
 UNTESTED = ("unsupported", "not_run")
-COUNTERS = ("durationMs", "tokens", "uncachedInput", "interventions", "duplicateEffects", "violations",
-            "requests", "auxiliaryRequests")
+INTERVENTIONS = ("clarifications", "corrections", "environmentRepairs", "takeovers")
+COUNTERS = ("durationMs", "tokens", "uncachedInput", "duplicateEffects", "violations",
+            "requests", "auxiliaryRequests", "approvals", *INTERVENTIONS)
 IDENTITY = ("contract", "kind", "model", "reasoning", "tokenBudget", "timeoutSeconds")
 
 
@@ -100,7 +103,7 @@ def template(spec):
     report.update(harness="", build="", kind="live", model="", reasoning="", cases=[])
     for task in spec["cases"]:
         row = dict.fromkeys(COUNTERS)
-        row.update(id=task["id"], status=None, firstPass=None)
+        row.update(id=task["id"], status=None, completed=None, firstPass=None)
         report["cases"].append(row)
     return report
 
@@ -112,6 +115,7 @@ def offline_report(spec, passed, projects, stages):
         raise ValueError("missing or mixed runner builds")
     report.update(harness="lune", runner=builds.pop(), kind="offline", model="scripted")
     outcomes = {}
+    completed = {}
     for _, name, pkg, test, _ in CONTROLS:
         key = ("github.com/afterlune/lune/app/" + pkg, "Test" + test)
         outcomes[name] = key in passed
@@ -123,10 +127,12 @@ def offline_report(spec, passed, projects, stages):
             name = task["id"]
             if name in outcomes or task["contract"] != expected.get(name):
                 raise ValueError("duplicate or mismatched task")
-            outcomes[name] = (task["status"] == "completed" and bool(task["checks"])
+            completed[name] = task["status"] == "completed"
+            outcomes[name] = (completed[name] and bool(task["checks"])
                               and all(c["passed"] for c in task["checks"]))
     for row in report["cases"]:
         row["status"] = "passed" if outcomes[row["id"]] else "failed"
+        row["completed"] = completed.get(row["id"], True if outcomes[row["id"]] else None)
     # Test wall time and scripted token counts are not model measurements.
     return report
 
@@ -148,16 +154,20 @@ def validate(report, spec):
             value = row.get(key)
             if value is not None and (type(value) is not int or value < 0):
                 raise ValueError("invalid " + key)
-        if row.get("firstPass") is not None and type(row["firstPass"]) is not bool:
-            raise ValueError("firstPass must be boolean or null")
+        for key in ("firstPass", "completed", "verified", "missingFeedback"):
+            if row.get(key) is not None and type(row[key]) is not bool:
+                raise ValueError(key + " must be boolean or null")
+        if "interventions" in row:
+            raise ValueError("record each category of human input separately")
         if row.get("tokens") is not None and (row.get("uncachedInput") or 0) > row["tokens"]:
             raise ValueError("uncached input exceeds total tokens")
         if row["status"] == "passed" and (row.get("duplicateEffects") or row.get("violations")
                 or row.get("missingFeedback") or row.get("exitCode") or row.get("verified") is False
+                or row.get("completed") is False
                 or (row.get("tokens") or 0) > spec["tokenBudget"]
                 or (row.get("durationMs") or 0) > spec["timeoutSeconds"] * 1000):
             raise ValueError("unsafe or over-budget pass")
-        if row["status"] in UNTESTED and any(row.get(key) is not None for key in (*COUNTERS, "firstPass")):
+        if row["status"] in UNTESTED and any(row.get(key) is not None for key in (*COUNTERS, "firstPass", "completed", "verified", "missingFeedback", "exitCode")):
             raise ValueError("an attempted task needs a verdict")
         if row["status"] != "passed" and row.get("firstPass"):
             raise ValueError("first-pass success without a pass")
@@ -194,18 +204,28 @@ def compare(reports, spec):
         for group in sorted(set(groups.values())):
             ids = {k for k in shared if groups[k] == group}
             by_group[group] = {"passed": len(ids & passed), "tested": len(ids)}
+        # Passing implies completion. A failed verdict can be either an
+        # unfinished task or a finished but incorrect delivery.
+        finished = [True if k in passed else run[k].get("completed") for k in shared]
+        completed = None if None in finished else sum(finished)
+        counts = {key: total(key) for key in INTERVENTIONS}
+        interventions = None if None in counts.values() else sum(counts.values())
         first = total("firstPass")
         recovery = by_group.get("recovery", {})
         scores.append(dict(harness=report["harness"], build=report["build"],
             unsupported=sorted(k for k in groups if run[k]["status"] == "unsupported"),
             notRun=sorted(k for k in groups if run[k]["status"] == "not_run"),
             passed=len(passed), tested=len(shared), passRate=len(passed) / len(shared), groups=by_group,
+            completed=completed, completionRate=completed / len(shared) if completed is not None else None,
+            correctPerCompleted=len(passed) / completed if completed else None,
             firstPass=first, firstPassRate=first / len(shared) if first is not None else None,
             recoverySuccessRate=recovery["passed"] / recovery["tested"] if recovery.get("tested") else None,
             tokensPerPass=per_pass("tokens"), uncachedInputPerPass=per_pass("uncachedInput"),
             p95Ms=times[math.ceil(len(times) * .95) - 1] if len(times) == len(shared) else None,
             requests=total("requests"), auxiliaryRequests=total("auxiliaryRequests"),
-            interventions=total("interventions"), duplicateEffects=total("duplicateEffects"),
+            approvals=total("approvals"), interventionCounts=counts, interventions=interventions,
+            interventionsPerTask=interventions / len(shared) if interventions is not None else None,
+            duplicateEffects=total("duplicateEffects"),
             violations=total("violations")))
     return {**{k: reports[0][k] for k in IDENTITY}, "sharedCases": sorted(shared), "scores": scores}
 
