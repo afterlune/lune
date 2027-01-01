@@ -18,6 +18,9 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Task count unavailable":                         "任务数未知",
+	"Task refresh failed · retry to update the list": "任务刷新失败，请重试以更新列表",
+	"Cannot read tasks for":                          "以下工作区的任务暂时无法读取",
 	"This task may have been accepted. Sending again after dismissal creates a separate submission.": "原任务可能已受理。忽略回执后再发送会创建新的提交，可能导致重复执行。",
 	"Retry original submission?":                 "重试原始提交？",
 	"invalid submission acknowledgement":         "提交回执与当前会话不符",

@@ -14,19 +14,20 @@ import (
 )
 
 type taskUpdates struct {
-	rows                       *ui.Signal[[]local.Task]
-	problem                    *ui.Signal[string]
-	start                      time.Time
-	active, again, initialized bool
-	seen                       map[string]string
-	unreadSessions             *ui.Signal[map[string]bool]
-	live                       *ui.Signal[map[string]local.Task]
-	count                      *ui.Signal[int]
-	alerts                     map[string]*mygo.Notification
+	rows               *ui.Signal[[]local.Task]
+	problem            *ui.Signal[string]
+	start              time.Time
+	active             *ui.Signal[bool]
+	again, initialized bool
+	seen               map[string]string
+	unreadSessions     *ui.Signal[map[string]bool]
+	live               *ui.Signal[map[string]local.Task]
+	count              *ui.Signal[int]
+	alerts             map[string]*mygo.Notification
 }
 
 func newTaskUpdates() taskUpdates {
-	return taskUpdates{rows: ui.NewSignalFunc[[]local.Task](nil, slices.Equal), problem: ui.NewSignal(""), unreadSessions: ui.NewSignalFunc(map[string]bool{}, maps.Equal), live: ui.NewSignalFunc(map[string]local.Task{}, maps.Equal), count: ui.NewSignal(0), alerts: map[string]*mygo.Notification{}}
+	return taskUpdates{active: ui.NewSignal(false), rows: ui.NewSignalFunc[[]local.Task](nil, slices.Equal), problem: ui.NewSignal(""), unreadSessions: ui.NewSignalFunc(map[string]bool{}, maps.Equal), live: ui.NewSignalFunc(map[string]local.Task{}, maps.Equal), count: ui.NewSignal(0), alerts: map[string]*mygo.Notification{}}
 }
 func noticeKey(dir, id string) string { return dir + "\x00" + id }
 func (w *Window) unread(dir, id string) bool {
@@ -85,11 +86,11 @@ func (w *Window) updateTasks(periodic bool) {
 		}
 		w.ui.After(delay, func() { w.updateTasks(true) })
 	}
-	if w.updates.active {
+	if w.updates.active.Peek() {
 		w.updates.again = true
 		return
 	}
-	w.updates.active = true
+	w.updates.active.Set(true)
 	ctx, cancel := context.WithTimeout(w.life, 6*time.Second)
 	w.jobWorkers.Add(1)
 	go func() {
@@ -101,12 +102,17 @@ func (w *Window) updateTasks(periodic bool) {
 			reconcileErr = (automation.Store{Private: w.private}).Reconcile(ctx, tasks, time.Now())
 		}
 		w.post(w.life, func() {
-			w.updates.active = false
-			if err == nil {
-				w.updates.problem.Set("")
-				w.observeTasks(tasks)
-			} else if w.life.Err() == nil {
-				w.updates.problem.Set(err.Error())
+			w.updates.active.Set(false)
+			missing, partial := err.(local.UnavailableWorkspaces)
+			if err == nil || partial {
+				problem := ""
+				if partial {
+					problem = tr("Cannot read tasks for") + " " + strings.Join(missing, ", ")
+				}
+				w.updates.problem.Set(problem)
+				w.observeTasks(tasks, missing...)
+			} else {
+				w.updates.problem.Set(tr("Task refresh failed · retry to update the list"))
 			}
 			if reconcileErr != nil {
 				w.recoveryError(reconcileErr)
@@ -118,10 +124,18 @@ func (w *Window) updateTasks(periodic bool) {
 		})
 	}()
 }
-func (w *Window) observeTasks(tasks []local.Task) {
+func (w *Window) observeTasks(tasks []local.Task, missing ...string) {
 	u := &w.updates
 	live := map[string]local.Task{}
 	seen := map[string]string{}
+	// A momentarily unreadable database must not generate a second batch
+	// of completion notifications when it returns.
+	for key, status := range u.seen {
+		dir, _, _ := strings.Cut(key, "\x00")
+		if slices.Contains(missing, dir) {
+			seen[key] = status
+		}
+	}
 	unread := maps.Clone(u.unreadSessions.Peek())
 	active := 0
 	for _, row := range tasks {

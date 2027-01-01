@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
@@ -12,8 +13,17 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 )
 
+// UnavailableWorkspaces identifies missing portions of a task listing.
+// It excludes database diagnostics and command or model payloads.
+type UnavailableWorkspaces []string
+
+func (paths UnavailableWorkspaces) Error() string {
+	return "Tasks unavailable for " + strings.Join(paths, ", ")
+}
+
 // Tasks reads the shared queue and receipts without starting work or opening
 // a new workspace. Only this host's live sessions supply interaction details.
+// On an UnavailableWorkspaces error, the other workspaces' rows are usable.
 func (h *LocalHost) Tasks(ctx context.Context) ([]session.TaskSummary, error) {
 	if err := h.acquire(); err != nil {
 		return nil, err
@@ -40,14 +50,22 @@ func (h *LocalHost) Tasks(ctx context.Context) ([]session.TaskSummary, error) {
 		}
 	}()
 	var tasks []session.TaskSummary
+	var unavailable UnavailableWorkspaces
 	for _, sp := range spaces {
-		state, err := workspace.StateDir(sp.Path)
-		if err != nil {
-			continue
-		}
-		rows, err := session.ReadTasks(ctx, filepath.Join(state, sqlite.DatabaseFile), sp.Path)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		var rows []session.TaskSummary
+		state, err := workspace.StateDir(sp.Path)
+		if err == nil {
+			rows, err = session.ReadTasks(ctx, filepath.Join(state, sqlite.DatabaseFile), sp.Path)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			unavailable = append(unavailable, sp.Path)
+			continue
 		}
 		for i := range rows {
 			t := &rows[i]
@@ -127,5 +145,8 @@ func (h *LocalHost) Tasks(ctx context.Context) ([]session.TaskSummary, error) {
 		}
 		return b.Updated.Compare(a.Updated)
 	})
+	if len(unavailable) > 0 {
+		return tasks, unavailable
+	}
 	return tasks, nil
 }

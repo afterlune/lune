@@ -87,7 +87,7 @@ func (w *Window) taskCenter() {
 				}).Style(flat, s.FontSize(12), s.NoShrink(true), s.When(func() bool { return filter.Get() == status }, s.TextColor(accent), s.Background(tint))).OnClick(func() { filter.Set(status) })
 			}
 		})
-		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(muted, s.TextColor(danger)) })
+		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(muted, s.TextColor(danger), ellipsis).TooltipTruncated() })
 		matches := ui.NewMemoFunc(func() []local.Task {
 			var out []local.Task
 			q := strings.ToLower(strings.TrimSpace(query.Get()))
@@ -98,7 +98,14 @@ func (w *Window) taskCenter() {
 			}
 			return out
 		}, slices.Equal)
-		ui.Show(func() bool { return len(matches.Get()) == 0 }, func() { ui.Text(tr("No matching tasks")).Style(muted) })
+		ui.Show(func() bool { return len(matches.Get()) == 0 && problem.Get() == "" }, func() {
+			ui.Text(func() string {
+				if w.updates.active.Get() {
+					return tr("Loading…")
+				}
+				return tr("No matching tasks")
+			}).Style(muted)
+		})
 		ui.List(matches, func(row local.Task) string { return row.Workspace + "\x00" + row.SessionID + "\x00" + row.ExecutionID }, func(row local.Task, _ ui.ListRow) {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(11, 12), s.Gap(7), s.BorderWidth(0, 0, 1, 0), s.BorderColor(hairline)).Children(func() {
 				color := quiet

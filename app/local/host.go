@@ -24,6 +24,7 @@ type Session = app.LocalSession
 type Isolation = app.Isolation
 type FileReview = app.FileReview
 type Task = session.TaskSummary
+type UnavailableWorkspaces = app.UnavailableWorkspaces
 
 // Open starts a host with the application's absolute sandbox and Engram helper paths.
 func Open(sandbox, engram string) (*Host, error) { return app.OpenLocal(sandbox, engram) }

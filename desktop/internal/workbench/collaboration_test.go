@@ -80,6 +80,7 @@ func TestTaskUpdatesDeduplicateAndClearUnread(t *testing.T) {
 		t.Fatal("bad scope")
 	}
 	w.markRead()
+	w.observeTasks(nil, "one")
 	w.observeTasks([]local.Task{row})
 	if w.unread("one", "s") {
 		t.Fatal("repeated notification")

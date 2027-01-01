@@ -56,8 +56,9 @@ func (w *Window) isolations() {
 			return
 		}
 		tasks, err := w.bundle.Core.Tasks(ctx)
+		missing, partial := err.(local.UnavailableWorkspaces)
 		w.post(ctx, func() {
-			if err != nil {
+			if err != nil && !partial {
 				w.notice.Set(err.Error())
 				return
 			}
@@ -125,7 +126,11 @@ func (w *Window) isolations() {
 									ui.Text(tr("Current workspace")).Style(muted, style.TextColor(accent))
 								}
 								ui.Spacer()
-								ui.Text(fmt.Sprintf(tr("%d tasks"), count) + "  " + status).Style(muted)
+								if slices.Contains(missing, entry.Tree) {
+									ui.Text(tr("Task count unavailable")).Style(muted)
+								} else {
+									ui.Text(fmt.Sprintf(tr("%d tasks"), count) + "  " + status).Style(muted)
+								}
 							})
 							ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
 								if latest != nil {
