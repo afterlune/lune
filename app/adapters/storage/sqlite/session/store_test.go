@@ -126,6 +126,70 @@ func TestListIndexReturnsAllMetadataWithoutTranscriptLimit(t *testing.T) {
 	}
 }
 
+func TestOpenUpgradesSessionDatabase22(t *testing.T) {
+	store, path := openTestStore(t)
+	ctx := t.Context()
+	if err := store.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage(`{"history":["keep"]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`
+		ALTER TABLE tool_invocations DROP COLUMN target_fingerprint;
+		ALTER TABLE tool_invocations DROP COLUMN retry_allowed;
+		INSERT INTO tool_invocations
+		(run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at)
+		VALUES ('r','i','s','e','lead','call','command','{}','completed','{"output":"done"}',1),
+		       ('r','j','s','e','lead','pending','command','{}','running',NULL,2);
+		PRAGMA user_version = 22;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version int
+		if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+			t.Fatalf("version = %d, err = %v", version, err)
+		}
+		saved, err := db.Get(ctx, "s", "w")
+		if err != nil || !strings.Contains(string(saved.Data), `"keep"`) {
+			t.Fatalf("lost history: %v", err)
+		}
+		prior, created, err := db.StartToolInvocation(ctx, ToolInvocation{
+			RunID: "r", InvocationID: "i", SessionID: "s", ExecutionID: "e", AgentID: "lead",
+			CallID: "call", Name: "command", Arguments: json.RawMessage(`{}`), TargetFingerprint: "new", RetryAllowed: true,
+		})
+		if err != nil || created || prior.Status != ToolInvocationCompleted || string(prior.Output) != `{"output":"done"}` || prior.RetryAllowed || prior.TargetFingerprint != "" {
+			t.Fatalf("lost original receipt: %+v, err = %v", prior, err)
+		}
+		pending, err := db.PendingToolInvocations(ctx, "s", "e")
+		if err != nil || len(pending) != 1 || pending[0].Status != ToolInvocationRunning || pending[0].RetryAllowed || pending[0].TargetFingerprint != "" {
+			t.Fatalf("changed pending invocation: %+v, err = %v", pending, err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSessionDatabase22UpgradeRollsBackOnFailure(t *testing.T) {
+	store, _ := openTestStore(t)
+	// Leave the second column in place so the second ALTER fails.
+	if _, err := store.db.Exec("ALTER TABLE tool_invocations DROP COLUMN target_fingerprint; PRAGMA user_version = 22"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenWithDB(store.db); err == nil {
+		t.Fatal("expected upgrade to fail")
+	}
+	var version, added int
+	if err := store.db.QueryRow(`SELECT user_version, (SELECT count(*) FROM pragma_table_info('tool_invocations') WHERE name='target_fingerprint') FROM pragma_user_version`).Scan(&version, &added); err != nil || version != 22 || added != 0 {
+		t.Fatalf("partial upgrade: version=%d, added=%d, err=%v", version, added, err)
+	}
+}
+
 func TestOpenRejectsUnsupportedSchemaVersion(t *testing.T) {
 	for _, version := range []int{15, 18, 99} {
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("sessions-v%d.db", version))

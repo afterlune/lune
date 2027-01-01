@@ -95,7 +95,21 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("read session database version: %w", err)
 	}
-	if version != 0 && version != currentSchemaVersion {
+	switch version {
+	case 0, currentSchemaVersion:
+	case 22:
+		// Old invocations have no evidence of the original target or its
+		// retry policy. Preserve receipts without authorizing a replay.
+		for _, stmt := range []string{
+			`ALTER TABLE tool_invocations ADD COLUMN target_fingerprint TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE tool_invocations ADD COLUMN retry_allowed INTEGER NOT NULL DEFAULT 0 CHECK (retry_allowed IN (0, 1))`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				_ = tx.Rollback()
+				return nil, fmt.Errorf("upgrade tool invocation records: %w", err)
+			}
+		}
+	default:
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("unsupported session database schema version %d (expected %d)", version, currentSchemaVersion)
 	}
@@ -270,7 +284,7 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			return nil, fmt.Errorf("initialize session database: %w", err)
 		}
 	}
-	if version == 0 {
+	if version != currentSchemaVersion {
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, currentSchemaVersion)); err != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf("set session database version: %w", err)
