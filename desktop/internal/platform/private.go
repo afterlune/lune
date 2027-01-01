@@ -16,8 +16,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// PrivateStore keeps desktop recovery data separate from conversation history.
-// Values are encrypted before they reach SQLite, including its journal.
+type privateDB interface {
+	Exec(string, ...any) (sql.Result, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+// PrivateStore encrypts desktop recovery records before they reach SQLite.
 type PrivateStore struct {
 	db  *sql.DB
 	box cipher.AEAD
@@ -106,10 +110,13 @@ func associated(bucket string, key []byte, revision int64) []byte {
 
 // Get returns revision zero for an absent record.
 func (p *PrivateStore) Get(bucket, id string, out any) (int64, error) {
+	return p.get(p.db, bucket, id, out)
+}
+func (p *PrivateStore) get(db privateDB, bucket, id string, out any) (int64, error) {
 	key := recordName(bucket, id)
 	var rev int64
 	var data []byte
-	err := p.db.QueryRow("SELECT revision,body FROM items WHERE bucket=? AND name=?", bucket, key).Scan(&rev, &data)
+	err := db.QueryRow("SELECT revision,body FROM items WHERE bucket=? AND name=?", bucket, key).Scan(&rev, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -126,6 +133,9 @@ func (p *PrivateStore) Get(bucket, id string, out any) (int64, error) {
 // Put compares the revision inside the write transaction. Competing windows
 // cannot both claim a deadline or silently replace a newer recovery draft.
 func (p *PrivateStore) Put(bucket, id string, rev int64, value any) (int64, error) {
+	return p.put(p.db, bucket, id, rev, value)
+}
+func (p *PrivateStore) put(db privateDB, bucket, id string, rev int64, value any) (int64, error) {
 	key := recordName(bucket, id)
 	var res sql.Result
 	var err error
@@ -134,7 +144,7 @@ func (p *PrivateStore) Put(bucket, id string, rev int64, value any) (int64, erro
 		if rev == 0 {
 			return 0, nil
 		}
-		res, err = p.db.Exec("DELETE FROM items WHERE bucket=? AND name=? AND revision=?", bucket, key, rev)
+		res, err = db.Exec("DELETE FROM items WHERE bucket=? AND name=? AND revision=?", bucket, key, rev)
 		next = 0
 	} else {
 		raw, e := json.Marshal(value)
@@ -150,9 +160,9 @@ func (p *PrivateStore) Put(bucket, id string, rev int64, value any) (int64, erro
 		}
 		data := p.box.Seal(nil, nil, raw, associated(bucket, key, next))
 		if rev == 0 {
-			res, err = p.db.Exec("INSERT OR IGNORE INTO items VALUES(?,?,?,?)", bucket, key, next, data)
+			res, err = db.Exec("INSERT OR IGNORE INTO items VALUES(?,?,?,?)", bucket, key, next, data)
 		} else {
-			res, err = p.db.Exec("UPDATE items SET revision=?,body=? WHERE bucket=? AND name=? AND revision=?", next, data, bucket, key, rev)
+			res, err = db.Exec("UPDATE items SET revision=?,body=? WHERE bucket=? AND name=? AND revision=?", next, data, bucket, key, rev)
 		}
 	}
 	if err != nil {
@@ -166,4 +176,69 @@ func (p *PrivateStore) Put(bucket, id string, rev int64, value any) (int64, erro
 		return rev, ErrStale
 	}
 	return next, nil
+}
+
+// PrivateTx shares a single SQLite snapshot across a group of protected records.
+// Callbacks must not perform network or model operations while holding it.
+type PrivateTx struct {
+	store *PrivateStore
+	tx    *sql.Tx
+}
+
+func (p *PrivateStore) Atomic(fn func(PrivateTx) error) error {
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = fn(PrivateTx{p, tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (t PrivateTx) Get(bucket, id string, out any) (int64, error) {
+	return t.store.get(t.tx, bucket, id, out)
+}
+func (t PrivateTx) Put(bucket, id string, rev int64, value any) (int64, error) {
+	return t.store.put(t.tx, bucket, id, rev, value)
+}
+
+type Record[T any] struct {
+	Revision int64
+	Value    T
+}
+
+// Records opens only the requested collection. Identities and paths stay encrypted.
+func Records[T any](p *PrivateStore, bucket string) ([]Record[T], error) {
+	rows, err := p.db.Query("SELECT name,revision,body FROM items WHERE bucket=?", bucket)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record[T]
+	for rows.Next() {
+		var key, data []byte
+		var item Record[T]
+		if err = rows.Scan(&key, &item.Revision, &data); err != nil {
+			return nil, err
+		}
+		raw, e := p.box.Open(nil, nil, data, associated(bucket, key, item.Revision))
+		if e != nil || json.Unmarshal(raw, &item.Value) != nil {
+			return nil, ErrVault
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (t PrivateTx) Check(bucket, id string, expected int64) error {
+	var actual int64
+	err := t.tx.QueryRow("SELECT revision FROM items WHERE bucket=? AND name=?", bucket, recordName(bucket, id)).Scan(&actual)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if actual != expected {
+		return ErrStale
+	}
+	return nil
 }

@@ -7,8 +7,10 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/app"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
+	"io"
 	"path/filepath"
 )
 
@@ -41,4 +43,10 @@ func TaskReceipt(ctx context.Context, dir, id, submission string) (string, strin
 		return "", "", err
 	}
 	return session.ReadTaskReceipt(ctx, filepath.Join(state, sqlite.DatabaseFile), dir, id, submission)
+}
+
+// TryScheduleOwner elects a single clock per local application profile.
+// Claims still require the durable store transaction.
+func TryScheduleOwner(dir string) (io.Closer, error) {
+	return filelock.AcquireFileLock(filepath.Join(dir, "scheduler.lock"))
 }

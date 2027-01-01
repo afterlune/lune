@@ -25,6 +25,7 @@ type Rule struct {
 	Enabled                                                             bool
 }
 type Run struct {
+	Reason                                                  string
 	ID, RuleID, Name, Workspace, Session, Execution, Status string
 	Started                                                 time.Time
 }
@@ -34,30 +35,89 @@ type Catalog struct {
 }
 type Store struct{ Private *platform.PrivateStore }
 
-func (s Store) Load() (Catalog, int64, error) {
+type revisions struct{ rules, runs int64 }
+
+func (s Store) read() (Catalog, revisions, error) {
 	var c Catalog
+	var rev revisions
 	if s.Private == nil {
-		return c, 0, platform.ErrVault
+		return c, rev, platform.ErrVault
 	}
-	rev, err := s.Private.Get("automation", "catalog", &c)
+	err := s.Private.Atomic(func(tx platform.PrivateTx) error {
+		var err error
+		if rev.rules, err = tx.Get("automation", "catalog", &c); err != nil {
+			return err
+		}
+		rev.runs, err = tx.Get("automation", "runs", &c.Runs)
+		return err
+	})
 	return c, rev, err
 }
+func (s Store) Load() (Catalog, int64, error) {
+	c, rev, err := s.read()
+	return c, rev.rules, err
+}
+
+// A claim changes the deadline and its receipt together. Checking receipts
+// may touch other databases, so it runs outside the private write transaction.
 func (s Store) change(edit func(*Catalog) error) error {
 	for range 5 {
-		c, rev, err := s.Load()
+		c, rev, err := s.read()
 		if err != nil {
 			return err
 		}
+		beforeRules, beforeRuns := slices.Clone(c.Rules), slices.Clone(c.Runs)
 		if err = edit(&c); err != nil {
 			return err
 		}
-		_, err = s.Private.Put("automation", "catalog", rev, c)
+		rulesChanged := !slices.Equal(beforeRules, c.Rules)
+		runsChanged := !slices.Equal(beforeRuns, c.Runs) || rev.runs == 0 && len(c.Runs) > 0
+		if !rulesChanged && !runsChanged {
+			return nil
+		}
+		err = s.Private.Atomic(func(tx platform.PrivateTx) error {
+			if err := tx.Check("automation", "catalog", rev.rules); err != nil {
+				return err
+			}
+			if err := tx.Check("automation", "runs", rev.runs); err != nil {
+				return err
+			}
+			if rulesChanged || rev.runs == 0 && len(beforeRuns) > 0 {
+				if _, e := tx.Put("automation", "catalog", rev.rules, Catalog{Rules: c.Rules}); e != nil {
+					return e
+				}
+			}
+			if runsChanged {
+				_, e := tx.Put("automation", "runs", rev.runs, c.Runs)
+				return e
+			}
+			return nil
+		})
 		if !errors.Is(err, platform.ErrStale) {
 			return err
 		}
 	}
 	return platform.ErrStale
 }
+
+func (s Store) Replace(previous, next Rule) error {
+	if !next.valid() || previous.ID != next.ID || previous.Identity != next.Identity || previous.Workspace != next.Workspace {
+		return errors.New("invalid schedule")
+	}
+	return s.change(func(c *Catalog) error {
+		for i, r := range c.Rules {
+			if r.ID == next.ID {
+				if !r.same(previous) {
+					return platform.ErrStale
+				}
+				c.Rules[i] = next
+				return nil
+			}
+		}
+		return platform.ErrStale
+	})
+}
+
 func (r Rule) valid() bool {
 	if r.ID == "" || strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.Prompt) == "" || len(r.Prompt) > 128<<10 || !filepath.IsAbs(r.Workspace) || r.Identity == "" || r.Model == "" || r.Budget <= 0 || r.Next.IsZero() {
 		return false
@@ -85,29 +145,33 @@ func (s Store) Add(r Rule) error {
 		return nil
 	})
 }
-func (s Store) SetEnabled(id string, enabled bool, now time.Time) error {
+func (r Rule) same(other Rule) bool {
+	if !r.Next.Equal(other.Next) {
+		return false
+	}
+	other.Next = r.Next
+	return r == other
+}
+func (s Store) SetEnabled(previous Rule, enabled bool, now time.Time) error {
+	r := previous
+	if enabled && r.Frequency == "once" && !r.Next.After(now) {
+		return errors.New("choose Run now for an elapsed one-time schedule")
+	}
+	r.Enabled = enabled
+	if enabled && !r.Next.After(now) {
+		r.advance(now)
+	}
+	return s.Replace(previous, r)
+}
+func (s Store) Remove(previous Rule) error {
 	return s.change(func(c *Catalog) error {
 		for i, r := range c.Rules {
-			if r.ID != id {
-				continue
+			if r.same(previous) {
+				c.Rules = slices.Delete(c.Rules, i, i+1)
+				return nil
 			}
-			if enabled && r.Frequency == "once" && !r.Next.After(now) {
-				return errors.New("choose Run now for an elapsed one-time schedule")
-			}
-			r.Enabled = enabled
-			if enabled && !r.Next.After(now) {
-				r.advance(now)
-			}
-			c.Rules[i] = r
-			return nil
 		}
 		return platform.ErrStale
-	})
-}
-func (s Store) Remove(id string) error {
-	return s.change(func(c *Catalog) error {
-		c.Rules = slices.DeleteFunc(c.Rules, func(r Rule) bool { return r.ID == id })
-		return nil
 	})
 }
 func (r *Rule) advance(now time.Time) {
@@ -156,7 +220,7 @@ func (c *Catalog) record(run Run) {
 
 // claim advances the deadline and persists a unique submission identity in
 // one compare-and-swap. A missed deadline is never replayed on app startup.
-func (s Store) claim(now, started time.Time, manual string) (Rule, Run, error) {
+func (s Store) claim(now, started time.Time, manual *Rule) (Rule, Run, error) {
 	var rule Rule
 	var run Run
 	err := s.change(func(c *Catalog) error {
@@ -166,23 +230,23 @@ func (s Store) claim(now, started time.Time, manual string) (Rule, Run, error) {
 			if !r.valid() {
 				continue
 			}
-			if manual != "" {
-				if r.ID != manual {
+			if manual != nil {
+				if !r.same(*manual) {
 					continue
 				}
 			} else if !r.Enabled || r.Next.After(now) {
 				continue
 			}
-			missed := manual == "" && r.Next.Before(started)
+			missed := manual == nil && (r.Next.Before(started) || now.Sub(r.Next) > time.Minute)
 			if !missed && c.busy(r.ID) {
-				if manual != "" {
+				if manual != nil {
 					return errors.New("another automation is still active")
 				}
 				continue
 			}
 			rule = *r
 			run = Run{ID: client.ID(), RuleID: r.ID, Workspace: r.Workspace, Name: r.Name, Started: now, Status: "starting"}
-			if manual == "" {
+			if manual == nil {
 				r.advance(now)
 			}
 			if missed {
@@ -190,6 +254,9 @@ func (s Store) claim(now, started time.Time, manual string) (Rule, Run, error) {
 			}
 			c.record(run)
 			return nil
+		}
+		if manual != nil {
+			return platform.ErrStale
 		}
 		return errNoWork
 	})
@@ -215,7 +282,7 @@ func (s Store) update(run Run) error {
 
 // Dispatch stops at admission. The embedded Core owns the task and all
 // subsequent approvals, model retries, budget enforcement and cancellation.
-func (s Store) Dispatch(ctx context.Context, host *local.Host, version, manual string, started, now time.Time) (Run, error) {
+func (s Store) Dispatch(ctx context.Context, host *local.Host, version string, manual *Rule, started, now time.Time) (Run, error) {
 	spec, run, err := s.claim(now, started, manual)
 	if errors.Is(err, errNoWork) {
 		return Run{}, nil
@@ -225,6 +292,7 @@ func (s Store) Dispatch(ctx context.Context, host *local.Host, version, manual s
 	}
 	fail := func(reason string) (Run, error) {
 		run.Status = "failed"
+		run.Reason = reason
 		return run, errors.Join(errors.New(reason), s.update(run))
 	}
 	if id, e := workspace.FilesystemIdentity(spec.Workspace); e != nil || id != spec.Identity {
@@ -260,6 +328,7 @@ func (s Store) Dispatch(ctx context.Context, host *local.Host, version, manual s
 		rec := client.Lookup(ctx, peer, client.Reference{Source: session.ID, Action: "turn.submit", ID: run.ID})
 		if rec.Status != "accepted" {
 			run.Status = "unknown"
+			run.Reason = "admission unconfirmed · check task center"
 			return run, errors.Join(errors.New("admission unconfirmed · check task center"), s.update(run))
 		}
 		admission.ExecutionID = rec.ExecutionID
@@ -289,6 +358,10 @@ func (s Store) Reconcile(ctx context.Context, rows []local.Task, now time.Time) 
 					seen = true
 					if r.Status != t.Status {
 						r.Status = t.Status
+						r.Reason = ""
+						if t.Status == "failed" {
+							r.Reason = "Task failed · open the session for details"
+						}
 						changed = true
 					}
 					break
@@ -316,6 +389,10 @@ func (s Store) Reconcile(ctx context.Context, rows []local.Task, now time.Time) 
 			}
 			if status != r.Status {
 				r.Status = status
+				r.Reason = ""
+				if status == "failed" {
+					r.Reason = "No successful execution receipt"
+				}
 				changed = true
 			}
 		}

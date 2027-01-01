@@ -1,6 +1,8 @@
 package automation
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -46,7 +48,7 @@ func TestCompetingSchedulers(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, s := range []Store{a, b} {
 		wg.Go(func() {
-			_, err := s.Dispatch(t.Context(), svc.Core, "test", "", now.Add(-time.Hour), now)
+			_, err := s.Dispatch(t.Context(), svc.Core, "test", nil, now.Add(-time.Hour), now)
 			if err != nil {
 				t.Error(err)
 			}
@@ -104,8 +106,66 @@ func TestCompetingSchedulers(t *testing.T) {
 	if err := a.Add(r); err != nil {
 		t.Fatal(err)
 	}
-	missed, err := a.Dispatch(t.Context(), svc.Core, "test", "", now.Add(-time.Minute), now)
+	missed, err := a.Dispatch(t.Context(), svc.Core, "test", nil, now.Add(-time.Minute), now)
 	if err != nil || missed.Status != "missed" || requests.Load() != 1 {
 		t.Fatal("missed run submitted", err)
+	}
+}
+
+func TestScheduleClockAndEdits(t *testing.T) {
+	dir := t.TempDir()
+	db, err := platform.OpenPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Store{db}
+	now := time.Now()
+	r := Rule{ID: "one", Name: "first", Workspace: dir, Identity: "local", Model: "test", Permission: "read-only", Prompt: "task", Frequency: "interval", Minutes: 5, Budget: 100, Next: now.Add(time.Second), Enabled: true}
+	if err = s.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.read()
+	if err != nil || c.delay(now) != time.Second || c.delay(now.Add(-time.Hour)) != 15*time.Second {
+		t.Fatal("deadline", err)
+	}
+	updated := r
+	updated.Name = "edited"
+	updated.Next = now.Add(-2 * time.Minute)
+	if err = s.Replace(r, updated); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []error{s.SetEnabled(r, false, now), s.Remove(r), s.Replace(r, r)} {
+		if !errors.Is(e, platform.ErrStale) {
+			t.Fatal("stale modification", e)
+		}
+	}
+	if _, _, err = s.claim(now, now, &r); !errors.Is(err, platform.ErrStale) {
+		t.Fatal("ran modified rule", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var missed Run
+	s.RunClock(ctx, dir, nil, "test", now.Add(-time.Hour), nil, func(run Run, e error) { missed = run; err = e; cancel() })
+	if err != nil || missed.Status != "missed" {
+		t.Fatal("sleep", err, missed)
+	}
+	c, rev, err := s.read()
+	if err != nil || !c.Rules[0].Next.Equal(now.Add(3*time.Minute)) || len(c.Runs) != 1 {
+		t.Fatal("replayed missed deadline", err)
+	}
+	if err = s.SetEnabled(c.Rules[0], false, now); err != nil {
+		t.Fatal(err)
+	}
+	c, after, err := s.read()
+	if err != nil || after.rules == rev.rules || after.runs != rev.runs || c.Rules[0].Enabled {
+		t.Fatal("rewrote receipts", err)
+	}
+	if _, _, err = s.claim(now, now, &c.Rules[0]); err != nil {
+		t.Fatal(err)
+	}
+	_, end, err := s.read()
+	if err != nil || end.rules != after.rules || end.runs == after.runs {
+		t.Fatal("rewrote schedule", err)
 	}
 }

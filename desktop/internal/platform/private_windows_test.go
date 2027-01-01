@@ -46,3 +46,21 @@ func TestPrivateStoreReopenAndContention(t *testing.T) {
 		t.Fatal("corrupt record accepted")
 	}
 }
+
+func TestPrivateTransactionRollback(t *testing.T) {
+	db, err := OpenPrivate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	err = db.Atomic(func(tx PrivateTx) error {
+		if _, e := tx.Put("test", "a", 0, "value"); e != nil {
+			return e
+		}
+		return tx.Check("test", "b", 999)
+	})
+	rows, readErr := Records[string](db, "test")
+	if !errors.Is(err, ErrStale) || readErr != nil || len(rows) != 0 {
+		t.Fatal(err, readErr, len(rows))
+	}
+}
