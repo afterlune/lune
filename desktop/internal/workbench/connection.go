@@ -14,8 +14,10 @@ import (
 type target struct {
 	dir, name, endpoint, token string
 	// nil restores the previous session. An explicit empty ID opens a draft.
-	initialSession *string
-	onSelection    func()
+	initialSession  *string
+	reveal          turnLink
+	includeArchived bool
+	onSelection     func()
 }
 
 func (t target) label() string {
@@ -90,6 +92,13 @@ func (w *Window) leave() {
 	w.dir.Set("")
 	w.ready.Set(false)
 	w.status.Set("")
+	if w.nav.debounce != nil {
+		w.nav.debounce.Stop()
+		w.nav.debounce = nil
+	}
+	w.nav.link = turnLink{}
+	w.nav.loading.Set(false)
+	w.nav.problem.Set("")
 	w.nav.query.Set("")
 	w.nav.archived.Set(false)
 	w.nav.more.Set(false)
@@ -104,6 +113,10 @@ func (w *Window) connect(to target) {
 	}
 	w.leave()
 	w.target = to
+	if to.includeArchived {
+		w.nav.archived.Set(true)
+		w.nav.searching.Set(true)
+	}
 	w.restoreTools()
 	w.remote.Set(to.endpoint != "")
 	w.dir.Set(to.label())
@@ -173,8 +186,9 @@ func (w *Window) attach() {
 			return
 		}
 		var workspaces []client.Workspace
+		var indexErr error
 		if to.endpoint == "" {
-			_ = w.bundle.Core.Request(ctx, "index", nil, &workspaces)
+			indexErr = w.bundle.Core.Request(ctx, "index", nil, &workspaces)
 		}
 		w.post(ctx, func() {
 			w.peer = peer
@@ -205,7 +219,11 @@ func (w *Window) attach() {
 			if w.panelVisible("files") {
 				w.refreshFiles()
 			}
-			if workspaces != nil {
+			if indexErr != nil {
+				w.nav.indexProblem.Set(tr("Workspace list unavailable"))
+			} else if workspaces != nil {
+				w.nav.indexSeq++
+				w.nav.indexProblem.Set("")
 				w.nav.spaces.Set(workspaces)
 			}
 			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
@@ -253,6 +271,8 @@ func (w *Window) selectSession(id string) {
 	w.studio.trajectory.Set(false)
 	w.studio.trace.reset()
 	w.verifying.Set(false)
+	w.nav.link = turnLink{}
+	w.reading.match.Set("")
 	w.selected.Set(id)
 	w.markRead()
 	w.task.agents.Set(nil)
@@ -311,6 +331,7 @@ func (w *Window) receive(u client.Update) {
 	if v := u.View; v != nil {
 		w.install(v)
 		w.view.Set(v)
+		w.revealTurn()
 		if u.State == "occupied" {
 			w.studio.trace.reset()
 			w.task.live.Set(nil)

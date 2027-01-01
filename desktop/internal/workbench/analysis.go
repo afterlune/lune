@@ -150,13 +150,17 @@ func (w *Window) returnSource(id string) {
 		return
 	}
 	w.dismiss()
+	var dest turnLink
+	if v := w.view.Peek(); v != nil && v.Session.Analysis != nil && v.Session.Analysis.SourceSessionID == id {
+		dest.execution = v.Session.Analysis.SourceExecutionID
+	}
 	request(w, w.session, func(ctx context.Context, c *client.Client) (client.Session, error) {
 		var source client.Session
 		err := c.Call(ctx, "session.get", client.Params{"sessionId": id}, &source)
 		return source, err
 	}, func(s client.Session) {
 		if s.ID == id {
-			w.selectSession(s.ID)
+			w.locateSession(s.ID, dest)
 		}
 	})
 }

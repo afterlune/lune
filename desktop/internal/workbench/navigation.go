@@ -13,7 +13,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type turnLink struct{ execution, query string }
+
 type navigation struct {
+	link                     turnLink
+	indexSeq                 uint64
+	loading                  *ui.Signal[bool]
+	problem, indexProblem    *ui.Signal[string]
 	isolated                 *ui.Signal[[]local.Isolation]
 	searching                *ui.Signal[bool]
 	nextOffset               int
@@ -27,21 +33,27 @@ type navigation struct {
 }
 
 func newNavigation() navigation {
-	return navigation{isolated: ui.NewSignalFunc[[]local.Isolation](nil, slices.Equal), searching: ui.NewSignal(false), spaces: ui.NewSignalFunc[[]client.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
+	return navigation{loading: ui.NewSignal(false), problem: ui.NewSignal(""), indexProblem: ui.NewSignal(""), isolated: ui.NewSignalFunc[[]local.Isolation](nil, slices.Equal), searching: ui.NewSignal(false), spaces: ui.NewSignalFunc[[]client.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
 }
 
 func (w *Window) loadSpaces(start bool) {
 	if w.bundle.Core == nil {
 		return
 	}
+	w.nav.indexSeq++
+	seq := w.nav.indexSeq
 	go func() {
 		var spaces []client.Workspace
 		err := w.bundle.Core.Request(w.life, "index", nil, &spaces)
 		w.post(w.life, func() {
-			if err != nil {
-				w.notice.Set(err.Error())
+			if seq != w.nav.indexSeq {
 				return
 			}
+			if err != nil {
+				w.nav.indexProblem.Set(tr("Workspace list unavailable"))
+				return
+			}
+			w.nav.indexProblem.Set("")
 			slices.SortStableFunc(spaces, func(a, b client.Workspace) int {
 				if a.LastOpenedAt > b.LastOpenedAt {
 					return -1
@@ -110,11 +122,21 @@ func (w *Window) listPage(initial bool, offset int) {
 		return
 	}
 	n := &w.nav
+	if !initial && w.draftKey == "" {
+		return
+	}
+	if n.debounce != nil {
+		n.debounce.Stop()
+		n.debounce = nil
+	}
+	n.loading.Set(true)
+	n.problem.Set("")
 	n.listSeq++
 	seq := n.listSeq
 	const limit = 100
 	method := "session.list"
-	p := client.Params{"limit": limit, "offset": offset, "includeArchived": n.archived.Peek()}
+	archived := n.archived.Peek()
+	p := client.Params{"limit": limit, "offset": offset, "includeArchived": archived}
 	if q := strings.TrimSpace(n.query.Peek()); q != "" {
 		method = "session.search"
 		p["query"] = q
@@ -153,21 +175,28 @@ func (w *Window) listPage(initial bool, offset int) {
 		count := len(items)
 		id := ""
 		if initial && err == nil && !fresh {
-			id, items = restoreSelection(ctx, c, items, last)
+			id, items = restoreSelection(ctx, c, items, last, archived)
 		}
 		w.post(ctx, func() {
 			if seq != n.listSeq {
 				return
 			}
+			n.loading.Set(false)
 			if err != nil {
 				if initial {
 					w.status.Set("Disconnected")
 				}
+				n.problem.Set(tr("Session list unavailable"))
 				w.notice.Set(err.Error())
 				return
 			}
 			n.more.Set(count == limit)
 			n.nextOffset = offset + count
+			if !initial && method == "session.list" && offset == 0 && count == limit {
+				if v := w.view.Peek(); v != nil && (archived || !v.Session.Archived) && !slices.ContainsFunc(items, func(s client.Session) bool { return s.ID == v.Session.ID }) {
+					items = append([]client.Session{v.Session}, items...)
+				}
+			}
 			if offset > 0 {
 				prev := w.sessions.Peek()
 				joined := slices.Clone(prev)
@@ -183,11 +212,18 @@ func (w *Window) listPage(initial bool, offset int) {
 				pick := w.target.initialSession
 				w.target.initialSession = nil
 				if pick != nil && id != *pick {
+					w.target.onSelection = nil
+					w.target.reveal = turnLink{}
 					w.selectSession("")
 					w.notice.Set(tr("The selected session is no longer available."))
 					return
 				}
 				w.selectSession(id)
+				w.nav.link = w.target.reveal
+				w.target.reveal = turnLink{}
+				if w.nav.query.Peek() != "" && method != "session.search" {
+					w.list(false)
+				}
 				if run := w.target.onSelection; run != nil {
 					w.target.onSelection = nil
 					if w.ready.Peek() {
@@ -208,6 +244,9 @@ func (w *Window) search() {
 	if w.link == nil || w.draftKey == "" {
 		return
 	}
+	w.nav.listSeq++
+	w.nav.loading.Set(true)
+	w.nav.problem.Set("")
 	ctx := w.link
 	w.nav.debounce = time.AfterFunc(160*time.Millisecond, func() { w.post(ctx, func() { w.list(false) }) })
 }
@@ -354,8 +393,9 @@ func (w *Window) navigation() {
 			iconButton(tr("Find sessions"), searchIcon, func() {
 				enabled := !w.nav.searching.Peek()
 				w.nav.searching.Set(enabled)
-				if !enabled && w.nav.query.Peek() != "" {
+				if !enabled && (w.nav.query.Peek() != "" || w.nav.archived.Peek()) {
 					w.nav.query.Set("")
+					w.nav.archived.Set(false)
 					w.list(false)
 				}
 			})
@@ -446,6 +486,9 @@ func (w *Window) workspaceTree() {
 	rows := ui.NewMemoFunc(func() []row {
 		_ = w.studio.changed.Get()
 		dir := w.dir.Get()
+		if w.remote.Get() {
+			dir = w.toolKey()
+		}
 		q := strings.ToLower(strings.TrimSpace(w.nav.query.Get()))
 		groups := []client.Workspace{{Path: dir, Name: w.workspaceName()}}
 		if !w.remote.Get() {
@@ -488,7 +531,7 @@ func (w *Window) workspaceTree() {
 					byID[item.SessionID] = item
 					continue
 				}
-				if item.Archived && !w.nav.archived.Get() || q != "" && !strings.Contains(strings.ToLower(item.Title+" "+sp.Name), q) {
+				if item.Archived && !w.nav.archived.Get() || q != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.SessionID+" "+sp.Name+" "+sp.Path), q) {
 					continue
 				}
 				children = append(children, row{dir: sp.Path, title: sessionTitle(client.Session{Title: item.Title}), id: item.SessionID, archived: item.Archived, status: item.TaskStatus, age: relativeTime(item.UpdatedAt)})
@@ -524,14 +567,41 @@ func (w *Window) workspaceTree() {
 		}
 		return list
 	}, nil)
-	ui.List(rows, func(r row) string {
+	key := func(r row) string {
 		if r.workspace {
 			return "workspace:" + r.dir
 		}
-		return r.dir + "\x00" + r.id
-	}, func(r row, _ ui.ListRow) {
+		return noticeKey(r.dir, r.id)
+	}
+	ui.Show(func() bool { return w.nav.problem.Get() != "" || w.nav.indexProblem.Get() != "" && !w.remote.Get() }, func() {
+		ui.Button(func() string {
+			if p := w.nav.problem.Get(); p != "" {
+				return p + " · " + tr("Retry")
+			}
+			return w.nav.indexProblem.Get() + " · " + tr("Retry")
+		}).Style(flat, muted, s.TextColor(danger)).OnClick(func() {
+			if !w.remote.Peek() {
+				w.loadSpaces(false)
+			}
+			w.list(w.draftKey == "")
+		})
+	})
+	ui.Show(func() bool { return w.nav.loading.Get() && (w.nav.query.Get() != "" || len(w.sessions.Get()) == 0) }, func() {
+		ui.Text(tr("Loading…")).Style(muted, s.Padding(4, 18))
+	})
+	ui.Show(func() bool {
+		return strings.TrimSpace(w.nav.query.Get()) != "" && !w.nav.loading.Get() && w.nav.problem.Get() == "" && (w.remote.Get() || w.nav.indexProblem.Get() == "") && !slices.ContainsFunc(rows.Get(), func(r row) bool { return !r.workspace })
+	}, func() { ui.Text(tr("No matching sessions")).Style(muted, s.Padding(6, 18)) })
+	list := ui.List(rows, key, func(r row, _ ui.ListRow) {
 		if r.workspace {
-			ui.Button("").Label(r.title).Tooltip(r.dir).Style(flat, s.Grow(1), s.MinWidth(0), s.Height(32), s.Gap(5), s.Padding(0, 7), s.Justify(s.Start), s.When(r.active, s.TextColor(accent))).OnClick(func() {
+			tooltip := r.dir
+			if w.remote.Peek() {
+				tooltip = w.target.endpoint
+			}
+			ui.Button("").Label(r.title).Tooltip(tooltip).Style(flat, s.Grow(1), s.MinWidth(0), s.Height(32), s.Gap(5), s.Padding(0, 7), s.Justify(s.Start), s.When(r.active, s.TextColor(accent))).OnClick(func() {
+				if strings.TrimSpace(w.nav.query.Peek()) != "" {
+					return
+				}
 				if w.studio.Collapsed[r.dir] {
 					delete(w.studio.Collapsed, r.dir)
 				} else {
@@ -582,10 +652,11 @@ func (w *Window) workspaceTree() {
 		ui.Row().Group().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 0, 0, 5)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Radius(10), s.Align(s.Center), s.Hover(s.Background(hover)), s.When(selected, s.Background(tint))).ContextMenu(actions).Children(func() {
 				ui.Button("").Label(r.title).Style(flat, s.Grow(1), s.Height(32), s.MinWidth(0), s.Justify(s.Start), s.Padding(0, 2, 0, 9), s.Gap(4), s.Hover(s.Background(s.Transparent))).OnClick(func() {
+					dest := turnLink{query: strings.ToLower(strings.TrimSpace(w.nav.query.Peek()))}
 					if r.session != nil {
-						w.selectSession(r.id)
+						w.locateSession(r.id, dest)
 					} else {
-						w.openSession(r.dir, r.id)
+						w.connect(target{dir: r.dir, initialSession: &r.id, reveal: dest, includeArchived: r.archived})
 					}
 				}).Children(func() {
 					if w.studio.Pins[r.dir+"\x00"+r.id] {
@@ -627,7 +698,63 @@ func (w *Window) workspaceTree() {
 			})
 		})
 	}).RowStyle(s.Padding(1, 10)).Style(fill)
+	// Search can temporarily expand every group. Restore the first visible
+	// identity only after the unfiltered list has arrived.
+	var first string
+	var searching bool
+	ui.AfterFrame(func() {
+		if w.nav.query.Peek() != "" {
+			searching = true
+			return
+		}
+		if w.nav.loading.Peek() {
+			return
+		}
+		current := rows.Peek()
+		if searching {
+			searching = false
+			if i := slices.IndexFunc(current, func(r row) bool { return key(r) == first }); i >= 0 {
+				list.ScrollTo(i, s.Start)
+			}
+			return
+		}
+		if i, end := list.Visible(); i < end && i >= 0 && i < len(current) {
+			first = key(current[i])
+		}
+	})
 	ui.Show(w.nav.more, func() { ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset) }) })
+}
+
+func (w *Window) locateSession(id string, link turnLink) {
+	if w.selected.Peek() != id {
+		w.selectSession(id)
+	}
+	w.nav.link = link
+	w.revealTurn()
+}
+
+// Resolve links against committed rows of the selected session, including
+// read-only snapshots from another process. Never match a session by title.
+func (w *Window) revealTurn() {
+	link, v := w.nav.link, w.view.Peek()
+	if link == (turnLink{}) || v == nil || v.Session.ID != w.selected.Peek() {
+		return
+	}
+	w.nav.link = turnLink{}
+	for _, m := range w.rows.Peek() {
+		if link.execution != "" {
+			if m.execution != link.execution {
+				continue
+			}
+		} else if m.text == nil || m.role != "user" && m.role != "assistant" || !strings.Contains(strings.ToLower(m.text.Peek()), link.query) {
+			continue
+		}
+		w.showChat(m.key)
+		return
+	}
+	if link.execution != "" && !slices.ContainsFunc(v.State.Queue, func(q client.QueuedTurn) bool { return q.ExecutionID == link.execution }) {
+		w.notice.Set(tr("This turn is no longer in retained history"))
+	}
 }
 
 func sessionTitle(item client.Session) string {
@@ -647,13 +774,13 @@ func (w *Window) newSession() {
 
 // A pinned session can be older than the first page. Keep pagination based
 // on the number returned by session.list, not the extra row shown locally.
-func restoreSelection(ctx context.Context, c client.Caller, items []client.Session, last string) (string, []client.Session) {
+func restoreSelection(ctx context.Context, c client.Caller, items []client.Session, last string, includeArchived bool) (string, []client.Session) {
 	if last != "" {
 		if slices.ContainsFunc(items, func(item client.Session) bool { return item.ID == last }) {
 			return last, items
 		}
 		var old client.Session
-		if err := c.Call(ctx, "session.get", client.Params{"sessionId": last}, &old); err == nil && old.ID == last && !old.Archived {
+		if err := c.Call(ctx, "session.get", client.Params{"sessionId": last}, &old); err == nil && old.ID == last && (includeArchived || !old.Archived) {
 			return last, append([]client.Session{old}, items...)
 		}
 	}

@@ -165,12 +165,18 @@ func (w *Window) visitTask(row local.Task, action string) {
 	if w.sending.Peek() || w.publishing.Peek() {
 		return
 	}
+	if action == "" {
+		link := turnLink{execution: row.ExecutionID}
+		if w.target.dir == row.Workspace && w.peer != nil {
+			w.locateSession(row.SessionID, link)
+		} else {
+			w.connect(target{dir: row.Workspace, initialSession: &row.SessionID, reveal: link})
+		}
+		return
+	}
 	run := func() {
 		v := w.view.Peek()
 		if v == nil || v.Session.ID != row.SessionID || !w.ready.Peek() {
-			return
-		}
-		if action == "" {
 			return
 		}
 		if action == "trace" || action == "rerun" {
