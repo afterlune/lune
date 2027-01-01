@@ -175,17 +175,32 @@ func (s Store) Remove(previous Rule) error {
 	})
 }
 
-// Deadline follows the system calendar for daily and weekly schedules.
-// Intervals and one-time runs retain their absolute instants.
+// Deadline follows local wall time for calendar rules. A nonexistent time
+// is skipped, and a repeated wall time denotes only one occurrence.
 func (r Rule) Deadline() time.Time {
 	if r.Frequency == "daily" || r.Frequency == "weekly" {
-		t := r.Next
-		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.Local)
+		return r.calendarAfter(time.Time{})
 	}
 	return r.Next.In(time.Local)
 }
+
+func (r Rule) calendarAfter(after time.Time) time.Time {
+	days := 1
+	if r.Frequency == "weekly" {
+		days = 7
+	}
+	t := r.Next
+	// Advance the date independently of daylight saving transitions. AddDate
+	// on a local instant could normalize a missing hour and keep it forever.
+	date := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	for ; ; date = date.AddDate(0, 0, days) {
+		next := time.Date(date.Year(), date.Month(), date.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.Local)
+		if next.After(after) && next.Day() == date.Day() && next.Hour() == t.Hour() && next.Minute() == t.Minute() {
+			return next
+		}
+	}
+}
 func (r *Rule) advance(now time.Time) {
-	r.Next = r.Deadline()
 	switch r.Frequency {
 	case "once":
 		r.Enabled = false
@@ -193,13 +208,7 @@ func (r *Rule) advance(now time.Time) {
 		step := time.Duration(r.Minutes) * time.Minute
 		r.Next = now.Add(step - now.Sub(r.Next)%step)
 	case "daily", "weekly":
-		days := 1
-		if r.Frequency == "weekly" {
-			days = 7
-		}
-		for !r.Deadline().After(now) {
-			r.Next = r.Next.AddDate(0, 0, days)
-		}
+		r.Next = r.calendarAfter(now)
 	}
 }
 func (r Run) Active() bool {
@@ -386,7 +395,11 @@ func (s Store) Reconcile(ctx context.Context, rows []local.Task, now time.Time) 
 				if err != nil {
 					continue
 				}
-				if execution != "" {
+				if execution == "" {
+					// A request may be in flight when its sender disappears.
+					// Missing evidence cannot authorize another submission.
+					status = "unknown"
+				} else {
 					if r.Execution != "" && r.Execution != execution {
 						continue
 					}
@@ -400,8 +413,11 @@ func (s Store) Reconcile(ctx context.Context, rows []local.Task, now time.Time) 
 			if status != r.Status {
 				r.Status = status
 				r.Reason = ""
-				if status == "failed" {
+				switch status {
+				case "failed":
 					r.Reason = "No successful execution receipt"
+				case "unknown":
+					r.Reason = "admission unconfirmed · check task center"
 				}
 				changed = true
 			}

@@ -55,4 +55,21 @@ func TestCalendarAndIntervalZoneChanges(t *testing.T) {
 	if r.Next.Hour() != 9 || r.Next.Sub(date) != 23*time.Hour {
 		t.Fatal("DST", r.Next)
 	}
+	r.Next = time.Date(2027, 3, 13, 2, 30, 0, 0, ny)
+	r.advance(r.Next)
+	if r.Next != time.Date(2027, 3, 15, 2, 30, 0, 0, ny) {
+		t.Fatal("nonexistent time shifted subsequent days", r.Next)
+	}
+	r.Frequency = "weekly"
+	r.Next = time.Date(2027, 3, 7, 2, 30, 0, 0, ny)
+	r.advance(r.Next)
+	if r.Next != time.Date(2027, 3, 21, 2, 30, 0, 0, ny) {
+		t.Fatal("nonexistent time shifted subsequent weeks", r.Next)
+	}
+	r.Frequency = "daily"
+	r.Next = time.Date(2027, 11, 7, 1, 30, 0, 0, ny)
+	r.advance(r.Next)
+	if r.Next != time.Date(2027, 11, 8, 1, 30, 0, 0, ny) {
+		t.Fatal("repeated clock ran twice", r.Next)
+	}
 }

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -298,5 +300,95 @@ func TestScheduledModelMatchesWorkspaceDiagnostic(t *testing.T) {
 	}
 	if scoped.turns.Load() != 1 || global.turns.Load() != 0 {
 		t.Fatal("unexpected provider used by scheduler")
+	}
+}
+
+func TestClockCrashAfterClaim(t *testing.T) {
+	const key = "LUNE_TEST_SCHEDULE_EXIT_DIR"
+	const claimed = 44
+	now := time.Now()
+	if dir := os.Getenv(key); dir != "" {
+		owner, err := local.TryScheduleOwner(dir)
+		if err != nil || owner == nil {
+			t.Fatal("owner", err)
+		}
+		defer owner.Close()
+		db, err := platform.OpenPrivate(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := Store{db}
+		rule := Rule{ID: "once", Name: "once", Model: "fixture", Permission: "read-only", Workspace: dir, Identity: "test", Prompt: "task", Budget: 100, Frequency: "once", Enabled: true, Next: now}
+		if err = store.Add(rule); err != nil {
+			t.Fatal(err)
+		}
+		if _, run, err := store.claim(now, now.Add(-time.Minute), nil); err != nil || run.ID == "" {
+			t.Fatal("claim", err)
+		}
+		os.Exit(claimed)
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestClockCrashAfterClaim$")
+	cmd.Env = append(os.Environ(), key+"="+dir)
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != claimed {
+		t.Fatal("claiming child", err)
+	}
+	owner, err := local.TryScheduleOwner(dir)
+	if err != nil || owner == nil {
+		t.Fatal("takeover", err)
+	}
+	defer owner.Close()
+	db, err := platform.OpenPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Store{db}
+	if err = s.Reconcile(ctx, nil, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.claim(now.Add(3*time.Minute), now, nil); !errors.Is(err, errNoWork) {
+		t.Fatal("reclaimed stale deadline")
+	}
+	c, _, err := s.Load()
+	if err != nil || len(c.Runs) != 1 || c.Runs[0].Status != "failed" || c.Rules[0].Enabled {
+		t.Fatal("unsettled pre-session claim", err)
+	}
+}
+
+func TestMissingAutomationReceiptStaysUnconfirmed(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	peer, err := client.DialLocal(t.Context(), svc.Core, svc.Workspace, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	var session client.Session
+	if err := peer.Call(t.Context(), "session.create", client.Params{"interactive": false}, &session); err != nil {
+		t.Fatal(err)
+	}
+	db, err := platform.OpenPrivate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := Store{db}
+	now := time.Now()
+	if err = s.change(func(c *Catalog) error {
+		c.record(Run{RuleID: "delayed", ID: client.ID(), Session: session.ID, Started: now, Workspace: svc.Workspace, Status: "unknown"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Reconcile(t.Context(), nil, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.Load()
+	if err != nil || len(c.Runs) != 1 || c.Runs[0].Status != "unknown" || !c.busy("delayed") {
+		t.Fatal("absence of receipt treated as failure", err)
 	}
 }
