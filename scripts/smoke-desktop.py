@@ -4,6 +4,7 @@
 import argparse
 from contextlib import closing
 import ctypes as c
+import filecmp
 import http.server
 import json
 import os
@@ -289,9 +290,11 @@ def main():
                     server.shutdown()
                     worker.join()
             if linux and num:
-                caches = list((home / ".lune/native/helpers").glob("*/lune-sandbox"))
-                if len(caches) != 1 or caches[0].read_bytes() != (resources / "bin/lune-sandbox").read_bytes():
-                    raise RuntimeError("AppImage did not retain a matching sandbox helper")
+                cache, = (home / ".lune/native/appimages").iterdir()
+                check_linux_helpers(cache)
+                for name in ["lune-desktop", "libghostty-vt.so", *("bin/" + n for n in builder["HELPER_NAMES"])]:
+                    if not filecmp.cmp(cache / name, resources / name, shallow=False):
+                        raise RuntimeError(f"AppImage did not retain the packaged {name}")
         print("Native package smoke passed")
 
 

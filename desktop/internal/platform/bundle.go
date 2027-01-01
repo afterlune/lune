@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/local"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
+
+	"github.com/afterlune/lune/app/local"
 )
 
 type Bundle struct {
@@ -36,12 +38,6 @@ func Locate() (Bundle, error) {
 		if !contains(dir, suffix) {
 			continue
 		}
-		if runtime.GOOS == "linux" && os.Getenv("APPIMAGE") != "" {
-			dir, err = retainHelpers(dir, Directory())
-			if err != nil {
-				return Bundle{}, err
-			}
-		}
 		return Bundle{Engram: filepath.Join(dir, "engram"+suffix), Sandbox: filepath.Join(dir, "lune-sandbox"+suffix), PTY: filepath.Join(dir, "lune-pty"+suffix)}, nil
 	}
 	return Bundle{}, errors.New("missing Lune application helpers")
@@ -56,11 +52,11 @@ func contains(dir, suffix string) bool {
 	return true
 }
 
-func digest(path string) ([32]byte, error) {
+func digest(path string, executable bool) ([32]byte, error) {
 	var sum [32]byte
 	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
-		return sum, errors.New("missing or non-executable packaged helper")
+	if err != nil || !st.Mode().IsRegular() || executable && st.Mode().Perm()&0111 == 0 {
+		return sum, errors.New("invalid packaged application file")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -74,25 +70,51 @@ func digest(path string) ([32]byte, error) {
 	return [32]byte(h.Sum(nil)), nil
 }
 
-// AppImage mounts disappear on exit. The embedded runtime must still
-// be able to start its own sandbox, command workers and Engram afterwards.
-// Publish the complete verified set at once and never replace a running set.
-func retainHelpers(src, root string) (string, error) {
+// StartAppImage leaves the mount before creating a window. Retaining only
+// the helpers leaves executable and terminal pages backed by FUSE, which can
+// fault with SIGBUS if the mount process dies while a task is running.
+func StartAppImage() error {
+	if runtime.GOOS != "linux" || os.Getenv("APPIMAGE") == "" {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if filepath.Base(exe) != "lune-desktop" {
+		return errors.New("unexpected AppImage executable")
+	}
+	dir, err := retainAppImage(filepath.Dir(exe), Directory())
+	if err != nil {
+		return err
+	}
+	os.Unsetenv("APPIMAGE")
+	os.Unsetenv("APPDIR")
+	return syscall.Exec(filepath.Join(dir, "lune-desktop"), os.Args, os.Environ())
+}
+
+func retainAppImage(src, root string) (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", errors.New("missing private application directory")
 	}
-	names := []string{"lune-pty", "lune-sandbox", "engram"}
-	sums := make([][32]byte, len(names))
+	files := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"lune-desktop", 0700}, {"bin/lune-pty", 0700}, {"bin/lune-sandbox", 0700}, {"bin/engram", 0700},
+		{"libghostty-vt.so", 0600}, {"icon.png", 0600},
+	}
+	sums := make([][32]byte, len(files))
 	index := sha256.New()
-	for i, name := range names {
-		sum, err := digest(filepath.Join(src, name))
+	for i, file := range files {
+		sum, err := digest(filepath.Join(src, file.name), file.mode&0111 != 0)
 		if err != nil {
 			return "", err
 		}
 		sums[i] = sum
 		index.Write(sum[:])
 	}
-	cache := filepath.Join(root, "helpers")
+	cache := filepath.Join(root, "appimages")
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return "", err
 	}
@@ -103,8 +125,11 @@ func retainHelpers(src, root string) (string, error) {
 			return "", err
 		}
 		defer os.RemoveAll(stage)
-		for _, name := range names {
-			if err := copyExecutable(filepath.Join(stage, name), filepath.Join(src, name)); err != nil {
+		if err := os.Mkdir(filepath.Join(stage, "bin"), 0700); err != nil {
+			return "", err
+		}
+		for _, file := range files {
+			if err := copyBundleFile(filepath.Join(stage, file.name), filepath.Join(src, file.name), file.mode); err != nil {
 				return "", err
 			}
 		}
@@ -114,26 +139,28 @@ func retainHelpers(src, root string) (string, error) {
 			}
 		}
 	}
-	st, err := os.Lstat(dst)
-	if err != nil || !st.IsDir() {
-		return "", errors.New("invalid helper directory")
+	for _, dir := range []string{dst, filepath.Join(dst, "bin")} {
+		st, err := os.Lstat(dir)
+		if err != nil || !st.IsDir() {
+			return "", errors.New("invalid application cache directory")
+		}
 	}
-	for i, name := range names {
-		sum, err := digest(filepath.Join(dst, name))
+	for i, file := range files {
+		sum, err := digest(filepath.Join(dst, file.name), file.mode&0111 != 0)
 		if err != nil || sum != sums[i] {
-			return "", errors.New("cached application helper does not match this AppImage")
+			return "", errors.New("cached file does not match this AppImage")
 		}
 	}
 	return dst, nil
 }
 
-func copyExecutable(target, path string) error {
+func copyBundleFile(target, path string, mode os.FileMode) error {
 	from, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
-	to, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+	to, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}

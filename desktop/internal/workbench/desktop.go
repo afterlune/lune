@@ -34,11 +34,10 @@ func newDesktop() desktop {
 
 // Prepare is separate from constructing the view so tests never open a
 // user's profile or register a global shortcut.
-func (w *Window) Prepare() {
+func (w *Window) Prepare(store *platform.PrivateStore) {
 	w.desktop.native = true
 	w.loadLayout()
-	store, openErr := platform.OpenPrivate(w.profile)
-	if openErr != nil {
+	if store == nil {
 		w.desktop.startupError = tr("Secure storage unavailable · drafts and automations disabled")
 	} else {
 		w.usePrivate(store)
