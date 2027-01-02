@@ -196,17 +196,6 @@ func rootRelativePath(root *os.Root, absolutePath string) (string, error) {
 	return relative, nil
 }
 
-// resolveWorkspacePath validates a relative tool argument and returns its
-// resolved path. It is a preflight check only; callers must perform the actual
-// I/O through an os.Root handle to close the symlink replacement race.
-func resolveWorkspacePath(workspace, requestedPath string, mustExist bool) (string, error) {
-	root, err := canonicalWorkspace(workspace)
-	if err != nil {
-		return "", err
-	}
-	return resolveWorkspacePathAtRoot(root, requestedPath, mustExist)
-}
-
 // resolveWorkspacePathAtRoot validates a path against a root that has already
 // been canonicalized, as with the root pinned by a default tool registry.
 func resolveWorkspacePathAtRoot(root, requestedPath string, mustExist bool) (string, error) {
@@ -263,17 +252,6 @@ func resolveWorkspacePathAtRoot(root, requestedPath string, mustExist bool) (str
 		return "", errors.New("path resolves outside the workspace")
 	}
 	return filepath.Join(parent, filepath.Base(candidate)), nil
-}
-
-// resolveWorkspaceEntry preflights an existing workspace-relative path and
-// returns its resolved name and metadata. An empty path or "." refers to the
-// workspace root. Callers must use an os.Root handle for subsequent I/O.
-func resolveWorkspaceEntry(workspace, requestedPath string) (string, fs.FileInfo, error) {
-	root, err := canonicalWorkspace(workspace)
-	if err != nil {
-		return "", nil, err
-	}
-	return resolveWorkspaceEntryAtRoot(root, requestedPath)
 }
 
 // resolveWorkspaceEntryAtRoot resolves an existing entry against a root that
