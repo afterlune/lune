@@ -323,7 +323,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			fmt.Fprintf(stderr, "error: inspect pending task: %v\n", err)
 			return nil
 		}
-		if state.Task.Status == core.TaskRunning || state.Task.Status == core.TaskQueued {
+		if state.Task.Status.Processing() {
 			fmt.Fprintln(stderr, "A turn is already running or queued in this session.")
 			return nil
 		}
@@ -498,7 +498,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					fmt.Fprintf(stderr, "error: inspect current session: %v\n", err)
 					continue
 				}
-				if state.Task.Status == core.TaskRunning || state.Task.Status == core.TaskQueued {
+				if state.Task.Status.Processing() {
 					fmt.Fprintln(stderr, "Cannot switch sessions while a task is running or queued.")
 					continue
 				}

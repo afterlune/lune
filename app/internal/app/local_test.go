@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -234,4 +235,48 @@ func testConfigRevision(t *testing.T, store *settings.Store, scope string) strin
 		t.Fatal(err)
 	}
 	return v.Revision
+}
+
+func TestTypedWorkspaceIndex(t *testing.T) {
+	writeUserProjectConfigForTest(t, "{}")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := OpenLocal(exe, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(t.Context())
+	store := h.spaces.store
+	sp, err := store.EnsureWorkspace(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.Workspaces(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].ID != sp.ID || len(h.spaces.entries) != 0 {
+		t.Fatal("reading the index opened a workspace", err)
+	}
+	rows[0].Name = "edited"
+	fresh, err := h.Workspaces(t.Context())
+	if err != nil || fresh[0].Name != sp.Name {
+		t.Fatal("index not detached", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = h.Workspaces(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancelled index call", err)
+	}
+	if err = h.Request(t.Context(), "index", nil, &fresh); !errors.Is(err, errUnknownMethod) {
+		t.Fatal("unexpected second index path", err)
+	}
+	if _, err := localResponse([]settings.WorkspaceRecord{{Name: strings.Repeat("<", 2<<20)}}); err == nil {
+		t.Fatal("escaped index exceeded response budget")
+	}
+	if err := h.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.Workspaces(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatal("closed host served index", err)
+	}
 }

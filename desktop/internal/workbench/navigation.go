@@ -23,7 +23,7 @@ type navigation struct {
 	isolated                 *ui.Signal[[]local.Isolation]
 	searching                *ui.Signal[bool]
 	nextOffset               int
-	spaces                   *ui.Signal[[]client.Workspace]
+	spaces                   *ui.Signal[[]local.Workspace]
 	query                    *ui.Signal[string]
 	archived, more           *ui.Signal[bool]
 	listSeq                  uint64
@@ -33,7 +33,7 @@ type navigation struct {
 }
 
 func newNavigation() navigation {
-	return navigation{loading: ui.NewSignal(false), problem: ui.NewSignal(""), indexProblem: ui.NewSignal(""), isolated: ui.NewSignalFunc[[]local.Isolation](nil, slices.Equal), searching: ui.NewSignal(false), spaces: ui.NewSignalFunc[[]client.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
+	return navigation{loading: ui.NewSignal(false), problem: ui.NewSignal(""), indexProblem: ui.NewSignal(""), isolated: ui.NewSignalFunc[[]local.Isolation](nil, slices.Equal), searching: ui.NewSignal(false), spaces: ui.NewSignalFunc[[]local.Workspace](nil, nil), query: ui.NewSignal(""), archived: ui.NewSignal(false), more: ui.NewSignal(false)}
 }
 
 func (w *Window) loadSpaces(start bool) {
@@ -43,8 +43,7 @@ func (w *Window) loadSpaces(start bool) {
 	w.nav.indexSeq++
 	seq := w.nav.indexSeq
 	go func() {
-		var spaces []client.Workspace
-		err := w.bundle.Core.Request(w.life, "index", nil, &spaces)
+		spaces, err := w.bundle.Core.Workspaces(w.life)
 		w.post(w.life, func() {
 			if seq != w.nav.indexSeq {
 				return
@@ -54,15 +53,6 @@ func (w *Window) loadSpaces(start bool) {
 				return
 			}
 			w.nav.indexProblem.Set("")
-			slices.SortStableFunc(spaces, func(a, b client.Workspace) int {
-				if a.LastOpenedAt > b.LastOpenedAt {
-					return -1
-				}
-				if a.LastOpenedAt < b.LastOpenedAt {
-					return 1
-				}
-				return 0
-			})
 			w.nav.spaces.Set(spaces)
 			if start && w.workspace == nil {
 				for _, sp := range spaces {
@@ -296,7 +286,7 @@ func (w *Window) openSession(dir, id string) {
 	w.connect(target{dir: filepath.Clean(dir), initialSession: &id})
 }
 
-func (w *Window) closeWorkspace(item client.Workspace) {
+func (w *Window) closeWorkspace(item local.Workspace) {
 	docs := w.tree.docs.Peek()
 	if w.target.dir != item.Path {
 		docs = nil
@@ -307,7 +297,7 @@ func (w *Window) closeWorkspace(item client.Workspace) {
 	w.beforeCloseDocs(docs, func() { w.confirmWorkspaceClose(item) })
 }
 
-func (w *Window) confirmWorkspaceClose(item client.Workspace) {
+func (w *Window) confirmWorkspaceClose(item local.Workspace) {
 	w.confirm(tr("Close workspace"), item.Path+tr("\n\nSessions and files will be kept. Workspaces with active tasks stay open."), tr("Close workspace"), func() {
 		ctx := w.life
 		var current *client.Client
@@ -485,7 +475,7 @@ func (w *Window) workspaceTree() {
 			dir = w.toolKey()
 		}
 		q := strings.ToLower(strings.TrimSpace(w.nav.query.Get()))
-		groups := []client.Workspace{{Path: dir, Name: w.workspaceName()}}
+		groups := []local.Workspace{{Path: dir, Name: w.workspaceName()}}
 		if !w.remote.Get() {
 			for _, sp := range w.nav.spaces.Get() {
 				if sp.Path == dir || sp.Path == w.tree.info.Get().Path {
@@ -503,7 +493,7 @@ func (w *Window) workspaceTree() {
 				groups = append(groups, sp)
 			}
 		}
-		slices.SortStableFunc(groups, func(a, b client.Workspace) int { return w.order(a.Path, b.Path, a.Name, b.Name) })
+		slices.SortStableFunc(groups, func(a, b local.Workspace) int { return w.order(a.Path, b.Path, a.Name, b.Name) })
 		var list []row
 		for _, sp := range groups {
 			active := sp.Path == dir
@@ -516,7 +506,7 @@ func (w *Window) workspaceTree() {
 				list = append(list, group)
 				continue
 			}
-			byID := map[string]client.WorkspaceSession{}
+			byID := map[string]local.WorkspaceSession{}
 			var children []row
 			for _, item := range sp.Sessions {
 				if item.SessionID == "" {
@@ -615,7 +605,7 @@ func (w *Window) workspaceTree() {
 				if !w.remote.Peek() {
 					m.Item(tr("Open folder")).OnClick(func() { w.open(r.dir) })
 					if r.id != "" {
-						m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(client.Workspace{Path: r.dir, ID: r.id}) })
+						m.Item(tr("Close workspace")).OnClick(func() { w.closeWorkspace(local.Workspace{Path: r.dir, ID: r.id}) })
 					}
 				}
 			}).Children(func() {

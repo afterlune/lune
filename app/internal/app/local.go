@@ -138,20 +138,68 @@ func (p *LocalSession) Receive() ([]byte, error) {
 func (p *LocalSession) Close()                { p.cancel() }
 func (p *LocalSession) Done() <-chan struct{} { return p.done }
 
-// Request handles operations independent of a session. Restrict the exposed
-// methods and preserve the request/response limits of desktop settings.
-func (h *LocalHost) Request(ctx context.Context, method string, params, out any) error {
+func (h *LocalHost) beginRequest(ctx context.Context) (context.Context, func(), error) {
 	if err := h.acquire(); err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer h.users.Done()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
 	stop := context.AfterFunc(h.ctx, cancel)
-	defer stop()
+	done := func() { stop(); cancel(); h.users.Done() }
 	if err := ctx.Err(); err != nil {
+		done()
+		return nil, nil, err
+	}
+	return ctx, done, nil
+}
+
+// Workspaces returns detached workspace and session records in last-opened
+// order. Synchronizing the index must not open a dormant workspace.
+func (h *LocalHost) Workspaces(ctx context.Context) ([]settings.WorkspaceRecord, error) {
+	ctx, done, err := h.beginRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	w := h.spaces
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	spaces, err := w.store.ListWorkspaces(true)
+	if err != nil {
+		return nil, errors.New("workspace index unavailable")
+	}
+	for i := range spaces {
+		sp := &spaces[i]
+		if entry := w.entries[sp.ID]; entry != nil {
+			sp.Sessions, err = w.syncEntrySessions(ctx, entry)
+		} else {
+			sp.Sessions, err = w.store.ListWorkspaceSessions(sp.ID, true)
+		}
+		if err != nil {
+			return nil, errors.New("workspace index unavailable")
+		}
+	}
+	if _, err := localResponse(spaces); err != nil {
+		return nil, err
+	}
+	return spaces, nil
+}
+
+// Use the same encoded byte budget for typed records and settings responses.
+func localResponse(value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil || len(data) > 8<<20 {
+		return nil, errors.New("invalid or oversized local response")
+	}
+	return data, nil
+}
+
+// Request handles settings and workspace actions using the shared web handlers.
+func (h *LocalHost) Request(ctx context.Context, method string, params, out any) error {
+	ctx, done, err := h.beginRequest(ctx)
+	if err != nil {
 		return err
 	}
+	defer done()
 	raw, err := json.Marshal(params)
 	var input workspaceRequest
 	if err != nil || len(raw) > 2<<20 || json.Unmarshal(raw, &input) != nil {
@@ -160,25 +208,6 @@ func (h *LocalHost) Request(ctx context.Context, method string, params, out any)
 	var result any
 	w := h.spaces
 	switch method {
-	case "index":
-		w.lifecycleMu.Lock()
-		defer w.lifecycleMu.Unlock()
-		spaces, listErr := w.store.ListWorkspaces(true)
-		if listErr != nil {
-			return errors.New("workspace index unavailable")
-		}
-		for i := range spaces {
-			sp := &spaces[i]
-			if entry := w.entries[sp.ID]; entry != nil {
-				sp.Sessions, err = w.syncEntrySessions(ctx, entry)
-			} else {
-				sp.Sessions, err = w.store.ListWorkspaceSessions(sp.ID, true)
-			}
-			if err != nil {
-				return errors.New("workspace index unavailable")
-			}
-		}
-		result = spaces
 	case "model/source":
 		// Only an embedded application can inspect local account provenance.
 		if !filepath.IsAbs(input.Scope) {
@@ -199,8 +228,11 @@ func (h *LocalHost) Request(ctx context.Context, method string, params, out any)
 	if out == nil {
 		return nil
 	}
-	data, err := json.Marshal(result)
-	if err != nil || len(data) > 8<<20 || json.Unmarshal(data, out) != nil {
+	data, err := localResponse(result)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(data, out) != nil {
 		return errors.New("invalid or oversized local response")
 	}
 	return nil

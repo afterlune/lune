@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -439,4 +440,28 @@ func TestStartupTimingWaitsForTypedInput(t *testing.T) {
 	waitUI(t, w, tt, func() bool {
 		return w.ready.Peek() && w.peer != nil && w.peer != first && w.peer.Local() != nil && w.link.Err() == nil
 	})
+}
+
+func TestRuntimeStateContract(t *testing.T) {
+	data, err := os.ReadFile("../../../scripts/testdata/runtime-state.json")
+	var cases []json.RawMessage
+	if err != nil || json.Unmarshal(data, &cases) != nil || len(cases) == 0 {
+		t.Fatal("runtime cases", err)
+	}
+	win := New(platform.Bundle{}, "test", "")
+	defer win.Close()
+	for _, raw := range cases {
+		var tc struct {
+			Name    string
+			Pending bool
+		}
+		var view client.View
+		if json.Unmarshal(raw, &tc) != nil || json.Unmarshal(raw, &view.State) != nil {
+			t.Fatal("invalid runtime state")
+		}
+		win.view.Set(&view)
+		if win.busy() != tc.Pending {
+			t.Error(tc.Name)
+		}
+	}
 }

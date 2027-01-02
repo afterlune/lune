@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/afterlune/lune/desktop/internal/testservice"
@@ -93,7 +94,7 @@ func TestPaletteIncludesNavigationAndSettings(t *testing.T) {
 	w := New(platform.Bundle{}, "test", "")
 	defer w.Close()
 	w.sessions.Set([]client.Session{{ID: "a", Title: "中文任务"}, {ID: "b", Title: "中文", Archived: true}})
-	w.nav.spaces.Set([]client.Workspace{{Name: "中文", Path: "/projects/fixture"}})
+	w.nav.spaces.Set([]local.Workspace{{Name: "中文", Path: "/projects/fixture"}})
 	w.tree.index.Set(&pathIndex{files: []string{"中文.md"}})
 	got := w.paletteItems("中文")
 	want := []paletteItem{{"session", "a", "中文任务"}, {"workspace", "/projects/fixture", "/projects/fixture"}, {"file", "中文.md", "中文.md"}}

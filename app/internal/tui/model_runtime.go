@@ -259,17 +259,12 @@ func (m *tuiModel) restoreRuntimeSnapshot(state core.RuntimeState) {
 	m.reconcileQueue(state, "")
 	m.pausedCheckpoint = nil
 	m.run.restoreFrom(state.Task)
-	contextWindowKnown := state.Task.ContextWindow > 0 || state.Task.TaskID != ""
-	switch state.Task.Status {
-	case core.TaskRunning, core.TaskQueued:
-		if contextWindowKnown {
-			m.usage.setContextWindow(state.Task.ContextWindow)
-		}
-	case core.TaskPaused:
-		if contextWindowKnown {
-			m.usage.setContextWindow(state.Task.ContextWindow)
-		}
-		m.pausedCheckpoint = &PausedCheckpoint{ExecutionID: state.Task.ExecutionID}
+	task := state.Task
+	if task.Status == core.TaskPaused {
+		m.pausedCheckpoint = &PausedCheckpoint{ExecutionID: task.ExecutionID}
+	}
+	if (m.run.processing || m.pausedCheckpoint != nil) && (task.ContextWindow > 0 || task.TaskID != "") {
+		m.usage.setContextWindow(task.ContextWindow)
 	}
 }
 

@@ -312,15 +312,13 @@ func (r *runState) hasInterruptedExecution() bool {
 // caller; this only decides whether to show activity.
 func (r *runState) restoreFrom(task core.TaskState) {
 	r.taskSnapshot = task
-	r.processing = false
+	r.processing = task.Status.Processing()
 	r.runningExecution = ""
-	switch task.Status {
-	case core.TaskRunning, core.TaskQueued:
-		r.processing = true
+	if r.processing || task.Status == core.TaskPaused {
 		r.runningExecution = task.ExecutionID
+	}
+	if r.processing {
 		r.taskStartedAt = time.Now()
-	case core.TaskPaused:
-		r.runningExecution = task.ExecutionID
 	}
 }
 

@@ -108,8 +108,7 @@ func coreHasPendingWork(ctx context.Context, client *core.Core) (bool, error) {
 		return false, err
 	}
 	for _, snapshot := range snapshots {
-		if snapshot.Status == core.TaskRunning || snapshot.Status == core.TaskQueued ||
-			snapshot.Status == core.TaskPaused || snapshot.QueueCount > 0 {
+		if snapshot.Status.HasPendingWork(snapshot.QueueCount) {
 			return true, nil
 		}
 	}

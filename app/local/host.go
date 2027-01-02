@@ -12,6 +12,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/app"
 	"github.com/afterlune/lune/app/internal/filelock"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/settings"
@@ -27,7 +28,10 @@ type Host = app.LocalHost
 type Session = app.LocalSession
 type Isolation = app.Isolation
 type FileReview = app.FileReview
+type Workspace = settings.WorkspaceRecord
+type WorkspaceSession = settings.WorkspaceSessionRecord
 type Task = session.TaskSummary
+type TaskStatus = core.TaskStatus
 type UnavailableWorkspaces = app.UnavailableWorkspaces
 
 // Open starts a host with the application's absolute sandbox and Engram helper paths.

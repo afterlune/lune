@@ -117,8 +117,8 @@ func TestAcceptedTurnOutlivesClient(t *testing.T) {
 	if err != nil || len(tasks) != 1 || tasks[0].Status != "completed" || tasks[0].ExecutionID != result.ExecutionID || tasks[0].Tokens != 5 || tasks[0].Started.IsZero() {
 		t.Fatalf("task center %+v err=%v", tasks, err)
 	}
-	var index []Workspace
-	if err := helper.Request(ctx, "index", nil, &index); err != nil || len(index) != 1 || len(index[0].Sessions) != 1 || index[0].Sessions[0].SessionID != session.ID {
+	index, err := helper.Workspaces(ctx)
+	if err != nil || len(index) != 1 || len(index[0].Sessions) != 1 || index[0].Sessions[0].SessionID != session.ID {
 		t.Fatalf("index missing session: %v", err)
 	}
 	var settings json.RawMessage
@@ -403,8 +403,8 @@ func TestIsolationReviewAndPublication(t *testing.T) {
 	if err := isolated.Detach(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var spaces []Workspace
-	if err := svc.Core.Request(ctx, "index", nil, &spaces); err != nil {
+	spaces, err := svc.Core.Workspaces(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, sp := range spaces {

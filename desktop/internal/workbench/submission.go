@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	s "github.com/egoist/mygo/style"
@@ -54,7 +55,7 @@ func (w *Window) restoreDraft() {
 
 func (w *Window) busy() bool {
 	v := w.view.Get()
-	return v != nil && (v.State.Task.Status == "running" || v.State.Task.Status == "queued" || v.State.Task.Status == "paused" || len(v.State.Queue) > 0)
+	return v != nil && local.TaskStatus(v.State.Task.Status).HasPendingWork(len(v.State.Queue))
 }
 
 func (w *Window) canSubmit() bool { return w.canSubmitTo(w.selected.Get()) }

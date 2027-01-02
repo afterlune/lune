@@ -36,11 +36,11 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.reconcileQueue(state, "")
-		switch state.Task.Status {
-		case core.TaskRunning, core.TaskQueued:
+		switch {
+		case state.Task.Status.Processing():
 			m.addSystemEntry("Finish pending tasks first")
 			return m, nil
-		case core.TaskPaused:
+		case state.Task.Status == core.TaskPaused:
 			m.addSystemEntry("Resume or discard paused tasks first")
 			return m, nil
 		}

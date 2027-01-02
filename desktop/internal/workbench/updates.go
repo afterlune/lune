@@ -146,7 +146,7 @@ func (w *Window) observeTasks(tasks []local.Task, missing ...string) {
 		if _, ok := live[k]; !ok {
 			live[k] = row
 		}
-		if row.Status == "running" || row.Status == "queued" || row.Status == "paused" {
+		if local.TaskStatus(row.Status).HasPendingWork(0) {
 			active++
 		}
 		if !u.initialized || u.seen[identity] == state || row.Occupied || row.Waiting == "" && row.Status != "completed" && row.Status != "failed" {

@@ -23,6 +23,15 @@ const (
 	TaskDiscarded TaskStatus = "discarded"
 )
 
+// Processing reports whether the host is running or scheduling a turn.
+// A paused turn retains its identity but is waiting for an explicit decision.
+func (s TaskStatus) Processing() bool { return s == TaskRunning || s == TaskQueued }
+
+// HasPendingWork also includes paused turns and separately queued input.
+func (s TaskStatus) HasPendingWork(queueCount int) bool {
+	return s.Processing() || s == TaskPaused || queueCount > 0
+}
+
 type TaskInput struct {
 	Raw         json.RawMessage
 	attachments *attachmentLayout

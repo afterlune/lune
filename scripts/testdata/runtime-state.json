@@ -1,0 +1,12 @@
+[
+  {"name":"idle","task":{"status":"idle"},"queue":[],"processing":false,"pending":false},
+  {"name":"queued","task":{"status":"queued","executionId":"e"},"queue":[],"processing":true,"pending":true},
+  {"name":"running","task":{"status":"running","executionId":"e"},"queue":[],"processing":true,"pending":true},
+  {"name":"paused","task":{"status":"paused","executionId":"e"},"queue":[],"processing":false,"pending":true},
+  {"name":"idle with queued","task":{"status":"idle"},"queue":[{"executionId":"q","status":"queued"}],"processing":false,"pending":true},
+  {"name":"idle with paused","task":{"status":"idle"},"queue":[{"executionId":"q","status":"paused"}],"processing":false,"pending":true},
+  {"name":"cancelled","task":{"status":"cancelled","executionId":"e"},"queue":[],"processing":false,"pending":false},
+  {"name":"failed","task":{"status":"failed","executionId":"e"},"queue":[],"processing":false,"pending":false},
+  {"name":"completed","task":{"status":"completed","executionId":"e"},"queue":[],"processing":false,"pending":false},
+  {"name":"discarded","task":{"status":"discarded","executionId":"e"},"queue":[],"processing":false,"pending":false}
+]
