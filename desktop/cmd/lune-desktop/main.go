@@ -53,18 +53,23 @@ func main() {
 		if version == "" {
 			version = "dev"
 		}
-		opening.Wait()
-		if hostErr != nil {
-			log.Fatal(hostErr)
-		}
-		app := workbench.New(bundle, version, dir)
-		app.Prepare(private)
-		private = nil // the window owns it now
+		// Window creation can run while storage opens. Both binding and
+		// the first paint must see the same fully initialized workbench.
+		ready := sync.OnceValue(func() *workbench.Window {
+			opening.Wait()
+			if hostErr != nil {
+				log.Fatal(hostErr)
+			}
+			app := workbench.New(bundle, version, dir)
+			app.Prepare(private)
+			private = nil // the window owns it now
+			return app
+		})
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Lune", TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true, TitleBarHeight: 34, Width: 1440, Height: 960, MinWidth: 980, MinHeight: 680,
-			Content: ui.View(app.View),
+			Content: ui.View(func() { ready().View() }),
 		})
-		app.Bind(win)
+		ready().Bind(win)
 	})
 	err = mygo.App.Run()
 	opening.Wait()
