@@ -160,13 +160,16 @@ def scenario(home, project, env, exe):
         elif windows:
             # Target only the disposable process, never another Lune window.
             user = c.windll.user32
-            def window():
+            user.FindWindowExW.restype = c.c_void_p
+
+            def window(exclude=None):
                 found = []
                 @c.WINFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p)
                 def visit(hwnd, _):
                     pid = c.c_ulong()
                     user.GetWindowThreadProcessId(c.c_void_p(hwnd), c.byref(pid))
-                    if pid.value == gui.pid and user.IsWindowVisible(c.c_void_p(hwnd)):
+                    if (pid.value == gui.pid and hwnd != exclude and user.IsWindowVisible(c.c_void_p(hwnd))
+                            and user.FindWindowExW(c.c_void_p(hwnd), None, "MyGoSurface", None)):
                         found.append(hwnd)
                     return 1
                 user.EnumWindows(visit, 0)
@@ -174,7 +177,6 @@ def scenario(home, project, env, exe):
             hwnd = wait(gui, window, "desktop window")
             time.sleep(.6)
             frame = c.c_void_p(hwnd)
-            user.FindWindowExW.restype = c.c_void_p
             target = c.c_void_p(wait(gui, lambda: user.FindWindowExW(frame, None, "MyGoSurface", None), "the MyGo surface"))
             class Rect(c.Structure):
                 _fields_ = [(name, c.c_long) for name in ("left", "top", "right", "bottom")]
@@ -196,8 +198,22 @@ def scenario(home, project, env, exe):
             post(0x100, 13, 0x1c0001)
             post(0x101, 13, 0xc01c0001)
             wait(gui, Model.waiting.is_set, "a submitted turn")
+
+            def shortcut(surface, vk, scan):
+                for message, flags in [(0x100, 0), (0x101, 0xc0000000)]:
+                    if not user.PostMessageW(surface, message, vk, flags | (scan << 16) | 1):
+                        raise RuntimeError("panel shortcut delivery failed")
+
+            shortcut(target, 0x74, 0x3f)  # F5 opens Git.
+            for i in range(2):
+                shortcut(target, 0x75, 0x40)  # F6 detaches or docks the panel.
+                panel = c.c_void_p(wait(gui, lambda: window(hwnd), "a detached panel"))
+                if i == 0:
+                    child = c.c_void_p(user.FindWindowExW(panel, None, "MyGoSurface", None))
+                    shortcut(child, 0x75, 0x40)
+                    wait(gui, lambda: not user.IsWindow(panel), "panel docking")
             user.PostMessageW(frame, 0x0010, 0, 0)
-            wait(gui, lambda: not user.IsWindow(frame), "the window to detach")
+            wait(gui, lambda: not user.IsWindow(frame) and not user.IsWindow(panel), "both windows to close")
             if (home / ".lune/local").exists():
                 raise RuntimeError("unexpected local service")
             Model.proceed.set()
@@ -222,6 +238,9 @@ def main():
     parser.add_argument("--mount", action="store_true", help="Launch the AppImage with FUSE instead of extraction")
     opts = parser.parse_args()
     out = opts.package.resolve()
+    if windows:
+        from desktop_fixture import isolated
+        isolated()
     if linux and os.environ.get("LUNE_SMOKE_DISPLAY") != "private":
         subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1600x1100x24 -nolisten tcp",
                         sys.executable, *sys.argv], env=dict(os.environ, LUNE_SMOKE_DISPLAY="private"), check=True)
@@ -267,6 +286,13 @@ def main():
             config_dir.mkdir(mode=0o700)
             for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
                 env[name] = str(home)
+            if windows:
+                native = config_dir / "native"
+                native.mkdir()
+                shortcuts = {"Git": "F5", "Float or dock panel": "F6"}
+                (native / "preferences.json").write_text(json.dumps({
+                    "Shortcut": "", "MuteNotifications": True, "Bindings": json.dumps(shortcuts)
+                }))
             print(f"Checking {path.name}", flush=True)
             if path.suffix == ".AppImage" and not opts.mount:
                 env.update(APPIMAGE=str(path), APPDIR=str(root / "squashfs-root"))

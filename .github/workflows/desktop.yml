@@ -58,6 +58,9 @@ jobs:
           export LUNE_TEST_BIN="$GITHUB_WORKSPACE/bin/desktop/linux-amd64/bin"
           export MYGO_GHOSTTY_VT="$GITHUB_WORKSPACE/bin/desktop/linux-amd64/libghostty-vt.so"
           go test -race -count=1 -timeout=180s -tags mygo_nowebview ./...
+      - name: Verify the isolated desktop and startup measurements
+        if: runner.os == 'Windows'
+        run: python -B scripts/test_desktop_fixture.py
       - name: Check installed layout and open a real window with temporary user data
         run: python scripts/smoke-desktop.py bin/desktop/${{ matrix.target }}
       - uses: actions/upload-artifact@v7

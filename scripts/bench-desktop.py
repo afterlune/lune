@@ -1,7 +1,8 @@
 """Measure the Windows package in isolated profiles, then reopen each draft.
 Ready means a visible MyGo surface and an existing workspace database.
-Each trial opens, minimizes, restores and closes two visible windows per
+Tests run on a private desktop by default. Each trial opens two windows per
 package. Use --baseline to interleave both packages on the same machine.
+input_frame_ms records the first frame after typing into the ready composer.
 """
 
 import argparse
@@ -16,6 +17,7 @@ import sqlite3
 from statistics import median
 import subprocess
 import tempfile
+import threading
 import time
 
 
@@ -78,7 +80,22 @@ def sample(proc):
     return round(rss / 1048576, 2), handles, count
 
 
-def trial(folder, home, fresh):
+MILESTONES = {"main", "private_store", "local_host", "mygo_ready", "first_frame",
+              "workspace", "composer_ready", "input_frame"}
+
+
+def read_timings(pipe, start_us, events):
+    # Never retain application output or the content of a draft.
+    with pipe:
+        for line in pipe:
+            parts = line.decode("ascii", errors="ignore").split()
+            if len(parts) != 3 or parts[0] != "lune-startup" or parts[1] not in MILESTONES:
+                continue
+            if parts[2].isdigit():
+                events.setdefault(parts[1], round((int(parts[2]) - start_us) / 1000, 1))
+
+
+def trial(folder, home, fresh, instrumented):
     user = ctypes.windll.user32
     work = home / "workspace"
     config = home / ".lune"
@@ -89,16 +106,36 @@ def trial(folder, home, fresh):
     env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32")
     for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
         env[key] = str(home)
-    env.update(MYGO_GPU="0", MYGO_LOCALE="en")
+    env.update(MYGO_GPU="0", MYGO_LOCALE="en", LUNE_DESKTOP_TIMINGS="1")
+    events = {}
+    start_us = time.time_ns() // 1000
     start = time.perf_counter()
     proc = subprocess.Popen([folder / "Lune.exe", "--workspace", work], cwd=work, env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    reader = threading.Thread(target=read_timings, args=(proc.stdout, start_us, events), daemon=True)
+    reader.start()
     try:
-        hwnd, surface = until(proc, lambda: any(config.glob("workspaces/*/lune-v8.db")) and window(proc.pid))
+        observed = {}
+
+        def ready_window():
+            if "surface" not in observed:
+                handles = window(proc.pid)
+                if handles:
+                    observed["surface"] = handles
+                    observed["window_ms"] = round((time.perf_counter() - start) * 1000, 1)
+            if "database_ms" not in observed and any(config.glob("workspaces/*/lune-v8.db")):
+                observed["database_ms"] = round((time.perf_counter() - start) * 1000, 1)
+            return "database_ms" in observed and observed.get("surface")
+
+        hwnd, surface = until(proc, ready_window)
         ready = (time.perf_counter() - start) * 1000
-        time.sleep(1)
-        rss, handles, count = sample(proc)
-        if fresh:
+        del observed["surface"]
+        instrumented = instrumented or "main" in events
+        if instrumented:
+            until(proc, lambda: "composer_ready" in events)
+        else:
+            time.sleep(1)
+        if fresh or instrumented:
             from ctypes.wintypes import RECT
             bounds = RECT()
             if not user.GetClientRect(surface, ctypes.byref(bounds)):
@@ -107,11 +144,19 @@ def trial(folder, home, fresh):
             for msg, key in [(0x200, 0), (0x201, 1), (0x202, 0)]:
                 if not user.PostMessageW(surface, msg, key, pos):
                     raise RuntimeError("cannot focus the isolated composer")
-            time.sleep(.15)
+            posted = (time.time_ns() // 1000 - start_us) / 1000
             for char in marker:
                 if not user.PostMessageW(surface, 0x102, ord(char), 1):
                     raise RuntimeError("cannot type into the isolated composer")
-            time.sleep(.6)
+            if instrumented:
+                until(proc, lambda: "input_frame" in events)
+                latency = round(events["input_frame"] - posted, 1)
+                if latency < 0:
+                    raise RuntimeError("input frame reported before typing")
+                observed["input_latency_ms"] = latency
+        time.sleep(1)
+        rss, handles, count = sample(proc)
+        time.sleep(.6)
         active, active_handles, children = sample(proc)
         if not user.PostMessageW(hwnd, 0x112, 0xF020, 0):
             raise RuntimeError("cannot minimize the isolated window")
@@ -131,7 +176,12 @@ def trial(folder, home, fresh):
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as store:
             if store.execute("SELECT count(*) FROM items WHERE bucket='draft'").fetchone()[0] != 1:
                 raise RuntimeError("expected one saved draft in the fixture")
-        return {"ready_ms": round(ready, 1), "rss_mib": rss, "handles": handles,
+        reader.join(timeout=2)
+        if instrumented:
+            if set(events) != MILESTONES or not 0 <= events["composer_ready"] <= events["input_frame"]:
+                raise RuntimeError("incomplete or out-of-order startup measurements")
+            observed.update({event + "_ms": events[event] for event in sorted(MILESTONES)})
+        return {**observed, "ready_ms": round(ready, 1), "rss_mib": rss, "handles": handles,
                 "active_rss_mib": active, "active_handles": active_handles, "hidden_rss_mib": hidden,
                 "hidden_handles": hidden_handles, "processes": max(count, children, minimized),
                 "exit_ms": round(exit_ms, 1)}
@@ -159,12 +209,11 @@ def main():
     args = parser.parse_args()
     if os.name != "nt" or args.trials < 1:
         parser.error("requires Windows and at least one trial")
-    if not args.visible:
-        launches = args.trials * 2 * (2 if args.baseline else 1)
-        parser.error(f"this benchmark opens {launches} visible windows in sequence. "
-                     "Use --visible on an idle desktop to run it.")
     if args.out and args.out.exists():
         parser.error("choose a new report path")
+    if not args.visible:
+        from desktop_fixture import isolated
+        isolated()
     ctypes.windll.user32.SetProcessDPIAware()
     folder = args.folder.resolve()
     packages = {"candidate": folder}
@@ -178,7 +227,7 @@ def main():
                 home = Path(tmp) / name / str(i)
                 prepare(home)
                 for phase, trials in measurements[name].items():
-                    trials.append(trial(path, home, phase == "fresh"))
+                    trials.append(trial(path, home, phase == "fresh", name == "candidate"))
     summary = {}
     for name, runs in measurements.items():
         with (packages[name] / "Lune.exe").open("rb") as f:
@@ -189,7 +238,7 @@ def main():
             json.dump(summary, f, indent=2)
     print(json.dumps(summary), flush=True)
     if args.stress:
-        env = dict(os.environ, GOWORK="off", LUNE_TEST_BIN=str(folder / "bin"),
+        env = dict(os.environ, GOWORK="off", GOMAXPROCS="1", GOFLAGS="-p=1", LUNE_TEST_BIN=str(folder / "bin"),
                    MYGO_GHOSTTY_VT=str(folder / "ghostty-vt.dll"), LUNE_DESKTOP_STRESS="1",
                    LUNE_DESKTOP_SOAK=args.soak)
         subprocess.run(["go", "test", "-tags=mygo_nowebview", "-timeout=0", "-count=1", "-v", "-run",
