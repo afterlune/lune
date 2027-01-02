@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -28,6 +29,10 @@ type QueuedInput struct {
 	FollowUp bool
 }
 
+func hasSteering(inputs []QueuedInput) bool {
+	return slices.ContainsFunc(inputs, func(i QueuedInput) bool { return !i.FollowUp })
+}
+
 // Checkpoint contains one committed model/tool boundary.
 type Checkpoint[S State] struct {
 	Inputs []QueuedInput
@@ -36,6 +41,11 @@ type Checkpoint[S State] struct {
 	Steps     int
 	WaitOwner string
 	previous  string
+}
+
+func (cp *Checkpoint[S]) matches(id, execution string) bool {
+	run, turn := cp.State.Identity()
+	return run == id && turn == execution
 }
 
 func (cp Checkpoint[S]) WaitID() string { return fmt.Sprintf("%s:%d", cp.WaitOwner, cp.Steps) }
@@ -63,8 +73,7 @@ func DecodeCheckpoint[S State](id string, raw Record) (Checkpoint[S], error) {
 	if err := json.Unmarshal(raw.Payload, &cp); err != nil {
 		return cp, fmt.Errorf("decode execution checkpoint: %w", err)
 	}
-	run, execution := cp.State.Identity()
-	if id == "" || raw.ExecutionID == "" || run != id || execution != raw.ExecutionID || cp.Revision != raw.Revision || cp.Revision == 0 {
+	if id == "" || raw.ExecutionID == "" || !cp.matches(id, raw.ExecutionID) || cp.Revision != raw.Revision || cp.Revision == 0 {
 		return cp, errors.New("invalid execution checkpoint identity")
 	}
 	return cp, nil
@@ -173,48 +182,40 @@ func (h Loop[S]) validate() error {
 // Resume advances a persisted execution. A reply must match the current
 // wait exactly. Passing nil leaves unanswered interactive waits in place.
 func (h Loop[S]) resume(ctx context.Context, cp Checkpoint[S], reply *ResumeInput) (Result[S], error) {
-	id, _ := cp.State.Identity()
-	if cp.Completed {
-		return Result[S]{}, errors.New("task already completed")
-	}
+	id, execution := cp.State.Identity()
 	if h.Restore != nil {
 		h.Restore(&cp.State)
+		if !cp.matches(id, execution) {
+			return Result[S]{}, ErrCheckpointConflict
+		}
 	}
-	if cp.Wait != "" {
-		if cp.Wait == BudgetWait && reply != nil {
+	switch {
+	case cp.Wait == "":
+		if reply != nil {
+			return Result[S]{}, errors.New("no pending request")
+		}
+		// Acknowledged steering must reach the first model request after a restart.
+		if cp.State.HasCalls() || !hasSteering(cp.Inputs) {
+			return h.run(ctx, cp)
+		}
+	case cp.Wait == BudgetWait:
+		if reply != nil {
 			return Result[S]{}, errors.New("token budget does not accept replies")
 		}
-		if cp.Wait != BudgetWait {
-			if reply == nil {
-				return Result[S]{Status: StatusWaiting}, nil
-			}
-			if reply.RunID != id || reply.InvocationID != cp.WaitOwner || reply.CallID != cp.WaitID() {
-				return Result[S]{}, errors.New("reply does not match current wait")
-			}
-			if h.ApplyReply == nil {
-				return Result[S]{}, errors.New("no reply handler")
-			}
-			if err := h.ApplyReply(&cp, reply.Payload); err != nil {
-				return Result[S]{}, err
-			}
-		}
-		cp.Wait = ""
-		if err := h.Checkpoints.commit(ctx, &cp, reply); err != nil {
+	case reply == nil:
+		return Result[S]{Status: StatusWaiting}, nil
+	case reply.RunID != id || reply.InvocationID != cp.WaitOwner || reply.CallID != cp.WaitID():
+		return Result[S]{}, errors.New("reply does not match current wait")
+	case h.ApplyReply == nil:
+		return Result[S]{}, errors.New("no reply handler")
+	default:
+		if err := h.ApplyReply(&cp, reply.Payload); err != nil {
 			return Result[S]{}, err
 		}
-	} else if reply != nil {
-		return Result[S]{}, errors.New("no pending request")
-	} else if !cp.State.HasCalls() {
-		// Interrupted model requests can leave acknowledged steering input
-		// queued. Apply it before the first request of the new attempt.
-		for _, input := range cp.Inputs {
-			if !input.FollowUp {
-				if err := h.Checkpoints.commit(ctx, &cp, nil); err != nil {
-					return Result[S]{}, err
-				}
-				break
-			}
-		}
+	}
+	cp.Wait = ""
+	if err := h.Checkpoints.commit(ctx, &cp, reply); err != nil {
+		return Result[S]{}, err
 	}
 	return h.run(ctx, cp)
 }
@@ -230,10 +231,7 @@ func (h Loop[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
 		}
 		step, err := h.step(ctx, &cp)
 		if err != nil {
-			if ctx.Err() != nil {
-				return Result[S]{Status: StatusCancelled}, ctx.Err()
-			}
-			return Result[S]{Status: StatusFailed}, err
+			return stepFailure[S](ctx, err)
 		}
 		if r, e := step.State.Identity(); r != run || e != execution || step.Completed && step.Wait != "" {
 			return Result[S]{Status: StatusFailed}, errors.New("invalid step transition")
@@ -244,10 +242,7 @@ func (h Loop[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
 			cp.WaitOwner = execution
 		}
 		if err := h.Checkpoints.commit(ctx, &cp, nil); err != nil {
-			if ctx.Err() != nil {
-				return Result[S]{Status: StatusCancelled}, ctx.Err()
-			}
-			return Result[S]{Status: StatusFailed}, err
+			return stepFailure[S](ctx, err)
 		}
 		if cp.Completed {
 			r := Result[S]{Status: StatusCompleted, Final: &cp.State, Revision: cp.Revision}
@@ -260,6 +255,13 @@ func (h Loop[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
 			return Result[S]{Status: StatusWaiting}, nil
 		}
 	}
+}
+
+func stepFailure[S State](ctx context.Context, err error) (Result[S], error) {
+	if ctx.Err() != nil {
+		return Result[S]{Status: StatusCancelled}, ctx.Err()
+	}
+	return Result[S]{Status: StatusFailed}, err
 }
 
 func (h Loop[S]) step(ctx context.Context, cp *Checkpoint[S]) (out StepResult[S], err error) {

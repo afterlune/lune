@@ -504,3 +504,133 @@ func TestTypedCheckpointAcknowledgesOnlySuccessfulWrites(t *testing.T) {
 		t.Fatalf("reload: %d, %v", loaded.Revision, err)
 	}
 }
+
+func TestSteeringRejectsReplacementAtSameRevision(t *testing.T) {
+	ctx := t.Context()
+	store := &lune.Memory{}
+	entered := make(chan struct{})
+	s, err := lune.NewSession(lune.Config{Store: store, Model: lune.ModelFunc(func(ctx context.Context, _ lune.Request) (lune.Turn, error) {
+		close(entered)
+		<-ctx.Done()
+		return lune.Turn{}, ctx.Err()
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e, err := s.Start(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-e.Done():
+		t.Fatal("execution ended before model")
+	}
+	cp, err := s.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DeleteCheckpoint(ctx, s.ID(), e.ID(), cp.Revision); err != nil {
+		t.Fatal(err)
+	}
+	cp.State.ExecutionID = "replacement"
+	if err = (lune.Checkpoints[lune.Conversation]{Store: store}).Create(ctx, cp); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Steer(ctx, "belongs only to first"); !errors.Is(err, lune.ErrCheckpointConflict) {
+		t.Fatalf("stale attempt changed replacement: %v", err)
+	}
+	current, err := s.Snapshot(ctx)
+	if err != nil || len(current.Inputs) != 0 || current.Revision != cp.Revision {
+		t.Fatal("replacement was mutated", err)
+	}
+}
+
+func TestRestoreCannotRedirectExecution(t *testing.T) {
+	ctx := t.Context()
+	store := lune.Checkpoints[lune.Conversation]{Store: &lune.Memory{}}
+	cp := lune.Checkpoint[lune.Conversation]{}
+	cp.State.SessionID, cp.State.ExecutionID = "one", "original"
+	if err := store.Create(ctx, cp); err != nil {
+		t.Fatal(err)
+	}
+	var called bool
+	loop := lune.Loop[lune.Conversation]{ID: "one", Checkpoints: store,
+		Restore: func(s *lune.Conversation) { s.ExecutionID = "other" },
+		Model: func(_ context.Context, cp lune.Checkpoint[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
+			called = true
+			return lune.StepResult[lune.Conversation]{State: cp.State, Completed: true}, nil
+		},
+		Tools: func(context.Context, *lune.Checkpoint[lune.Conversation], lune.Checkpoints[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
+			panic("unexpected tool")
+		}}
+	session, err := loop.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	_, err = continueSession(ctx, session, nil)
+	if called || !errors.Is(err, lune.ErrCheckpointConflict) {
+		t.Fatalf("model called=%v, err=%v", called, err)
+	}
+}
+
+func TestHostCannotPublishStateUnderAnotherSession(t *testing.T) {
+	ctx := t.Context()
+	for _, op := range []string{"fork", "resolve", "reply"} {
+		t.Run(op, func(t *testing.T) {
+			cp := lune.Checkpoint[lune.Conversation]{}
+			cp.State.SessionID, cp.State.ExecutionID = "owner", "execution"
+			cp.Completed = op == "fork"
+			if op == "reply" {
+				cp.Wait = "ask"
+				cp.WaitOwner = cp.State.ExecutionID
+			}
+			store := lune.Checkpoints[lune.Conversation]{Store: &lune.Memory{}}
+			if err := store.Create(ctx, cp); err != nil {
+				t.Fatal(err)
+			}
+			loop := lune.Loop[lune.Conversation]{ID: "owner", Checkpoints: store,
+				Model: func(context.Context, lune.Checkpoint[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
+					panic("unexpected model")
+				},
+				Tools: func(context.Context, *lune.Checkpoint[lune.Conversation], lune.Checkpoints[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
+					panic("unexpected tool")
+				},
+				Fork: func(state lune.Conversation, _ string) (lune.Conversation, error) {
+					state.SessionID = "other"
+					return state, nil
+				},
+				Resolve: func(state *lune.Conversation, _ string, _ lune.Content) error { state.SessionID = "other"; return nil },
+				ApplyReply: func(cp *lune.Checkpoint[lune.Conversation], _ []byte) error {
+					cp.State.ExecutionID = "other"
+					return nil
+				},
+			}
+			s, err := loop.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			switch op {
+			case "fork":
+				_, err = s.Fork(ctx)
+			case "resolve":
+				err = s.Resolve(ctx, "call", nil)
+			case "reply":
+				_, err = continueSession(ctx, s, &lune.ResumeInput{RunID: "owner", InvocationID: cp.WaitOwner, CallID: cp.WaitID()})
+			}
+			if !errors.Is(err, lune.ErrCheckpointConflict) {
+				t.Fatal("accepted redirected "+op, err)
+			}
+			if _, err = store.Load(ctx, "other"); !errors.Is(err, lune.ErrNotFound) {
+				t.Fatal("created another session", err)
+			}
+			got, err := s.Snapshot(ctx)
+			if err != nil || got.Revision != 1 || got.Wait != cp.Wait {
+				t.Fatal("changed original checkpoint", err)
+			}
+		})
+	}
+}

@@ -207,9 +207,20 @@ func (s *Session[S]) launch(ctx context.Context, input Content, next *continuati
 		if next.revision != 0 && (execution != next.execution || cp.Revision != next.revision) {
 			return nil, ErrCheckpointConflict
 		}
-		reply = next.reply
-	}
-	if !resume {
+		if cp.Completed {
+			return nil, errors.New("task already completed")
+		}
+		if l.check != nil {
+			if err := l.check(cp.State); err != nil {
+				return nil, err
+			}
+		}
+		if next.reply != nil {
+			r := *next.reply
+			r.Payload = append([]byte(nil), r.Payload...)
+			reply = &r
+		}
+	} else {
 		var previous *S
 		var prevID string
 		if err == nil {
@@ -238,12 +249,6 @@ func (s *Session[S]) launch(ctx context.Context, input Content, next *continuati
 		if err = l.Checkpoints.Save(ctx, &cp); err != nil {
 			return nil, err
 		}
-	} else if cp.Completed {
-		return nil, errors.New("task already completed")
-	} else if l.check != nil {
-		if err := l.check(cp.State); err != nil {
-			return nil, err
-		}
 	}
 	_, id := cp.State.Identity()
 	ctx, cancel := context.WithCancel(ctx)
@@ -251,11 +256,6 @@ func (s *Session[S]) launch(ctx context.Context, input Content, next *continuati
 	e := &Execution[S]{session: s, id: id, cancel: cancel, done: make(chan struct{}), revision: cp.Revision}
 	s.active = e
 	l.Checkpoints.save = e.save
-	if reply != nil {
-		r := *reply
-		r.Payload = append([]byte(nil), r.Payload...)
-		reply = &r
-	}
 	go func() {
 		defer func() {
 			cancel()
@@ -298,7 +298,7 @@ func (e *Execution[S]) enqueue(ctx context.Context, text string, follow bool) er
 	if err != nil {
 		return err
 	}
-	if cp.Completed || cp.Revision != e.revision {
+	if cp.Completed || cp.Revision != e.revision || !cp.matches(s.id, e.id) {
 		return ErrCheckpointConflict
 	}
 	cp.Inputs = append(cp.Inputs, QueuedInput{Text: text, FollowUp: follow})
@@ -330,20 +330,14 @@ func (e *Execution[S]) commitLocked(ctx context.Context, cp *Checkpoint[S], repl
 		if err != nil {
 			return err
 		}
-		if latest.Revision != e.revision {
+		if latest.Revision != e.revision || !latest.matches(s.id, e.id) {
 			return ErrCheckpointConflict
 		}
 		cp.Revision = latest.Revision
 		cp.Inputs = latest.Inputs
 	}
 	if len(cp.Inputs) > 0 && !cp.State.HasCalls() && cp.Wait == "" {
-		follow := cp.Completed
-		for _, input := range cp.Inputs {
-			if !input.FollowUp {
-				follow = false
-				break
-			}
-		}
+		follow := cp.Completed && !hasSteering(cp.Inputs)
 		pending := cp.Inputs[:0]
 		for _, input := range cp.Inputs {
 			if input.FollowUp && !follow {
@@ -360,6 +354,9 @@ func (e *Execution[S]) commitLocked(ctx context.Context, cp *Checkpoint[S], repl
 			follow = false
 		}
 		cp.Inputs = pending
+	}
+	if !cp.matches(s.id, e.id) {
+		return ErrCheckpointConflict
 	}
 	if err := s.loop.Checkpoints.commit(ctx, cp, reply); err != nil {
 		return err
@@ -389,6 +386,9 @@ func (s *Session[S]) Fork(ctx context.Context) (*Session[S], error) {
 	if err != nil {
 		return nil, err
 	}
+	if key, _ := state.Identity(); key != id {
+		return nil, ErrCheckpointConflict
+	}
 	if err = s.loop.Checkpoints.Create(ctx, Checkpoint[S]{StepResult: StepResult[S]{State: state, Completed: true}}); err != nil {
 		return nil, err
 	}
@@ -414,8 +414,12 @@ func (s *Session[S]) Resolve(ctx context.Context, id string, output Content) err
 	if cp.Completed || s.loop.Resolve == nil {
 		return errors.New("no pending tool outcome")
 	}
+	_, execution := cp.State.Identity()
 	if err = s.loop.Resolve(&cp.State, id, output); err != nil {
 		return err
+	}
+	if !cp.matches(s.id, execution) {
+		return ErrCheckpointConflict
 	}
 	return s.loop.Checkpoints.Save(ctx, &cp)
 }
