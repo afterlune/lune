@@ -10,6 +10,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // ExternalWaitInfo describes a durable tool suspension awaiting an external
@@ -149,11 +150,28 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID strin
 			if target.ID != waitID {
 				continue
 			}
+			var evidence json.RawMessage
+			if target.Wait.Kind == publictool.DeviceReceiptKind {
+				if result.Err != "" || result.ModelOutput != nil || result.Output == "" || len(result.Output) > publictool.OutputMaxBytes {
+					return errors.New("a signed device receipt is required")
+				}
+				w := target.Wait
+				row, err := c.invocations.GetToolInvocationForSession(ctx, sessionID, w.ToolInvocationID)
+				if err != nil || row.Status != storage.ToolInvocationWaiting || row.SessionID != sessionID || row.ExecutionID != target.ExecutionID || row.RunID != target.RunID || row.InvocationID != w.ToolInvocationID || row.CallID != w.CallID || row.Name != w.Tool {
+					return errors.New("device invocation no longer matches")
+				}
+				verified, err := c.registry.VerifyDeviceReceipt(recoveryContext(ctx, row), row.Name, row.Arguments, row.TargetFingerprint, w.WaitID, w.Metadata, result.Output)
+				if err != nil {
+					return err
+				}
+				evidence = json.RawMessage(result.Output)
+				result.Output = verified
+			}
 			key := target.Wait.WaitID
 			if key == "" {
 				key = target.CallID
 			}
-			payload, err := json.Marshal(agentloop.ExternalWaitResponse{WaitID: key, Output: result.Output, ModelOutput: converted, Err: result.Err})
+			payload, err := json.Marshal(agentloop.ExternalWaitResponse{WaitID: key, Output: result.Output, ModelOutput: converted, Err: result.Err, DeviceReceipt: evidence})
 			if err != nil {
 				return err
 			}

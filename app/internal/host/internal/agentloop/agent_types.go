@@ -61,10 +61,11 @@ type PendingExternalWait struct {
 // ExternalWaitResponse is the durable continuation payload supplied when
 // resuming a suspended external wait.
 type ExternalWaitResponse struct {
-	WaitID      string            `json:"wait_id"`
-	Output      string            `json:"output,omitempty"`
-	ModelOutput *model.ToolOutput `json:"model_output,omitempty"`
-	Err         string            `json:"error,omitempty"`
+	DeviceReceipt json.RawMessage   `json:"device_receipt,omitempty"`
+	WaitID        string            `json:"wait_id"`
+	Output        string            `json:"output,omitempty"`
+	ModelOutput   *model.ToolOutput `json:"model_output,omitempty"`
+	Err           string            `json:"error,omitempty"`
 }
 
 type AgentOptions struct {

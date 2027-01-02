@@ -459,7 +459,7 @@ func (c *Core) commitExternalToolReply(ctx context.Context, cp storage.Checkpoin
 		return storage.ErrCheckpointConflict
 	}
 	_, wait, err := decodeStoredToolCall(row.Output)
-	if err != nil || wait == nil || wait.WaitID != w.WaitID {
+	if err != nil || wait == nil || wait.WaitID != w.WaitID || wait.Kind != w.Kind {
 		return storage.ErrCheckpointConflict
 	}
 	out, err := json.Marshal(receipt)
@@ -467,6 +467,7 @@ func (c *Core) commitExternalToolReply(ctx context.Context, cp storage.Checkpoin
 		return err
 	}
 	event := finishEvent(ctx, row, receipt.Outcome, false)
+	event.Tool.DeviceReceipt = receipt.DeviceReceipt
 	change := storage.ToolReply{InvocationID: id, Previous: row.Output, Output: out, Event: mustMarshalEvent(event)}
 	if err := c.invocations.SaveToolReplyCheckpoint(ctx, cp, delta, reply, change); err != nil {
 		return err

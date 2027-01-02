@@ -146,10 +146,13 @@ func (e Event) ToolFailed() bool {
 }
 
 type ToolCall struct {
-	Outcome     string                       `json:"outcome,omitempty"`
-	ExecutionID string                       `json:"executionId,omitempty"`
-	Details     *publictool.ExecutionDetails `json:"-"`
-	ID          string                       `json:"id,omitempty"`
+	// DeviceReceipt retains signed evidence on the committed finish event.
+	// The model receives only the verified digest and size.
+	DeviceReceipt json.RawMessage              `json:"deviceReceipt,omitempty"`
+	Outcome       string                       `json:"outcome,omitempty"`
+	ExecutionID   string                       `json:"executionId,omitempty"`
+	Details       *publictool.ExecutionDetails `json:"-"`
+	ID            string                       `json:"id,omitempty"`
 	// InvocationID remains stable across explicit recovery retries.
 	InvocationID string          `json:"invocationId,omitempty"`
 	AttemptID    string          `json:"attemptId,omitempty"`

@@ -259,6 +259,24 @@ intentionally use the same `sessionId` also share its history and event stream;
 clients should keep their session IDs distinct when they need independent
 conversations.
 
+### Offline device receipts
+
+A paired host can expose `device_artifact_digest` through the `device` tool
+category. After approval, `runtime.pending` carries an external wait with kind
+`device_receipt`. Relay the complete `metadata` JSON to the named device.
+It identifies the device key, workspace binding, session, execution, invocation
+and one-time request. Only the device operator selects a file. The request
+cannot supply a path or a command.
+
+Send the device's signed JSON as the `output` string of `externalWait.complete`,
+using the current session and request ID. Do not include `modelOutput` or
+`error`. A disconnected device leaves the wait pending. An invalid signature,
+changed registration or mismatched request cannot advance the turn. A lost
+acknowledgement is reconciled from the existing session, never by issuing a
+new tool call. The committed `tool_finished` event carries `tool.deviceReceipt`
+as evidence. The model receives the verified device name, digest and byte
+count, without the signing key, signature, file path or file contents.
+
 ### Joining a live session
 
 When another process owns the session, `runtime.subscribe` returns `session_in_use`.

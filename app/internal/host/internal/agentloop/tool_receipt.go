@@ -14,6 +14,7 @@ import (
 // ToolReceipt is the private record shared by invocation storage and the
 // out-of-order entries of a batch. Only Result().Output goes to the model.
 type ToolReceipt struct {
+	DeviceReceipt  json.RawMessage          `json:"device_receipt,omitempty"`
 	Outcome        model.ToolOutcome        `json:"outcome,omitzero"`
 	Private        lune.PrivateReceipt      `json:"private,omitzero"`
 	ID             string                   `json:"id,omitempty"`
@@ -37,6 +38,7 @@ func (r ToolReceipt) Result() model.InputFunctionCallOutput {
 }
 
 func (r ToolReceipt) clone() (ToolReceipt, error) {
+	r.DeviceReceipt = slices.Clone(r.DeviceReceipt)
 	var err error
 	if r.Output, err = modelruntime.CloneToolOutput(r.Output); err != nil {
 		return ToolReceipt{}, err

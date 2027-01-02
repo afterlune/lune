@@ -37,9 +37,12 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lune-core <stdio|serve|validate-config> [options]")
+		return errors.New("usage: lune-core <stdio|serve|validate-config|device-receipt> [options]")
 	}
 	mode := args[0]
+	if mode == "device-receipt" {
+		return signObservation(args[1:], os.Stdin, os.Stdout)
+	}
 	if mode == "validate-config" {
 		if len(args) != 1 {
 			return errors.New("usage: lune-core validate-config < configuration.json")
@@ -56,6 +59,8 @@ func run(args []string) error {
 	listen := flags.String("listen", "127.0.0.1:18092", "HTTPS listener address for WSS clients")
 	tlsCert := flags.String("tls-cert", "", "TLS certificate PEM file")
 	tlsKey := flags.String("tls-key", "", "TLS private key PEM file")
+	deviceName := flags.String("device-id", "", "optional paired device label for artifact checks (serve only)")
+	deviceKey := flags.String("device-public-key", "", "paired device's Ed25519 public key, PKIX PEM (requires --device-id and --workspace)")
 	tokenFile := flags.String("token-file", "", "file containing the remote Bearer token")
 	webOrigins := flags.String("web-origins", "", "comma-separated exact browser origins allowed to connect")
 	permissionModeFlag := flags.String("permission-mode", string(core.PermissionWorkspace), "initial tool permission mode (read-only, workspace, full-access)")
@@ -80,6 +85,10 @@ func run(args []string) error {
 	}
 	if mode != "stdio" && mode != "serve" {
 		return fmt.Errorf("unknown mode %q, expected stdio or serve", mode)
+	}
+	paired := *deviceKey != "" || *deviceName != ""
+	if paired && (mode != "serve" || *deviceKey == "" || *deviceName == "" || *workspace == "") {
+		return errors.New("device pairing requires serve, --workspace, --device-id and --device-public-key")
 	}
 	if mode == "stdio" && (flags.Lookup("listen").Value.String() != "127.0.0.1:18092" || *tlsCert != "" || *tlsKey != "" || *tokenFile != "" || *webOrigins != "") {
 		return errors.New("serve options cannot be used with stdio")
@@ -155,6 +164,13 @@ func run(args []string) error {
 		ProtocolAdapters: modeladapters.Adapters(),
 		CommandExecutor:  sandboxexec.SandboxedCommandExecutor{HelperPath: *helperPath},
 		Require:          map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
+	}
+	if paired {
+		registration, err := pairedDevice(*deviceName, *workspace, *deviceKey)
+		if err != nil {
+			return err
+		}
+		cfg.Tools = append(cfg.Tools, registration)
 	}
 	if effectiveStateDir != "" {
 		sqlStore, err = sqlite.Open(ctx, effectiveStateDir, sqlite.Options{Exclusive: true})

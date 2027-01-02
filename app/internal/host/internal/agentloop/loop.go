@@ -151,6 +151,9 @@ func (a *Agent) applyReply(ctx context.Context, cp *Checkpoint, data []byte) err
 		if !anonymous && !s.matchesExternalWait(answer.WaitID) {
 			return errors.New("external reply does not match pending wait")
 		}
+		if w != nil && (w.Kind == tool.DeviceReceiptKind) != (len(answer.DeviceReceipt) != 0) {
+			return errors.New("device evidence does not match pending wait")
+		}
 		if len(s.PendingCalls) == 0 {
 			// A finalization hook parked the turn without a tool call.
 			s.PendingExternalWait = nil
@@ -162,7 +165,7 @@ func (a *Agent) applyReply(ctx context.Context, cp *Checkpoint, data []byte) err
 			if answer.Err != "" {
 				kind = model.OutcomeFailure
 			}
-			s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: w.CallID, Outcome: model.ToolOutcome{Kind: kind}, Output: a.formatExternalWaitOutput(ctx, &answer)})
+			s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: w.CallID, DeviceReceipt: answer.DeviceReceipt, Outcome: model.ToolOutcome{Kind: kind}, Output: a.formatExternalWaitOutput(ctx, &answer)})
 		}
 	default:
 		return errors.New("unknown execution wait")
