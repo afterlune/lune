@@ -1,6 +1,14 @@
 import type { AnswerDraft, Pending, RuntimeEvent, RuntimeState, SessionSummary, ViewEntry } from './harness-types'
 import type { RuntimeClient } from './runtime'
 
+export function runtimeHasPendingWork(state: RuntimeState): boolean {
+  return ['running', 'queued', 'paused'].includes(state.task.status) || state.queue.length > 0
+}
+
+export function runtimeHasPausedWork(state: RuntimeState): boolean {
+  return state.task.status === 'paused' || state.queue.some((turn) => turn.status === 'paused')
+}
+
 export interface ViewPage {
   session: SessionSummary
   state: RuntimeState

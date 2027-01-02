@@ -5,6 +5,35 @@ type Receipt = { status: 'unknown' | 'unavailable' } | { status: 'accepted'; ses
 type Notice = SubmissionRef & Receipt
 const actions = new Set(['turn.submit', 'turn.replaceHistory', 'review.start', 'diagnosis.start', 'turn.implementPlan', 'analysis.apply'])
 
+function accepts(ref: SubmissionRef, session: unknown, execution: unknown): boolean {
+  if (typeof session !== 'string' || !session || typeof execution !== 'string' || !execution) return false
+  if (ref.action === 'review.start' || ref.action === 'diagnosis.start') return session !== ref.source
+  return ref.action === 'turn.implementPlan' || session === ref.source
+}
+
+function validReply(ref: SubmissionRef, value: unknown): boolean {
+  const reply = value as {
+    changed?: boolean; sessionId?: unknown; executionId?: unknown; sourceSessionId?: string
+    session?: { id?: unknown }; submission?: { sessionId?: unknown; executionId?: unknown }
+  } | null
+  if (!reply) return false
+  switch (ref.action) {
+    case 'review.start':
+    case 'diagnosis.start':
+      if (reply.sourceSessionId && reply.sourceSessionId !== ref.source) return false
+      if (ref.action === 'review.start' && reply.changed !== true) {
+        return reply.changed === false && !reply.session?.id && !reply.executionId
+      }
+      return accepts(ref, reply.session?.id, reply.executionId)
+    case 'turn.implementPlan':
+      return reply.submission?.sessionId === reply.sessionId && accepts(ref, reply.sessionId, reply.submission?.executionId)
+    case 'analysis.apply':
+      return accepts(ref, reply.sessionId, reply.executionId)
+    default:
+      return accepts(ref, reply.sessionId === '' ? ref.source : (reply.sessionId ?? ref.source), reply.executionId)
+  }
+}
+
 // Scope by authenticated workspace and endpoint, never by a credential.
 // Strip URL userinfo, query and fragment before deriving the storage key.
 export async function recoveryScope(options: RuntimeConnection, workspaceKey: string): Promise<string> {
@@ -62,29 +91,31 @@ export class SubmissionRecovery {
   }
 
   async track<T>(source: string, action: string, id: string, send: () => Promise<T>): Promise<T> {
-    if (!this.prefix) return send()
     const ref = { source, action, id }
+    if (!id || (!source && action !== 'review.start') || !actions.has(action)) throw new Error('Invalid submission identity.')
+    if (this.live.has(id)) throw new Error('Submission already in progress.')
+    try {
+      if (!this.store) throw new Error()
+      this.store.setItem(this.prefix + id, JSON.stringify(ref))
+      this.unavailable = false
+    } catch {
+      this.unavailable = true
+      // Keep an unresolved notice if this was a user-initiated retry.
+      this.update('')
+      throw new Error('Cannot save submission identity. Nothing was sent.')
+    }
     this.checking.delete(id)
     this.live.add(id)
-    try { this.store?.setItem(this.prefix + id, JSON.stringify(ref)) }
-    catch { this.unavailable = true; this.update(id) }
     try {
       const result = await send()
-      if (action === 'turn.submit') {
-        const reply = result as { executionId?: unknown; sessionId?: unknown } | null
-        if (typeof reply?.executionId !== 'string' || !reply.executionId ||
-            (reply.sessionId && reply.sessionId !== source)) {
-          throw new Error('Invalid submission acknowledgement.')
-        }
-      }
+      if (!validReply(ref, result)) throw new Error('Invalid submission acknowledgement.')
+      this.live.delete(id)
       this.dismiss(id)
       return result
     } catch (error) {
       this.live.delete(id)
       void this.check(ref)
       throw error
-    } finally {
-      this.live.delete(id)
     }
   }
 
@@ -98,7 +129,7 @@ export class SubmissionRecovery {
         if (!key?.startsWith(this.prefix)) continue
         try {
           const ref = JSON.parse(store.getItem(key) ?? 'null')
-          if (typeof ref?.id === 'string' && ref.id && key === this.prefix + ref.id && typeof ref.source === 'string' && ref.source && actions.has(ref.action)) {
+          if (typeof ref?.id === 'string' && ref.id && key === this.prefix + ref.id && typeof ref.source === 'string' && (ref.source || ref.action === 'review.start') && actions.has(ref.action)) {
             refs.push({ id: ref.id, source: ref.source, action: ref.action })
           }
         } catch { /* A malformed record cannot identify a safe lookup. */ }
@@ -107,15 +138,16 @@ export class SubmissionRecovery {
     for (const ref of refs) await this.check(ref)
   }
 
-  async check({ source, action, id }: SubmissionRef) {
+  async check(ref: SubmissionRef) {
+    const { source, action, id } = ref
     if (!this.client || !this.prefix || this.checking.has(id) || this.live.has(id)) return
     const check = Symbol()
     this.checking.set(id, check)
     let receipt: Receipt = { status: 'unknown' }
     try {
-      const value = await this.client.request<Receipt>('turn.lookupSubmission', { sourceSessionId: source, submissionId: id })
-      if (value?.status === 'accepted' && typeof value.sessionId === 'string' && value.sessionId &&
-          typeof value.executionId === 'string' && value.executionId && (action !== 'turn.submit' || value.sessionId === source)) {
+      const target = !source && action === 'review.start' ? { fromDraft: true } : { sourceSessionId: source }
+      const value = await this.client.request<Receipt>('turn.lookupSubmission', { ...target, submissionId: id })
+      if (value?.status === 'accepted' && accepts(ref, value.sessionId, value.executionId)) {
         receipt = { status: 'accepted', sessionId: value.sessionId, executionId: value.executionId }
       } else if (value?.status === 'unavailable') receipt = { status: 'unavailable' }
     } catch { /* A disconnected or timed-out lookup is inconclusive. */ }

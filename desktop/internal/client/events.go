@@ -191,6 +191,7 @@ func (s *Subscription) attach(ctx context.Context, c *Client, session string, ba
 	// Baselines are connection-local. Reattach from the old cursor but refresh
 	// all rows once before installing the new subscription's own baseline.
 	var current *View
+	pendingReady := false
 	read := true
 	for {
 		if read {
@@ -204,6 +205,12 @@ func (s *Subscription) attach(ctx context.Context, c *Client, session string, ba
 			cursor, current, *base = v.Cursor, v, v
 			deliver(Update{View: v})
 			read = false
+		}
+		// Replay can invalidate a pending decision in the snapshot we just
+		// delivered. Let the consumer request its refresh before enabling UI.
+		if pendingReady && len(s.refresh) == 0 && len(box.wake) == 0 && ctx.Err() == nil {
+			pendingReady = false
+			deliver(Update{State: "ready"})
 		}
 		select {
 		case <-ctx.Done():
@@ -219,21 +226,23 @@ func (s *Subscription) attach(ctx context.Context, c *Client, session string, ba
 			if !ok {
 				return errors.New("session subscription interrupted")
 			}
-			u := Update{Events: events[:0]}
+			live := events[:0]
 			for _, e := range events {
 				if e.Kind == "runtime_replay_complete" {
-					replay = nil
-					u.State = "ready"
+					if replay != nil {
+						pendingReady = true
+						replay = nil
+					}
 					continue
 				}
 				if e.Kind != "command_started" && e.Kind != "command_finished" && e.Cursor > 0 && e.Cursor <= cursor {
 					continue
 				}
 				cursor = max(cursor, e.Cursor)
-				u.Events = append(u.Events, e)
+				live = append(live, e)
 			}
-			if u.State != "" || len(u.Events) > 0 {
-				deliver(u)
+			if len(live) > 0 {
+				deliver(Update{Events: live})
 			}
 		}
 	}

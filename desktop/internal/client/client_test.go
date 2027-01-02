@@ -175,7 +175,7 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 	defer c.Close()
 	updates := make(chan Update, 32)
 	c.Watch(ctx, "s", nil, func(u Update) { updates <- u })
-	var view, ready, commands bool
+	var view, ready, commands, finished bool
 	for {
 		select {
 		case u := <-updates:
@@ -183,7 +183,7 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 				t.Fatal(u.Err)
 			}
 			if u.State == "syncing" {
-				view, ready, commands = false, false, false
+				view, ready, commands, finished = false, false, false, false
 			}
 			if u.View != nil {
 				view = true
@@ -199,13 +199,16 @@ func TestWSSReplayFailureReattach(t *testing.T) {
 				case "command_finished":
 					commands = true
 				case "task_finished":
-					if !commands || !ready || attempts.Load() != 2 {
+					if !view || !commands || attempts.Load() != 2 {
 						t.Fatal("replay boundary not respected")
 					}
-					return
+					finished = true
 				default:
 					t.Fatal(event.Kind)
 				}
+			}
+			if finished && ready {
+				return
 			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
@@ -312,5 +315,114 @@ func TestRejectMixedSessionSuffix(t *testing.T) {
 	}), "current", "", nil)
 	if err == nil || got != nil {
 		t.Fatal("installed another session's suffix")
+	}
+}
+
+func TestSubmissionReplyContract(t *testing.T) {
+	var cases []struct {
+		Action, Source string
+		Reply          json.RawMessage
+		Accepted       bool
+	}
+	data, err := os.ReadFile("../../../scripts/testdata/submission-receipts.json")
+	if err != nil || json.Unmarshal(data, &cases) != nil || len(cases) == 0 {
+		t.Fatal("receipt cases", err)
+	}
+	journal := NewJournal(t.TempDir(), "", "test")
+	for _, tc := range cases {
+		t.Run(tc.Action, func(t *testing.T) {
+			ref := Reference{Source: tc.Source, Action: tc.Action, ID: ID()}
+			calls, lookups := 0, 0
+			reply := caller(func(_ context.Context, method string, p, out any) error {
+				if p.(Params)["submissionId"] != ref.ID {
+					t.Fatal("wrong submission")
+				}
+				if method == "turn.lookupSubmission" {
+					lookups++
+					return ErrDisconnected
+				}
+				calls++
+				return json.Unmarshal(tc.Reply, out)
+			})
+			r, err := journal.Submit(t.Context(), reply, ref, Params{})
+			wantLookups := 0
+			if !tc.Accepted {
+				wantLookups = 1
+			}
+			if (err == nil) != tc.Accepted || calls != 1 || lookups != wantLookups {
+				t.Fatal(r.Status, err, calls, lookups)
+			}
+			if tc.Accepted && r.Status != "unchanged" && r.ExecutionID != "e" {
+				t.Fatal("missing execution")
+			}
+			if !tc.Accepted && r.Status != "unknown" {
+				t.Fatal("unconfirmed reply settled")
+			}
+		})
+	}
+}
+
+// Match the web backlog contract: an approval cancelled during replay must
+// disappear from the installed snapshot before any controls become enabled.
+func TestReplayWaitsForPendingRefresh(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	c := &Client{writes: make(chan []byte), done: make(chan struct{}), pending: make(map[uint64]chan packet), inboxes: make(map[string]*inbox)}
+	defer close(c.done)
+	s := &Subscription{refresh: make(chan struct{}, 1)}
+	ready := make(chan bool, 1)
+	var base *View
+	go func() {
+		pending := true
+		_ = s.attach(ctx, c, "s", &base, func(u Update) {
+			if u.View != nil {
+				pending = len(u.View.Pending) != 0
+			}
+			for _, event := range u.Events {
+				if event.Kind == "approval_cancelled" {
+					s.Refresh()
+				}
+			}
+			if u.State == "ready" {
+				ready <- !pending
+			}
+		})
+	}()
+	reads := 0
+	for {
+		select {
+		case ok := <-ready:
+			if !ok || reads != 2 {
+				t.Fatal("ready with stale approvals", reads)
+			}
+			return
+		case data := <-c.writes:
+			var req struct {
+				ID     uint64
+				Method string
+				Params struct{ SubscriptionID string }
+			}
+			if err := json.Unmarshal(data, &req); err != nil {
+				t.Fatal(err)
+			}
+			c.mu.Lock()
+			ch, box := c.pending[req.ID], c.inboxes[req.Params.SubscriptionID]
+			c.mu.Unlock()
+			result := Params{}
+			if req.Method == "session.view" {
+				reads++
+				result = Params{"session": Params{"id": "s"}, "revision": "rev", "cursor": 6, "done": true}
+				if reads == 1 {
+					box.push(Event{Kind: "runtime_replay_complete"}, 1)
+					box.push(Event{Kind: "approval_cancelled", Cursor: 6}, 1)
+					result["cursor"] = 5
+					result["pending"] = []Params{{"kind": "approval"}}
+				}
+			}
+			raw, _ := json.Marshal(result)
+			ch <- packet{Result: raw}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }

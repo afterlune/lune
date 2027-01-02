@@ -1,7 +1,7 @@
 import { version as clientVersion } from '../../package.json'
 import { activeCommand, useCommandList, type LogTarget } from './use-command-list'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
+import { loadSessionView, runtimeHasPendingWork, runtimeHasPausedWork, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
 import { SubmissionRecovery, recoveryScope } from './submission-recovery'
 import { SessionDrafts, draftScope, type QueuedInput } from './session-drafts'
 import { AnswerScroll } from './answer-scroll'
@@ -113,14 +113,6 @@ function normalizeRuntimeState(value: RuntimeState | null | undefined): RuntimeS
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function runtimeHasPendingWork(state: RuntimeState): boolean {
-  return ['running', 'queued', 'paused'].includes(state.task.status) || state.queue.length > 0
-}
-
-function runtimeHasPausedWork(state: RuntimeState): boolean {
-  return state.task.status === 'paused' || state.queue.some((turn) => turn.status === 'paused')
 }
 
 function describeSession(session: SessionSummary, messages: HistoryMessage[], fallback = 'New conversation'): string {
@@ -3617,7 +3609,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           <ArrowDown size={16} aria-hidden="true" />
         </button>
       )}
-      {receipts.storageUnavailable && <div className={bannerStatus} role="status">{t('Local storage unavailable. Keep this window open until the submission is confirmed.')}</div>}
+      {receipts.storageUnavailable && <div className={bannerStatus} role="status">{t('Local storage unavailable. Restore browser storage before submitting.')}</div>}
       {recovered.map(item => (
         <div key={item.id} role="status" className={cn('flex flex-wrap items-center gap-2 mb-2', bannerStatus)}>
           <span className="flex-1">

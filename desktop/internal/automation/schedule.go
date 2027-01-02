@@ -340,17 +340,12 @@ func (s Store) Dispatch(ctx context.Context, host *local.Host, version string, m
 	if err := ctx.Err(); err != nil {
 		return fail("application closed before admission")
 	}
-	var admission struct{ ExecutionID string }
-	args := client.Params{"sessionId": session.ID, "submissionId": run.ID, "input": spec.Prompt, "mode": "start_if_idle", "execution": client.Params{"token_budget": spec.Budget}}
-	err = peer.Call(ctx, "turn.submit", args, &admission)
-	if err != nil || admission.ExecutionID == "" {
-		rec := client.Lookup(ctx, peer, client.Reference{Source: session.ID, Action: "turn.submit", ID: run.ID})
-		if rec.Status != "accepted" {
-			run.Status = "unknown"
-			run.Reason = "admission unconfirmed · check task center"
-			return run, errors.Join(errors.New("admission unconfirmed · check task center"), s.update(run))
-		}
-		admission.ExecutionID = rec.ExecutionID
+	ref := client.Reference{Source: session.ID, Action: "turn.submit", ID: run.ID}
+	admission, err := client.SubmitRecorded(ctx, peer, ref, client.Params{"sessionId": session.ID, "input": spec.Prompt, "mode": "start_if_idle", "execution": client.Params{"token_budget": spec.Budget}})
+	if err != nil {
+		run.Status = "unknown"
+		run.Reason = "admission unconfirmed · check task center"
+		return run, errors.Join(errors.New(run.Reason), s.update(run))
 	}
 	run.Execution = admission.ExecutionID
 	run.Status = "accepted"

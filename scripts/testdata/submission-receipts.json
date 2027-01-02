@@ -1,0 +1,22 @@
+[
+  {"action":"turn.submit","source":"s","reply":{"executionId":"e"},"accepted":true},
+  {"action":"turn.submit","source":"s","reply":{"sessionId":"other","executionId":"e"},"accepted":false},
+  {"action":"turn.submit","source":"s","reply":{"sessionId":"s"},"accepted":false},
+  {"action":"turn.replaceHistory","source":"s","reply":{"sessionId":"other","executionId":"e"},"accepted":false},
+  {"action":"turn.replaceHistory","source":"s","reply":{"executionId":"e"},"accepted":true},
+  {"action":"turn.implementPlan","source":"s","reply":{"sessionId":"next","submission":{"sessionId":"next","executionId":"e"}},"accepted":true},
+  {"action":"turn.implementPlan","source":"s","reply":{"sessionId":"next","submission":{"sessionId":"wrong","executionId":"e"}},"accepted":false},
+  {"action":"turn.implementPlan","source":"s","reply":{"sessionId":"next"},"accepted":false},
+  {"action":"review.start","source":"s","reply":{"changed":false},"accepted":true},
+  {"action":"review.start","source":"s","reply":{"changed":true,"session":{"id":"report"},"executionId":"e"},"accepted":true},
+  {"action":"review.start","source":"s","reply":{"changed":true,"session":{"id":"report"}},"accepted":false},
+  {"action":"diagnosis.start","source":"s","reply":{"session":{"id":"report"},"executionId":"e"},"accepted":true},
+  {"action":"diagnosis.start","source":"s","reply":{"executionId":"e"},"accepted":false},
+  {"action":"analysis.apply","source":"s","reply":{"executionId":"e","sessionId":"s"},"accepted":true},
+  {"action":"analysis.apply","source":"s","reply":{},"accepted":false},
+  {"action":"analysis.apply","source":"s","reply":{"executionId":"e"},"accepted":false},
+  {"action":"analysis.apply","source":"s","reply":{"executionId":"e","sessionId":"wrong"},"accepted":false},
+  {"action":"review.start","source":"s","reply":{"session":{"id":"report"},"executionId":"e"},"accepted":false},
+  {"action":"review.start","source":"s","reply":{"changed":false,"session":{"id":"report"},"executionId":"e"},"accepted":false},
+  {"action":"diagnosis.start","source":"s","reply":{"sourceSessionId":"wrong","session":{"id":"report"},"executionId":"e"},"accepted":false}
+]

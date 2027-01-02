@@ -232,7 +232,11 @@ If a submit response was lost, check `turn.lookupSubmission` with the original
 source and submission ID. A missing receipt can still be in flight. An explicit
 retry uses the original `submissionId` and identical input. A normal
 `turn.submit` acknowledgement must identify the original session and an
-execution. Derived actions may identify a different destination session.
+execution. An edit also stays in the original session. Applying a report
+targets its saved source. Review and diagnosis replies identify the new report
+session in `session.id`. A plan identifies the chosen session in `sessionId`
+and the execution in `submission.executionId`. Treat contradictory or
+incomplete acknowledgements as unconfirmed and look up the original ID.
 
 Each connection buffers up to 64 outgoing messages and 32 MiB, including
 the message being written. The service closes the connection if either limit
@@ -264,8 +268,9 @@ This view has no live draft, actionable requests or recovery capability.
 Subscribe again to acquire control after the owner releases the session.
 
 Subscribe with `fromNow: true` before loading `session.view`. Buffer notifications until the view is installed.
-A subscription is ready after both a complete view and `runtime_replay_complete`. An unexpected
-end sends `runtime_stream_failed` while the connection may remain open. Retire that subscription ID,
+A subscription is ready after both a complete view and `runtime_replay_complete`.
+If buffered events invalidate pending decisions, finish refreshing the view before enabling actions.
+An unexpected end sends `runtime_stream_failed` while the connection may remain open. Retire that subscription ID,
 subscribe again with a new ID, and reload the view. Do not resubmit turns or approval decisions.
 Skip durable events through the first page's cursor. For main reply text, apply only consecutive
 `sequence` values for the same `streamId`, starting after the draft's sequence. Reload the view on a gap.

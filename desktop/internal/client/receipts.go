@@ -98,6 +98,22 @@ func (j Journal) Pending() ([]Reference, error) {
 	return out, nil
 }
 
+// Source is the receiving session for normal submissions, edits and
+// applying reports. Only analysis and plan creation may change destination.
+func (r Reference) accepts(session, execution string) bool {
+	if session == "" || execution == "" {
+		return false
+	}
+	switch r.Action {
+	case "review.start", "diagnosis.start":
+		return session != r.Source
+	case "turn.implementPlan":
+		return true
+	default:
+		return session == r.Source
+	}
+}
+
 func Lookup(ctx context.Context, c Caller, r Reference) Receipt {
 	out := Receipt{Reference: r, Status: "unknown"}
 	var v struct{ Status, SessionID, ExecutionID string }
@@ -108,7 +124,7 @@ func Lookup(ctx context.Context, c Caller, r Reference) Receipt {
 		p["sourceSessionId"] = r.Source
 	}
 	if err := c.Call(ctx, "turn.lookupSubmission", p, &v); err == nil {
-		if v.Status == "accepted" && v.SessionID != "" && v.ExecutionID != "" && (r.Action != "turn.submit" || v.SessionID == r.Source) {
+		if v.Status == "accepted" && r.accepts(v.SessionID, v.ExecutionID) {
 			out.Status, out.SessionID, out.ExecutionID = v.Status, v.SessionID, v.ExecutionID
 		} else if v.Status == "unavailable" {
 			out.Status = v.Status
@@ -123,36 +139,68 @@ func (j Journal) Submit(ctx context.Context, c Caller, r Reference, p Params) (R
 	if err := j.Save(r); err != nil {
 		return Receipt{}, err
 	}
+	return SubmitRecorded(ctx, c, r, p)
+}
+
+// SubmitRecorded sends a submission whose identity has already been stored
+// in a window journal or a scheduled run. Only a lookup can settle a lost reply.
+func SubmitRecorded(ctx context.Context, c Caller, r Reference, p Params) (Receipt, error) {
+	if !r.valid() {
+		return Receipt{}, errors.New("invalid submission identity")
+	}
 	args := make(Params, len(p)+1)
 	for k, v := range p {
 		args[k] = v
 	}
 	args["submissionId"] = r.ID
-	var result struct {
-		Changed                                      *bool
-		SessionID, ExecutionID, Mode, PermissionMode string
-		Session                                      struct{ ID string }
-	}
+	var result submissionReply
 	err := c.Call(ctx, r.Action, args, &result)
-	if result.Session.ID != "" {
-		result.SessionID = result.Session.ID
-	}
-	if result.SessionID == "" {
-		result.SessionID = r.Source
-	}
-	if err == nil && r.Action == "turn.submit" && (result.ExecutionID == "" || result.SessionID != r.Source) {
+	if err == nil {
+		if receipt, ok := result.receipt(r); ok {
+			return receipt, nil
+		}
 		err = errors.New("invalid submission acknowledgement")
 	}
-	if err != nil {
-		found := Lookup(ctx, c, r)
-		if found.Status != "accepted" {
-			return found, err
-		}
+	found := Lookup(ctx, c, r)
+	if found.Status == "accepted" {
 		return found, nil
 	}
-	rec := Receipt{Reference: r, Status: "accepted", SessionID: result.SessionID, ExecutionID: result.ExecutionID, Mode: result.Mode, PermissionMode: result.PermissionMode}
-	if r.Action == "review.start" && result.Changed != nil && !*result.Changed {
-		rec.Status = "unchanged"
+	return found, err
+}
+
+type submissionReply struct {
+	Changed                                      *bool
+	SourceSessionID                              string
+	SessionID, ExecutionID, Mode, PermissionMode string
+	Session                                      struct{ ID string }
+	Submission                                   struct{ SessionID, ExecutionID string }
+}
+
+func (v submissionReply) receipt(r Reference) (Receipt, bool) {
+	rec := Receipt{Reference: r, Status: "accepted", SessionID: v.SessionID, ExecutionID: v.ExecutionID, Mode: v.Mode, PermissionMode: v.PermissionMode}
+	switch r.Action {
+	case "review.start", "diagnosis.start":
+		if v.SourceSessionID != "" && v.SourceSessionID != r.Source {
+			return Receipt{}, false
+		}
+		rec.SessionID = v.Session.ID
+		if r.Action == "review.start" {
+			if v.Changed == nil {
+				return Receipt{}, false
+			}
+			if !*v.Changed {
+				return Receipt{Reference: r, Status: "unchanged"}, rec.SessionID == "" && rec.ExecutionID == ""
+			}
+		}
+	case "turn.implementPlan":
+		if v.Submission.SessionID != v.SessionID {
+			return Receipt{}, false
+		}
+		rec.ExecutionID = v.Submission.ExecutionID
+	case "turn.submit", "turn.replaceHistory":
+		if rec.SessionID == "" {
+			rec.SessionID = r.Source
+		}
 	}
-	return rec, nil
+	return rec, r.accepts(rec.SessionID, rec.ExecutionID)
 }

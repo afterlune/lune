@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { SubmissionRecovery, recoveryScope } from '../src/renderer/submission-recovery.ts'
 import assert from 'node:assert/strict'
 import { draftScope, SessionDrafts } from '../src/renderer/session-drafts.ts'
@@ -474,7 +475,7 @@ test('draft snapshot, duplicate delivery and sequence gaps converge by stream id
 })
 
 import { buildTimeline, projectTimeline, timelineMessages, toolFailed } from '../src/renderer/harness-types.ts'
-import { loadSessionView, SessionSubscription } from '../src/renderer/session-subscription.ts'
+import { loadSessionView, runtimeHasPendingWork, SessionSubscription } from '../src/renderer/session-subscription.ts'
 
 test('live and replayed command failures agree even when transport succeeded', () => {
   for (const [status, exit, failed] of [
@@ -987,7 +988,7 @@ test('submission recovery stores identities only and never resends requests', as
   const client = { request: async (method, params) => {
     assert.equal(method, 'turn.lookupSubmission')
     lookups.push(params)
-    return { status, sessionId: params.submissionId === '0' ? 'src' : 'target', executionId: 'exec', report: 'not for display' }
+    return { status, sessionId: ['0', '1', '4'].includes(params.submissionId) ? 'src' : 'target', executionId: 'exec', report: 'not for display' }
   } }
   const create = () => new SubmissionRecovery(client, prefix, () => {}, storage)
   const first = create()
@@ -1004,10 +1005,12 @@ test('submission recovery stores identities only and never resends requests', as
   status = 'accepted'
   await other.scan()
   assert.equal(values.size, 0)
-  assert.ok(other.snapshot().every(item => item.status === 'accepted' && item.sessionId === (item.action === 'turn.submit' ? 'src' : 'target') && !('report' in item)))
+  assert.ok(other.snapshot().every(item => item.status === 'accepted' && item.sessionId === (['turn.submit', 'turn.replaceHistory', 'analysis.apply'].includes(item.action) ? 'src' : 'target') && !('report' in item)))
   assert.ok(lookups.every(p => Object.keys(p).length === 2 && p.sourceSessionId === 'src'))
   storage.setItem = () => { throw new Error('quota') }
-  assert.deepEqual(await first.track('src', 'turn.submit', 'new', async () => ({ executionId: 'sent' })), { executionId: 'sent' })
+  let calls = 0
+  await assert.rejects(first.track('src', 'turn.submit', 'new', async () => { calls++ }), /Nothing was sent/)
+  assert.equal(calls, 0)
   assert.equal(first.storageUnavailable, true)
 })
 
@@ -1065,4 +1068,57 @@ test('view suffix pages cannot change session identity', async () => {
     { ...fixtureView, session: { id: 'other' }, entries: [msg('b')], nextOffset: 2, done: true },
   ]
   await assert.rejects(loadSessionView({ request: async () => pages.shift() }, 'one'), /Invalid session view page/)
+})
+
+const cases = name => JSON.parse(readFileSync(new URL('../../scripts/testdata/' + name + '.json', import.meta.url), 'utf8'))
+
+test('shared submission response contract', async () => {
+  for (const { action, source, reply, accepted } of cases('submission-receipts')) {
+    let sends = 0, removed = 0, lookups = 0
+    const storage = { setItem() {}, removeItem() { removed++ } }
+    const recovery = new SubmissionRecovery({ request: async () => { lookups++; return { status: 'unknown' } } }, 'scope', () => {}, storage)
+    const result = recovery.track(source, action, 'id', async () => { sends++; return reply })
+    if (accepted) assert.deepEqual(await result, reply)
+    else await assert.rejects(result, /Invalid submission/, action)
+    assert.equal(sends, 1)
+    assert.equal(removed, Number(accepted))
+    assert.equal(lookups, Number(!accepted))
+  }
+})
+
+test('shared runtime state contract', () => {
+  for (const state of cases('runtime-state')) assert.equal(runtimeHasPendingWork(state), state.pending, state.name)
+})
+
+test('a draft review without a source looks up the original workspace receipt', async () => {
+  const ref = { id: 'draft', source: '', action: 'review.start' }
+  const store = { length: 1, key: () => 'scope:draft', getItem: () => JSON.stringify(ref), removeItem() {} }
+  const seen = []
+  const recovery = new SubmissionRecovery({ request: async (method, p) => {
+    seen.push([method, p])
+    return { status: 'accepted', sessionId: 'report', executionId: 'e' }
+  } }, 'scope:', () => {}, store)
+  await recovery.scan()
+  assert.deepEqual(seen, [['turn.lookupSubmission', { fromDraft: true, submissionId: 'draft' }]])
+  assert.equal(recovery.snapshot()[0].status, 'accepted')
+})
+
+test('live submissions and failed storage retries do not replace unsettled identity', async () => {
+  const ref = { id: 'one', source: 's', action: 'turn.submit' }
+  const store = { setItem() {}, removeItem() {} }
+  const recovery = new SubmissionRecovery({ request: async () => ({ status: 'unknown' }) }, 'scope:', () => {}, store)
+  let release, sent = 0
+  const submit = () => recovery.track(ref.source, ref.action, ref.id, () => {
+    sent++
+    return new Promise((_, reject) => { release = reject })
+  })
+  const first = submit()
+  await assert.rejects(submit(), /already in progress/)
+  release(new Error('disconnected'))
+  await assert.rejects(first, /disconnected/)
+  await settle()
+  store.setItem = () => { throw new Error('no space') }
+  await assert.rejects(submit(), /Nothing was sent/)
+  assert.equal(sent, 1)
+  assert.deepEqual(recovery.snapshot(), [{ ...ref, status: 'unknown' }])
 })
