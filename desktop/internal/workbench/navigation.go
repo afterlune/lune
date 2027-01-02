@@ -106,8 +106,27 @@ func (w *Window) saveSelection() {
 	}()
 }
 
-func (w *Window) list(initial bool) { w.listPage(initial, 0) }
-func (w *Window) listPage(initial bool, offset int) {
+const sessionPageSize = 100
+
+type sessionPage struct {
+	items []client.Session
+	err   error
+}
+
+func readSessions(ctx context.Context, c client.Caller, query string, archived bool, offset int) *sessionPage {
+	method := "session.list"
+	p := client.Params{"limit": sessionPageSize, "offset": offset, "includeArchived": archived}
+	if query != "" {
+		method = "session.search"
+		p["query"] = query
+	}
+	var page sessionPage
+	page.err = c.Call(ctx, method, p, &page.items)
+	return &page
+}
+
+func (w *Window) list(initial bool) { w.listPage(initial, 0, nil) }
+func (w *Window) listPage(initial bool, offset int, first *sessionPage) {
 	if w.peer == nil {
 		return
 	}
@@ -123,14 +142,8 @@ func (w *Window) listPage(initial bool, offset int) {
 	n.problem.Set("")
 	n.listSeq++
 	seq := n.listSeq
-	const limit = 100
-	method := "session.list"
 	archived := n.archived.Peek()
-	p := client.Params{"limit": limit, "offset": offset, "includeArchived": archived}
-	if q := strings.TrimSpace(n.query.Peek()); q != "" {
-		method = "session.search"
-		p["query"] = q
-	}
+	query := strings.TrimSpace(n.query.Peek())
 	ctx, c := w.link, w.peer
 	last := ""
 	if initial {
@@ -154,71 +167,87 @@ func (w *Window) listPage(initial bool, offset int) {
 			}
 		}
 	}
-	go func() {
-		var items []client.Session
-		err := c.Call(ctx, method, p, &items)
-		count := len(items)
-		id := ""
-		if initial && err == nil && !fresh {
-			id, items = restoreSelection(ctx, c, items, last, archived)
+	apply := func(items []client.Session, count int, id string, err error) {
+		if seq != n.listSeq {
+			return
 		}
-		w.post(ctx, func() {
-			if seq != n.listSeq {
-				return
-			}
-			n.loading.Set(false)
-			if err != nil {
-				if initial {
-					w.status.Set("Disconnected")
-				}
-				n.problem.Set(tr("Session list unavailable"))
-				w.notice.Set(err.Error())
-				return
-			}
-			n.more.Set(count == limit)
-			n.nextOffset = offset + count
-			if !initial && method == "session.list" && offset == 0 && count == limit {
-				if v := w.view.Peek(); v != nil && (archived || !v.Session.Archived) && !slices.ContainsFunc(items, func(s client.Session) bool { return s.ID == v.Session.ID }) {
-					items = append([]client.Session{v.Session}, items...)
-				}
-			}
-			if offset > 0 {
-				prev := w.sessions.Peek()
-				joined := slices.Clone(prev)
-				for _, item := range items {
-					if !slices.ContainsFunc(prev, func(s client.Session) bool { return s.ID == item.ID }) {
-						joined = append(joined, item)
-					}
-				}
-				items = joined
-			}
-			w.sessions.Set(items)
+		n.loading.Set(false)
+		if err != nil {
 			if initial {
-				pick := w.target.initialSession
-				w.target.initialSession = nil
-				if pick != nil && id != *pick {
-					w.target.onSelection = nil
-					w.target.reveal = turnLink{}
-					w.selectSession("")
-					w.notice.Set(tr("The selected session is no longer available."))
-					return
-				}
-				w.selectSession(id)
-				w.nav.link = w.target.reveal
-				w.target.reveal = turnLink{}
-				if w.nav.query.Peek() != "" && method != "session.search" {
-					w.list(false)
-				}
-				if run := w.target.onSelection; run != nil {
-					w.target.onSelection = nil
-					if w.ready.Peek() {
-						run()
-					} else {
-						w.task.afterJoin = run
-					}
+				w.status.Set("Disconnected")
+			}
+			n.problem.Set(tr("Session list unavailable"))
+			w.notice.Set(err.Error())
+			return
+		}
+		n.more.Set(count == sessionPageSize)
+		n.nextOffset = offset + count
+		if !initial && query == "" && offset == 0 && count == sessionPageSize {
+			if v := w.view.Peek(); v != nil && (archived || !v.Session.Archived) && !slices.ContainsFunc(items, func(s client.Session) bool { return s.ID == v.Session.ID }) {
+				items = append([]client.Session{v.Session}, items...)
+			}
+		}
+		if offset > 0 {
+			prev := w.sessions.Peek()
+			joined := slices.Clone(prev)
+			for _, item := range items {
+				if !slices.ContainsFunc(prev, func(s client.Session) bool { return s.ID == item.ID }) {
+					joined = append(joined, item)
 				}
 			}
-		})
+			items = joined
+		}
+		w.sessions.Set(items)
+		if initial {
+			pick := w.target.initialSession
+			w.target.initialSession = nil
+			if pick != nil && id != *pick {
+				w.target.onSelection = nil
+				w.target.reveal = turnLink{}
+				w.selectSession("")
+				w.notice.Set(tr("The selected session is no longer available."))
+				return
+			}
+			w.selectSession(id)
+			w.nav.link = w.target.reveal
+			w.target.reveal = turnLink{}
+			if w.nav.query.Peek() != "" && query == "" {
+				w.list(false)
+			}
+			if run := w.target.onSelection; run != nil {
+				w.target.onSelection = nil
+				if w.ready.Peek() {
+					run()
+				} else {
+					w.task.afterJoin = run
+				}
+			}
+		}
+	}
+	if query != "" || archived {
+		first = nil
+	}
+	if first != nil {
+		id, found := selectionOnPage(first.items, last)
+		if fresh || first.err != nil || found {
+			if fresh {
+				id = ""
+			}
+			apply(first.items, len(first.items), id, first.err)
+			return
+		}
+	}
+	go func() {
+		page := first
+		if page == nil {
+			page = readSessions(ctx, c, query, archived, offset)
+		}
+		count := len(page.items)
+		id := ""
+		if initial && page.err == nil && !fresh {
+			id, page.items = restoreSelection(ctx, c, page.items, last, archived)
+		}
+		w.post(ctx, func() { apply(page.items, count, id, page.err) })
 	}()
 }
 
@@ -707,7 +736,9 @@ func (w *Window) workspaceTree() {
 			first = key(current[i])
 		}
 	})
-	ui.Show(w.nav.more, func() { ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset) }) })
+	ui.Show(w.nav.more, func() {
+		ui.Button(tr("Load more")).Style(flat).OnClick(func() { w.listPage(false, w.nav.nextOffset, nil) })
+	})
 }
 
 func (w *Window) locateSession(id string, link turnLink) {
@@ -757,20 +788,28 @@ func (w *Window) newSession() {
 	w.selectSession("")
 }
 
+// selectionOnPage never performs I/O. Only a saved selection outside the
+// initial page needs an asynchronous session.get.
+func selectionOnPage(items []client.Session, last string) (string, bool) {
+	if last != "" {
+		return last, slices.ContainsFunc(items, func(item client.Session) bool { return item.ID == last })
+	}
+	if len(items) > 0 {
+		return items[0].ID, true
+	}
+	return "", true
+}
+
 // A pinned session can be older than the first page. Keep pagination based
 // on the number returned by session.list, not the extra row shown locally.
 func restoreSelection(ctx context.Context, c client.Caller, items []client.Session, last string, includeArchived bool) (string, []client.Session) {
-	if last != "" {
-		if slices.ContainsFunc(items, func(item client.Session) bool { return item.ID == last }) {
-			return last, items
-		}
-		var old client.Session
-		if err := c.Call(ctx, "session.get", client.Params{"sessionId": last}, &old); err == nil && old.ID == last && (includeArchived || !old.Archived) {
-			return last, append([]client.Session{old}, items...)
-		}
+	if id, found := selectionOnPage(items, last); found {
+		return id, items
 	}
-	if len(items) > 0 {
-		return items[0].ID, items
+	var old client.Session
+	if err := c.Call(ctx, "session.get", client.Params{"sessionId": last}, &old); err == nil && old.ID == last && (includeArchived || !old.Archived) {
+		return last, append([]client.Session{old}, items...)
 	}
-	return "", items
+	id, _ := selectionOnPage(items, "")
+	return id, items
 }

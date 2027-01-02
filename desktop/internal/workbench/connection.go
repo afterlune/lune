@@ -151,7 +151,7 @@ func (w *Window) attach() {
 	w.notice.Set("")
 	ctx, cancel := context.WithCancel(w.workspace)
 	w.link, w.closeLink = ctx, cancel
-	to, scope := w.target, w.scope
+	to, scope, profile := w.target, w.scope, w.profile
 	first := w.StartupDial
 	w.StartupDial = nil
 	go func() {
@@ -205,6 +205,14 @@ func (w *Window) attach() {
 			w.post(ctx, func() { w.status.Set("Disconnected"); w.notice.Set(err.Error()) })
 			return
 		}
+		// Collect the initial local snapshot before posting to the renderer.
+		// Selection and draft recovery still belong to the active UI scope.
+		var page *sessionPage
+		if first != nil && to.endpoint == "" && scope == "" {
+			page = readSessions(ctx, peer, "", false, 0)
+		}
+		journal := client.NewJournal(profile, to.endpoint, peer.Hello.WorkspaceKey)
+		pending, journalErr := journal.Pending()
 		w.post(ctx, func() {
 			w.peer = peer
 			if w.StartupTiming != nil {
@@ -240,12 +248,17 @@ func (w *Window) attach() {
 			if w.panelVisible("files") {
 				w.refreshFiles()
 			}
-			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
-			w.scanReceipts()
+			w.journal = journal
+			if len(pending) > 0 {
+				w.scanReceipts(pending)
+			}
 			if scope != "" && w.draftKey != "" {
 				w.resumeSelection()
 			} else {
-				w.list(true)
+				w.listPage(true, 0, page)
+			}
+			if journalErr != nil {
+				w.notice.Set(journalErr.Error())
 			}
 			w.loadModels()
 			if to.endpoint == "" {

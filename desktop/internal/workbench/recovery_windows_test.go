@@ -32,11 +32,17 @@ func TestRestartRecoveryDoesNotSubmitOrOverwrite(t *testing.T) {
 		}
 		w := New(platform.Bundle{Core: svc.Core}, "test", svc.Workspace)
 		w.usePrivate(vault)
+		w.StartupDial = client.StartLocal(svc.Core, svc.Workspace)
 		tt := ui.NewTester(w.View, 1320, 860)
 		waitUI(t, w, tt, w.canSubmit)
 		return w, tt
 	}
 	w, tt := open()
+	// A draft must win over the first session returned during startup.
+	var newer client.Session
+	if err := w.peer.Call(t.Context(), "session.create", client.Params{"interactive": true}, &newer); err != nil {
+		t.Fatal(err)
+	}
 	w.input.Set("unfinished 中文")
 	w.task.plan.Set(true)
 	w.addReference(reference{Title: "demo", Text: "fragment"})
@@ -54,6 +60,9 @@ func TestRestartRecoveryDoesNotSubmitOrOverwrite(t *testing.T) {
 	defer tt.Close()
 	defer w.Close()
 	waitUI(t, w, tt, func() bool { return w.tree.preview.Peek() != nil })
+	if len(w.sessions.Peek()) != 1 || w.sessions.Peek()[0].ID != newer.ID {
+		t.Fatal("missing session list after restoring a new draft")
+	}
 	if w.input.Peek() != "unfinished 中文" || !w.task.plan.Peek() || len(w.refs.Peek()) != 1 || w.selected.Peek() != "" {
 		t.Fatal("lost draft")
 	}

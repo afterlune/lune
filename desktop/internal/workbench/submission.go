@@ -385,7 +385,7 @@ func (w *Window) removeReceipt(id string) {
 	}
 }
 
-func (w *Window) scanReceipts() {
+func (w *Window) scanReceipts(refs []client.Reference) {
 	if w.peer == nil || w.checking.Peek() || w.sending.Peek() {
 		return
 	}
@@ -393,9 +393,12 @@ func (w *Window) scanReceipts() {
 	ctx, j, c := w.link, w.journal, w.peer
 	go func() {
 		defer w.post(ctx, func() { w.checking.Set(false) })
-		refs, err := j.Pending()
-		if err != nil {
-			w.post(ctx, func() { w.notice.Set(err.Error()) })
+		if refs == nil {
+			var err error
+			refs, err = j.Pending()
+			if err != nil {
+				w.post(ctx, func() { w.notice.Set(err.Error()) })
+			}
 		}
 		for _, ref := range refs {
 			if ctx.Err() != nil {
@@ -433,7 +436,7 @@ func (w *Window) receiptBar() {
 			if r.Status == "accepted" {
 				ui.Button(tr("Open")).OnClick(func() { w.removeReceipt(r.ID); w.selectSession(r.SessionID) })
 			} else {
-				ui.Button(tr("Check")).Disabled(func() bool { return w.checking.Get() || w.sending.Get() }).OnClick(w.scanReceipts)
+				ui.Button(tr("Check")).Disabled(func() bool { return w.checking.Get() || w.sending.Get() }).OnClick(func() { w.scanReceipts(nil) })
 				if r.Action == "turn.submit" && r.Source != w.selected.Get() && r.Status == "unknown" {
 					ui.Button(tr("Open")).OnClick(func() { w.selectSession(r.Source) })
 				} else if t, ok := w.retry[r.ID]; ok && r.Status == "unknown" && t.ref == r.Reference {
