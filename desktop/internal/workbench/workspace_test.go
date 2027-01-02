@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -276,6 +277,24 @@ func TestTerminalTabs(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("terminal survived window")
 		}
+	}
+}
+
+func TestMatchPathsKeepsBestTwelveInStableOrder(t *testing.T) {
+	files := []string{"a/资_料", "目录/旧资料"}
+	for i := range 15 {
+		files = append(files, fmt.Sprintf("目录/资料-%02d", i))
+	}
+	files = append(files, "资料.md", "资料.txt")
+	want := append([]string{"资料.md", "资料.txt"}, files[2:12]...)
+	if got := matchPaths(files, "资料"); !slices.Equal(got, want) {
+		t.Fatalf("match order %v, want %v", got, want)
+	}
+	if got := matchPaths(files, ""); !slices.Equal(got, append([]string{"资料.md", "资料.txt"}, files[:10]...)) {
+		t.Fatalf("empty query order %v", got)
+	}
+	if got := matchPaths([]string{"d/Re_ad", "sub/MyREADME", "Readme"}, "READ"); !slices.Equal(got, []string{"Readme", "sub/MyREADME", "d/Re_ad"}) {
+		t.Fatal(got)
 	}
 }
 

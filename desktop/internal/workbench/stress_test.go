@@ -175,6 +175,21 @@ func TestDesktopLargeWorkspace(t *testing.T) {
 	t.Logf("100k branch switch to visible refresh=%s", time.Since(start))
 }
 
+func BenchmarkQuickOpen(b *testing.B) {
+	paths := make([]string, 12000)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("pkg/%03d/handler_%04d.go", i%100, i)
+	}
+	for _, q := range []string{"", "handler", "hgo", "not-found"} {
+		b.Run("query="+q, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				matchPaths(paths, q)
+			}
+		})
+	}
+}
+
 func TestDesktopInteractionLatency(t *testing.T) {
 	if os.Getenv("LUNE_DESKTOP_STRESS") != "1" {
 		t.Skip("opt-in interaction benchmark")
@@ -195,15 +210,24 @@ func TestDesktopInteractionLatency(t *testing.T) {
 	if err := tt.Focus("Message"); err != nil {
 		t.Fatal(err)
 	}
-	var typing, jumps []time.Duration
+	var typing, jumps, captures []time.Duration
+	checkImage := func() {
+		t.Helper()
+		start := time.Now()
+		if tt.Image() == nil {
+			t.Fatal("missing rendered frame")
+		}
+		captures = append(captures, time.Since(start))
+	}
 	for i := range 24 {
 		start := time.Now()
 		tt.Type("字")
 		tt.Frame()
-		if tt.Image() == nil || len([]rune(w.input.Peek())) != i+1 {
+		typing = append(typing, time.Since(start))
+		if len([]rune(w.input.Peek())) != i+1 {
 			t.Fatal("lost input")
 		}
-		typing = append(typing, time.Since(start))
+		checkImage()
 		key := rows[(i*7919)%len(rows)].key
 		start = time.Now()
 		w.showChat(key)
@@ -216,12 +240,13 @@ func TestDesktopInteractionLatency(t *testing.T) {
 				break
 			}
 		}
-		if !visible || !slices.Contains(tt.Texts(), key) || tt.Image() == nil {
+		jumps = append(jumps, time.Since(start))
+		if !visible || !slices.Contains(tt.Texts(), key) {
 			t.Fatal("turn not rendered", key)
 		}
-		jumps = append(jumps, time.Since(start))
+		checkImage()
 	}
-	for label, samples := range map[string][]time.Duration{"input": typing, "jump": jumps} {
+	for label, samples := range map[string][]time.Duration{"input": typing, "jump": jumps, "capture": captures} {
 		slices.Sort(samples)
 		t.Logf("tester 10k %s frame median=%s p95=%s", label, samples[len(samples)/2], samples[(95*len(samples)-1)/100])
 	}

@@ -241,7 +241,10 @@ def main():
         env = dict(os.environ, GOWORK="off", GOMAXPROCS="1", GOFLAGS="-p=1", LUNE_TEST_BIN=str(folder / "bin"),
                    MYGO_GHOSTTY_VT=str(folder / "ghostty-vt.dll"), LUNE_DESKTOP_STRESS="1",
                    LUNE_DESKTOP_SOAK=args.soak)
-        subprocess.run(["go", "test", "-tags=mygo_nowebview", "-timeout=0", "-count=1", "-v", "-run",
+        # Match the packaged renderer. The inspector's Tester retains a
+        # cumulative log of every rebuild, distorting live heap samples.
+        subprocess.run(["go", "test", "-tags=mygo_nowebview,mygo_noinspector,mygo_nodownload",
+                        "-timeout=0", "-count=1", "-v", "-run",
                         "TestDesktopStress|TestDesktopLargeWorkspace|TestDesktopInteractionLatency|TestConversationVirtualizes",
                         "./internal/workbench"], cwd=Path(__file__).resolve().parents[1] / "desktop",
                        env=env, check=True)

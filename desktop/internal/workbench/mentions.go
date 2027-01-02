@@ -1,7 +1,6 @@
 package workbench
 
 import (
-	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -83,7 +82,11 @@ func matchPaths(index []string, q string) []string {
 		path  string
 		score int
 	}
-	var hits []hit
+	// Keep only the visible results. Insert after equal scores so ties
+	// preserve the breadth-first index order, including at the cutoff.
+	const limit = 12
+	hits := make([]hit, 0, limit)
+	query := []rune(q)
 	for _, p := range index {
 		name := strings.ToLower(p)
 		score := 0
@@ -93,7 +96,7 @@ func matchPaths(index []string, q string) []string {
 		case strings.Contains(name, q):
 			score = 65
 		default:
-			rest := []rune(q)
+			rest := query
 			for _, r := range name {
 				if r == rest[0] {
 					rest = rest[1:]
@@ -106,12 +109,21 @@ func matchPaths(index []string, q string) []string {
 				continue
 			}
 		}
-		hits = append(hits, hit{p, score - strings.Count(p, "/")})
+		score -= strings.Count(p, "/")
+		i := len(hits)
+		for i > 0 && hits[i-1].score < score {
+			i--
+		}
+		if i < limit {
+			hits = slices.Insert(hits[:min(len(hits), limit-1)], i, hit{p, score})
+		}
 	}
-	slices.SortStableFunc(hits, func(a, b hit) int { return cmp.Compare(b.score, a.score) })
-	var out []string
-	for _, h := range hits[:min(12, len(hits))] {
-		out = append(out, h.path)
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.path
 	}
 	return out
 }
