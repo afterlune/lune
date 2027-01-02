@@ -96,7 +96,19 @@ func watchWorkspace(ctx context.Context, root string, updates <-chan []string, r
 	}
 	fallback := time.NewTicker(30 * time.Second)
 	defer fallback.Stop()
+	// Refresh promptly after a quiet burst, but keep the original upper
+	// bound even if a build writes continuously.
+	const quiet = 65 * time.Millisecond
+	const maxBatch = 280 * time.Millisecond
 	var batch <-chan time.Time
+	var last, deadline time.Time
+	schedule := func() {
+		last = time.Now()
+		if batch == nil {
+			deadline = last.Add(maxBatch)
+			batch = time.After(quiet)
+		}
+	}
 	var list bool
 	for {
 		select {
@@ -144,26 +156,29 @@ func watchWorkspace(ctx context.Context, root string, updates <-chan []string, r
 			}
 			if filepath.Dir(event.Name) == filepath.Join(root, ".git") {
 				switch filepath.Base(event.Name) {
-				case "HEAD", "index", "packed-refs":
+				case "HEAD":
+					// A branch switch can change unwatched subtrees.
+					list = true
+				case "index", "packed-refs":
 				default:
 					continue
 				}
 			} else {
 				list = list || event.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0
 			}
-			if batch == nil {
-				batch = time.After(280 * time.Millisecond)
-			}
+			schedule()
 		case _, ok := <-failures:
 			if !ok {
 				failures = nil
 				continue
 			}
 			list = true
-			if batch == nil {
-				batch = time.After(280 * time.Millisecond)
-			}
+			schedule()
 		case <-batch:
+			if wait := min(time.Until(last.Add(quiet)), time.Until(deadline)); wait > 0 {
+				batch = time.After(wait)
+				continue
+			}
 			batch = nil
 			refresh(list)
 			list = false

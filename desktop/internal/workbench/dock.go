@@ -531,7 +531,13 @@ func (w *Window) tabMenu(m *ui.Menu, p pane, id string, side int) {
 				}
 			}
 			if before := w.studio.dock.Peek(); before.location("files") >= 0 && d.location("files") < 0 {
-				w.beforeCloseDocs(w.tree.docs.Peek(), func() { w.tree.docs.Set(nil); w.tree.show(nil); w.backupEditors(); w.applyDock(d) })
+				w.beforeCloseDocs(w.tree.docs.Peek(), func() {
+					w.tree.docs.Set(nil)
+					w.tree.show(nil)
+					w.watchFolders()
+					w.backupEditors()
+					w.applyDock(d)
+				})
 				return
 			}
 			w.applyDock(d)

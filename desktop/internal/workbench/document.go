@@ -24,7 +24,7 @@ type document struct {
 	saved                                  review.Document
 	state                                  *editor.State
 	dirty, busy, changed, pinned, rendered *ui.Signal[bool]
-	checking                               bool
+	checking, checkAgain                   bool
 }
 
 func (w *Window) newDocument(name string, ws *review.Workspace, data review.Document) *document {
@@ -140,7 +140,12 @@ func (w *Window) openDocument(name string, line int) {
 func (w *Window) checkDocument() {
 	f := w.tree
 	d := f.document(f.file.Peek())
-	if d == nil || d.local == nil || d.busy.Peek() || d.checking {
+	if d == nil || d.local == nil || d.busy.Peek() {
+		return
+	}
+	if d.checking {
+		// The in-flight read may already have seen the previous contents.
+		d.checkAgain = true
 		return
 	}
 	d.checking = true
@@ -149,8 +154,13 @@ func (w *Window) checkDocument() {
 		data, err := d.local.Read(d.name)
 		w.post(w.life, func() {
 			d.checking = false
+			again := d.checkAgain
+			d.checkAgain = false
 			if f.document(d.name) != d || version != d.saved.Version || d.busy.Peek() {
 				return
+			}
+			if again && f.file.Peek() == d.name {
+				defer w.checkDocument()
 			}
 			if f.file.Peek() == d.name && f.preview.Peek() == nil {
 				defer func() {
@@ -334,9 +344,11 @@ func (w *Window) closeDocs(close []*document) {
 		if f.document(f.file.Peek()) == nil {
 			if len(next) > 0 {
 				f.show(next[len(next)-1])
+				w.checkDocument()
 			} else {
 				f.show(nil)
 			}
+			w.watchFolders()
 		}
 	})
 }

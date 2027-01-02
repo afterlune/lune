@@ -41,6 +41,8 @@ func (w *Window) openPanel(panel string) {
 		}
 		if w.tree.dirs[""] == nil && !w.tree.loading[""] {
 			w.refreshFiles()
+		} else if !w.panelVisible("files") {
+			w.checkDocument()
 		}
 	case "changes":
 		w.loadChanges()
