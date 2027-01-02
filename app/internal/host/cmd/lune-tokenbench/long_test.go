@@ -22,6 +22,7 @@ import (
 
 func TestBenchmarkJournalDoesNotRollAt200(t *testing.T) {
 	s := cacheSample(230, 100, 40)
+	s.Totals.CacheInput = s.Totals.Input
 	var c caseReport
 	c.Model, c.Provider = "actual", "host"
 	for i := range s.Requests {

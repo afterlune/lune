@@ -39,7 +39,7 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 	if !c.Measured || !c.CacheMeasured || c.RequestCount < 1 || c.RequestCount != len(c.Attempts) || c.Usage.Requests != c.RequestCount || c.Usage.Measured != c.RequestCount || c.Usage.Unconfirmed != 0 || c.EstimatedInput != 0 {
 		return errors.New("incomplete or unmeasured usage")
 	}
-	var input, output, cached, total int64
+	var totals core.UsageTotals
 	turn := 0
 	for _, a := range c.Attempts {
 		if a.Turn < turn || a.Turn > turn+1 || a.Turn < 1 || a.Turn > c.Turns || !a.Measured || !a.CacheMeasured {
@@ -51,16 +51,13 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 		if reason != "" || u.OutputTokens < 0 || u.TotalTokens <= 0 || u.TotalTokens > r.TokenBudget || u.InputTokens > u.TotalTokens || u.OutputTokens > u.TotalTokens-u.InputTokens {
 			return errors.New("invalid attempt usage")
 		}
-		input += u.InputTokens
-		output += u.OutputTokens
-		cached += u.InputTokensDetails.CachedTokens
-		total += u.TotalTokens
+		totals.AddRequest(core.UsageRecord{Available: true, Usage: u})
 	}
 	// Admission can stop a turn before it incurs any provider cost.
 	if turn != c.Turns && !(c.Status == "failed" && c.ErrorType == "max_tokens" && turn == c.Turns-1) {
 		return errors.New("turn without a usage record")
 	}
-	if total != c.Usage.Total || input != c.Usage.Input || output != c.Usage.Output || cached != c.Usage.Cached || total > r.TokenBudget {
+	if !sameCosts(totals, c.Usage) || totals.Total > r.TokenBudget {
 		return errors.New("attempts disagree with totals or exceed scenario budget")
 	}
 	if c.Pruned < 0 || c.Pruned > c.Compactions {

@@ -52,7 +52,7 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 	c.PurposeUsage = nil
 	c.CacheMeasured, c.Measured = len(j.Requests) > 0, len(j.Requests) > 0
 	seen := make(map[storage.UsageKey]bool)
-	var total, input, output, cached, reasoning int64
+	var totals core.UsageTotals
 	for i, r := range j.Requests {
 		key := storage.UsageKey{ExecutionID: r.ExecutionID, AgentID: r.AgentID, RequestID: r.RequestID, Attempt: r.RequestAttempt}
 		if r.Request != i+1 || r.RequestID == "" || seen[key] || turns[r.ExecutionID] == 0 {
@@ -68,20 +68,24 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 		c.Attempts = append(c.Attempts, attemptReport{Turn: turns[r.ExecutionID], Phase: cachePhase(r), Attempt: r.RequestAttempt, Failed: r.Failed, Changes: r.RequestChanges, Prefix: r.Prefix, Usage: r.Usage, Measured: measured, CacheMeasured: reason == "", Timing: r.Timing})
 		c.Measured = c.Measured && measured
 		c.CacheMeasured = c.CacheMeasured && reason == ""
-		total += r.Usage.TotalTokens
-		input += r.Usage.InputTokens
-		output += r.Usage.OutputTokens
-		reasoning += r.Usage.OutputTokensDetails.ReasoningTokens
-		cached += r.Usage.InputTokensDetails.CachedTokens
+		totals.AddRequest(r)
 	}
 	u := j.Totals
-	if total != u.Total || input != u.Input || output != u.Output || cached != u.Cached || reasoning != u.Reasoning {
+	if !sameCosts(totals, u) {
 		return errors.New("usage journal and totals disagree")
 	}
 	u.Speed = core.GenerationMetrics{}
 	u.Speeds = nil
 	c.Usage, c.RequestCount, c.EstimatedInput = u, len(j.Requests), u.EstimatedInput
 	return nil
+}
+
+// Generation speeds and execution IDs are not accounting counters.
+func sameCosts(a, b core.UsageTotals) bool {
+	return a.Requests == b.Requests && a.Measured == b.Measured && a.Unconfirmed == b.Unconfirmed &&
+		a.EstimatedInput == b.EstimatedInput && a.Input == b.Input && a.Output == b.Output &&
+		a.Total == b.Total && a.Reasoning == b.Reasoning && a.CacheInput == b.CacheInput &&
+		a.Cached == b.Cached && a.CacheCreation == b.CacheCreation && a.CacheWrite == b.CacheWrite
 }
 
 // The fixture suite is text only. On an unmeasured request (including a

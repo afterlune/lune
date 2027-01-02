@@ -43,7 +43,7 @@ func setAttempts(c *caseReport, prune bool) {
 		c.RequestCount = 4
 		c.DurationMillis = 1050
 	}
-	c.Usage = core.UsageTotals{Requests: c.RequestCount, Measured: c.RequestCount, Input: 1200, Total: 1200}
+	c.Usage = core.UsageTotals{Requests: c.RequestCount, Measured: c.RequestCount, Input: 1200, CacheInput: 1200, Total: 1200}
 	if prune {
 		c.Usage.Cached = 120
 	}
@@ -151,6 +151,9 @@ func TestLongDecisionIncludesAllCosts(t *testing.T) {
 		{"weaker", func(r *benchmarkReport) { r.Cases[0].Checks[1].Passed = false }},
 		{"changed-spec", func(r *benchmarkReport) { r.Cases[0].Contract = "other" }},
 		{"unverified", func(r *benchmarkReport) { r.Cases[0].Usage.Total++ }},
+		{"missing-cache-coverage", func(r *benchmarkReport) { r.Cases[0].Usage.CacheInput-- }},
+		{"cache-write", func(r *benchmarkReport) { r.Cases[0].Usage.CacheWrite++ }},
+		{"reasoning", func(r *benchmarkReport) { r.Cases[0].Usage.Reasoning++ }},
 		{"inactive", func(r *benchmarkReport) { r.Cases[2].Pruned = 0 }},
 		{"unverified-turn", func(r *benchmarkReport) { r.Cases[0].VerifiedTurns-- }},
 		{"restart", func(r *benchmarkReport) { r.Cases[5].Restarted = false }},
