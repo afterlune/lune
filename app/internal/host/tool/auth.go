@@ -53,6 +53,17 @@ type FingerprintTool interface {
 	ExecutionFingerprint() string
 }
 
+// DeviceReceiptKind requires verification by the tool that suspended the call.
+// Neither a free-form answer nor a model-output override can settle this wait.
+const DeviceReceiptKind = "device_receipt"
+
+// DeviceReceiptVerifier validates a signed reply against the original
+// invocation and returns only the observation allowed into the model context.
+// Verification must have no side effects and may run more than once.
+type DeviceReceiptVerifier interface {
+	VerifyDeviceReceipt(ctx context.Context, waitID string, metadata json.RawMessage, receipt string) (string, error)
+}
+
 // ApprovalArgumentNormalizer lets a tool canonicalize the arguments stored in
 // a session approval without coupling Core to tool-specific fields.
 type ApprovalArgumentNormalizer interface {

@@ -449,6 +449,13 @@ func TestKernelRegistryResolvesDeclaredAliasesAndRejectsConflicts(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	collision := ToolRegistration{Tool: kernelStubTool{name: "short"}, Metadata: modelruntime.ToolMetadata{Category: modelruntime.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: publictool.PermissionWorkspaceRead}}
+	if err := reg.Register(collision); err == nil {
+		t.Fatal("canonical name shadowed a declared alias")
+	}
+	if err := reg.ReplaceGroup("device", []ToolRegistration{collision}); err == nil {
+		t.Fatal("group shadowed a declared alias")
+	}
 	if got := reg.ResolveToolNames("files", "short"); len(got) != 1 || got[0] != "read" {
 		t.Fatalf("files/short = %v, want [read]", got)
 	}
@@ -481,6 +488,14 @@ func TestKernelRegistryResolvesDeclaredAliasesAndRejectsConflicts(t *testing.T) 
 	}
 	if got := reg.ResolveToolNames("files", "renamed"); len(got) != 1 || got[0] != "read" {
 		t.Fatalf("override alias = %v, want [read]", got)
+	}
+	if err := reg.ReplaceGroup("device", []ToolRegistration{collision}); err == nil {
+		t.Fatal("group claimed an alias needed when restoring a default")
+	}
+	collision.Tool = kernelStubTool{name: "another"}
+	collision.Aliases = []string{"short"}
+	if err := reg.Register(collision); err == nil {
+		t.Fatal("registration claimed an alias needed when restoring a default")
 	}
 	if err := reg.ReplaceGroupWithOverrides("aliases", nil); err != nil {
 		t.Fatal(err)
@@ -655,5 +670,37 @@ func TestAuthorizedTargetSurvivesConcurrentReplacement(t *testing.T) {
 	}
 	if reg.RecoveryBinding(ctx, call.Name, nil) == expected {
 		t.Fatal("new calls still see original binding")
+	}
+}
+
+func TestRecoveryBindingIncludesRegisteredContract(t *testing.T) {
+	reg, err := NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	bind := func(desc, schema string) string {
+		registration := ToolRegistration{Tool: kernelStubTool{name: "test", desc: desc, schema: schema}, Metadata: modelruntime.ToolMetadata{PermissionClass: publictool.PermissionWorkspaceRead, ReadOnly: true}}
+		if err := reg.ReplaceGroup("fixture", []ToolRegistration{registration}); err != nil {
+			t.Fatal(err)
+		}
+		return reg.RecoveryBinding(t.Context(), "test", nil).Fingerprint
+	}
+	first := bind("read", "{}")
+	if first == "" || first != bind("read", "{}") || first == bind("other", "{}") || first == bind("read", "{\"type\":\"object\"}") {
+		t.Fatal("contract changes did not invalidate recovery")
+	}
+}
+
+func TestSelfBudgetedOutputCannotExceedHostLimit(t *testing.T) {
+	body := strings.Repeat("x", publictool.OutputMaxBytes)
+	part := model.NewToolOutputText(body)
+	for _, result := range []Result{
+		{Output: body + "x"}, {Output: body, Err: errors.New("failure")}, {ModelOutput: &part, Err: errors.New("failure")},
+	} {
+		output, clipped, original := toolCallOutput(t.Context(), "id", result, true)
+		if !clipped || original <= publictool.OutputMaxBytes || output.Output.Text == nil || len(*output.Output.Text) > publictool.OutputMaxBytes {
+			t.Error("self-budgeted output escaped hard limit")
+		}
 	}
 }

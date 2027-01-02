@@ -157,14 +157,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 	var output model.InputFunctionCallOutput
 	switch call.Name {
 	case modelruntime.CategorySelectorName:
-		if len(a.currentCategories()) == 0 {
-			output = model.InputFunctionCallOutput{
-				CallID:  call.CallID,
-				Outcome: model.ToolOutcome{Kind: model.OutcomeFailure}, Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
-			}
-			break
-		}
-		categories := a.visibleCategories(ctx, state, mode)
+		categories, defs := a.visibleCategoriesWithDefs(ctx, state, mode)
 		if len(categories) == 0 {
 			output = model.InputFunctionCallOutput{
 				CallID:  call.CallID,
@@ -173,7 +166,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 			break
 		}
 		category, requested, err := modelruntime.ParseCategorySelection(call.Arguments, categories)
-		text := "Category selected. Its tools will be available in the next request."
+		var text string
 		if err != nil {
 			a.options.Logger.WarnContext(ctx, "tool category selection rejected",
 				"selected_category", state.SelectedCategories,
@@ -181,13 +174,10 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 			)
 			text = "Category was not changed: " + err.Error()
 		} else {
-			if !contains(state.SelectedCategories, category) {
-				state.SelectedCategories = append(state.SelectedCategories, category)
-			}
-			text = a.recordToolSelection(ctx, &state, mode, category, requested)
-			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category, "requested_tools", requested)
+			text = a.recordToolSelection(&state, category, requested, toolNames(defs[category]))
+			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category, "requested_count", len(requested))
 		}
-		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
+		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: a.budgetOutput(ctx, model.NewToolOutputText(text))}
 		if err != nil {
 			output.Outcome.Kind = model.OutcomeFailure
 		}
@@ -226,10 +216,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 			if category != "" {
 				categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, mode)
 				if contains(toolNames(categoryDefs[category]), call.Name) {
-					if !contains(state.SelectedCategories, category) {
-						state.SelectedCategories = append(state.SelectedCategories, category)
-					}
-					rememberSelectedTool(&state, category, call.Name)
+					state.selectTools(category, []string{call.Name})
 					state.VisibleTools = append(state.VisibleTools, call.Name)
 					a.options.Logger.InfoContext(ctx, "tool category automatically discovered", "tool", call.Name, "category", category, "call_id", call.CallID)
 				} else {
@@ -533,12 +520,6 @@ func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *External
 	if response == nil {
 		return model.NewToolOutputText("")
 	}
-	budgetCtx := ctx
-	if a.options.CacheWire != nil {
-		budgetCtx = publictool.WithOutputObserver(budgetCtx, func(int) {
-			a.options.CacheWire.RecordToolTruncation()
-		})
-	}
 	var raw model.ToolOutput
 	if response.ModelOutput != nil {
 		raw = *response.ModelOutput
@@ -562,6 +543,16 @@ func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *External
 			}
 		}
 		raw = model.NewToolOutputText(text)
+	}
+	return a.budgetOutput(ctx, raw)
+}
+
+func (a *Agent) budgetOutput(ctx context.Context, raw model.ToolOutput) model.ToolOutput {
+	budgetCtx := ctx
+	if a.options.CacheWire != nil {
+		budgetCtx = publictool.WithOutputObserver(budgetCtx, func(int) {
+			a.options.CacheWire.RecordToolTruncation()
+		})
 	}
 	budgeted, _ := publictool.BudgetModelToolOutput(budgetCtx, raw)
 	return budgeted

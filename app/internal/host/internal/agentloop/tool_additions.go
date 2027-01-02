@@ -70,65 +70,60 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 // request will reveal. An empty list keeps the whole category available; a
 // non-empty list that matches nothing keeps the category restricted instead of
 // falling back to every tool in it.
-func (a *Agent) recordToolSelection(ctx context.Context, state *State, permissionMode, category string, requested []string) string {
+func (a *Agent) recordToolSelection(state *State, category string, requested, names []string) string {
 	if len(requested) == 0 {
-		delete(state.SelectedTools, category)
+		state.selectTools(category, nil)
 		return "Category selected. Its tools will be available in the next request."
 	}
-	definitions := a.visibleDefinitions(ctx, *state, modelruntime.DeferredDefinitions(a.catalog, a.categorized.DefinitionsForCategory(category)), permissionMode)
-	names := toolNames(definitions)
 	known := make([]string, 0, len(requested))
-	unknown := make([]string, 0)
+	var unknown []string
 	for _, name := range requested {
-		var matches []string
-		for _, match := range a.resolveToolNames(category, name) {
-			if contains(names, match) {
-				matches = append(matches, match)
+		found := false
+		for _, resolved := range a.resolveToolNames(category, name) {
+			if contains(names, resolved) {
+				found = true
+				if !contains(known, resolved) {
+					known = append(known, resolved)
+				}
 			}
 		}
-		if len(matches) == 0 {
+		if !found {
 			unknown = append(unknown, name)
-			continue
 		}
-		known = append(known, matches...)
 	}
+	state.selectTools(category, known)
 	if len(known) == 0 {
-		// The model named tools this category does not expose. Keep the
-		// restriction so the next request stays small and return the real
-		// names so it can retry.
-		if state.SelectedTools == nil {
-			state.SelectedTools = make(map[string][]string)
-		}
-		if _, ok := state.SelectedTools[category]; !ok {
-			state.SelectedTools[category] = nil
-		}
-		message := fmt.Sprintf("No requested tool exists in category %q. Available tools: %s.", category, strings.Join(names, ", "))
-		if len(unknown) > 0 {
-			message += " Unknown tools: " + strings.Join(unknown, ", ") + "."
-		}
-		return message
-	}
-	for _, name := range known {
-		rememberSelectedTool(state, category, name)
+		return fmt.Sprintf("No requested tool exists in category %q. Available tools: %s. Unknown tools: %s.", category, strings.Join(names, ", "), strings.Join(unknown, ", "))
 	}
 	message := "Category selected. The next request reveals: " + strings.Join(known, ", ") + "."
-	if len(unknown) > 0 {
+	if len(unknown) != 0 {
 		message += " Unknown tools in this category: " + strings.Join(unknown, ", ") + "."
 	}
 	return message
 }
 
-func rememberSelectedTool(state *State, category, name string) {
-	if name == "" {
+// Discovery is additive. nil selects the whole category; an empty non-nil
+// subset means no requested name matched, not permission to expose them all.
+func (s *State) selectTools(category string, subset []string) {
+	current, restricted := s.SelectedTools[category]
+	if !contains(s.SelectedCategories, category) {
+		s.SelectedCategories = append(s.SelectedCategories, category)
+	} else if !restricted {
 		return
 	}
-	if state.SelectedTools == nil {
-		state.SelectedTools = make(map[string][]string)
-	}
-	if contains(state.SelectedTools[category], name) {
+	if subset == nil {
+		delete(s.SelectedTools, category)
 		return
 	}
-	state.SelectedTools[category] = append(state.SelectedTools[category], name)
+	if s.SelectedTools == nil {
+		s.SelectedTools = make(map[string][]string)
+	}
+	for _, name := range subset {
+		if !contains(current, name) {
+			current = append(current, name)
+		}
+	}
+	s.SelectedTools[category] = current
 }
 
 type toolNameResolver interface {

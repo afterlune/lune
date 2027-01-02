@@ -897,3 +897,78 @@ func TestBudgetUsesMeasuredPrefixAndRawSuffix(t *testing.T) {
 		t.Fatal("stale budget pressure")
 	}
 }
+
+func TestSelectionKeepsWholeCategoryAndBoundsFeedback(t *testing.T) {
+	cat := modelruntime.ToolCategory{Name: "files", Description: "Files"}
+	read := toolRegistration(&namedRecordingTool{name: "read_file"}, cat, publictool.PermissionWorkspaceRead, true)
+	read.Aliases = []string{"read"}
+	list := toolRegistration(&namedRecordingTool{name: "inspect"}, cat, publictool.PermissionWorkspaceRead, true)
+	for _, appendOnly := range []bool{false, true} {
+		r, err := tool.NewRegistry(read, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		req := &scriptedRequester{cacheCapabilities: model.PromptCacheCapabilities{AppendOnlyTools: appendOnly}}
+		for i, subset := range [][]string{nil, {"read_file", "read"}, {strings.Repeat("x", publictool.OutputMaxBytes*2)}} {
+			args, _ := json.Marshal(map[string]any{"category": "files", "tools": subset})
+			data, _ := json.Marshal(map[string]any{"output": []any{map[string]any{"type": "function_call", "call_id": string(rune('a' + i)), "name": modelruntime.CategorySelectorName, "arguments": string(args)}}})
+			req.responses = append(req.responses, mustDecodeResponse(t, string(data)))
+		}
+		req.responses = append(req.responses, subagentTextResponse("done"))
+		a, err := NewWithOptions(req, r, AgentOptions{Provider: "test", Model: "model"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := a.startTestTurn(t.Context(), "s", nil, model.NewResponseInputText("go"), TaskOptions{ExecutionID: "e"}, newTestStore(), Options{})
+		if err != nil || result.Final == nil {
+			t.Fatal(err)
+		}
+		if _, narrowed := result.Final.SelectedTools["files"]; narrowed {
+			t.Error("full category narrowed by a later selection")
+		}
+		if len(req.requests) != 4 {
+			t.Fatal("unexpected model request count")
+		}
+		last := req.requests[3]
+		names := toolNames(last.Tools)
+		for _, item := range last.Input.Items {
+			if added, ok := replayedToolAddition(item); ok && added != nil {
+				names = append(names, toolNames(added.Tools)...)
+			}
+		}
+		for _, name := range []string{"read_file", "inspect"} {
+			count := 0
+			for _, n := range names {
+				if n == name {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Errorf("expected a single declaration for %s, got %v", name, names)
+			}
+		}
+		var checked int
+		for _, item := range result.Final.History.Items {
+			out, ok := item.(model.InputFunctionCallOutput)
+			if !ok || out.Output.Text == nil {
+				continue
+			}
+			if out.CallID == "b" {
+				checked++
+				if strings.Count(*out.Output.Text, "read_file") != 1 {
+					t.Error("duplicate canonical name")
+				}
+			}
+			if out.CallID == "c" {
+				checked++
+				if len(*out.Output.Text) > publictool.OutputMaxBytes {
+					t.Error("selector bypassed output budget")
+				}
+			}
+		}
+		if checked != 2 {
+			t.Fatal("missing selection replies")
+		}
+	}
+}

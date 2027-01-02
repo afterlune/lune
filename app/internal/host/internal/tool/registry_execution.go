@@ -36,13 +36,13 @@ type executionTarget struct {
 
 func (r *Registry) target(ctx context.Context, name string, args json.RawMessage) executionTarget {
 	r.mu.RLock()
-	t, meta, original := r.tools[name], r.toolMetadata[name], r.overrideDefaults[name]
+	t, meta, original, definition := r.tools[name], r.toolMetadata[name], r.overrideDefaults[name], r.definitions[name]
 	r.mu.RUnlock()
 	if t == nil {
 		return executionTarget{}
 	}
 	if owner, ok := unwrapPublicTool(original.tool).(publictool.FallbackOwnerTool); ok && owner.OwnsCall(ctx, args) {
-		t, meta.Owner = original.tool, original.owner
+		t, meta.Owner, definition = original.tool, original.owner, original.definition
 	}
 	impl := unwrapPublicTool(t)
 	typ := reflect.TypeOf(impl)
@@ -56,6 +56,8 @@ func (r *Registry) target(ctx context.Context, name string, args json.RawMessage
 	class := r.permissions.classes[meta.PermissionClass]
 	// Hash a quoted tuple so opaque device IDs cannot alter other fields.
 	key := fmt.Sprintf("%q:%q:%q:%q:%q:%q:%t:%t:%t", name, meta.Owner, typ.PkgPath(), typ.String(), id, meta.PermissionClass, class.ReadOnly, meta.ReadOnly, meta.Delegates)
+	// Bind the registered snapshot, including an override's effective schema.
+	key += fmt.Sprintf(":%q:%x:%t:%t", definition.Description, sha256.Sum256(definition.Parameters), definition.Strict != nil, definition.Strict != nil && *definition.Strict)
 	return executionTarget{tool: t, fallback: original.tool, metadata: meta, fingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(key)))}
 }
 
@@ -526,48 +528,20 @@ func toolCallOutput(ctx context.Context, callID string, result Result, skipBudge
 		truncated  bool
 		origBytes  int
 	)
+	// A command may reserve a smaller error suffix to keep its JSON
+	// envelope intact. All paths still enforce the shared hard ceiling.
 	if result.ModelOutput != nil {
-		if skipBudget {
-			toolOutput = *result.ModelOutput
-			if result.Err != nil {
-				errText, errTruncated, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{})
-				if errTruncated {
-					truncated = true
-					origBytes = errOrig
-				}
-				errPart := model.InputText{Text: errText}
-				if toolOutput.Text != nil {
-					toolOutput = model.NewToolOutputParts(model.InputText{Text: *toolOutput.Text}, errPart)
-				} else {
-					parts := append([]model.ContentPart(nil), toolOutput.Parts...)
-					parts = append(parts, errPart)
-					toolOutput = model.NewToolOutputParts(parts...)
-				}
-			}
-		} else {
-			toolOutput, truncated, origBytes = publictool.BudgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, publictool.OutputLimit{})
+		toolOutput, truncated, origBytes = publictool.BudgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, publictool.OutputLimit{})
+	} else if skipBudget && result.Err != nil && len(result.Err.Error()) > publictool.SelfBudgetedErrorBytes && len(result.Output)+1+publictool.SelfBudgetedErrorBytes <= publictool.OutputMaxBytes {
+		var text string
+		text, truncated, origBytes = publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{MaxBytes: publictool.SelfBudgetedErrorBytes})
+		if strings.TrimSpace(result.Output) != "" {
+			text = result.Output + "\n" + text
 		}
-	} else if skipBudget {
-		if result.Err != nil && len(result.Err.Error()) > publictool.SelfBudgetedErrorBytes {
-			budgetedErr, didTruncate, errOrig := publictool.BudgetTextWithError(ctx, "", result.Err, publictool.OutputLimit{MaxBytes: publictool.SelfBudgetedErrorBytes})
-			if didTruncate {
-				truncated = true
-				origBytes = errOrig
-				if strings.TrimSpace(result.Output) == "" {
-					toolOutput = model.NewToolOutputText(budgetedErr)
-				} else {
-					toolOutput = model.NewToolOutputText(result.Output + "\n" + budgetedErr)
-				}
-			} else {
-				toolOutput = model.NewToolOutputText(result.Text())
-			}
-		} else {
-			toolOutput = model.NewToolOutputText(result.Text())
-		}
+		toolOutput = model.NewToolOutputText(text)
 	} else {
-		var budgeted string
-		budgeted, truncated, origBytes = publictool.BudgetTextWithError(ctx, result.Output, result.Err, publictool.OutputLimit{})
-		toolOutput = model.NewToolOutputText(budgeted)
+		text, cut, size := publictool.BudgetTextWithError(ctx, result.Output, result.Err, publictool.OutputLimit{})
+		toolOutput, truncated, origBytes = model.NewToolOutputText(text), cut, size
 	}
 	outcome := model.ToolOutcome{Kind: model.OutcomeSuccess}
 	if result.Err != nil {
@@ -627,6 +601,20 @@ func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.
 		return publictool.InvocationResult{}, false, errors.New("recovered output exceeds tool budget")
 	}
 	return out, true, nil
+}
+
+// VerifyDeviceReceipt checks the same captured implementation that provided
+// the binding. A removed, replaced or unavailable device stays pending.
+func (r *Registry) VerifyDeviceReceipt(ctx context.Context, name string, args json.RawMessage, expected, waitID string, metadata json.RawMessage, receipt string) (string, error) {
+	target := r.target(ctx, name, args)
+	if expected == "" || target.fingerprint != expected || !toolRuntimeAvailable(ctx, target.tool, target.fallback) {
+		return "", errors.New("original device is unavailable or has changed")
+	}
+	verifier, ok := unwrapPublicTool(target.tool).(publictool.DeviceReceiptVerifier)
+	if !ok {
+		return "", errors.New("device cannot verify this receipt")
+	}
+	return verifier.VerifyDeviceReceipt(ctx, waitID, metadata, receipt)
 }
 
 // RecheckApproval prepares the same operation at the intersected mode without

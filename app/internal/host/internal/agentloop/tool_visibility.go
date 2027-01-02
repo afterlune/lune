@@ -42,20 +42,7 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		if status != runtimepermission.ToolAvailable {
 			return status
 		}
-		if a.options.ToolVisibleForMode != nil {
-			if !a.options.ToolVisibleForMode(name, permissionMode) {
-				return runtimepermission.ToolDeniedByPermissionMode
-			}
-		} else if a.options.ToolVisible != nil && !a.options.ToolVisible(name) {
-			return runtimepermission.ToolDeniedByPermissionMode
-		}
-		if len(state.AllowedTools) > 0 && !contains(state.AllowedTools, name) {
-			return runtimepermission.ToolDeniedByPermissionMode
-		}
-		return runtimepermission.ToolAvailable
-	}
-	_, exists := a.catalog.ToolMetadata(name)
-	if !exists {
+	} else if _, exists := a.catalog.ToolMetadata(name); !exists {
 		return runtimepermission.ToolNotFound
 	}
 	isVisible := true
@@ -130,11 +117,6 @@ func (a *Agent) currentCategories() []modelruntime.ToolCategory {
 		return nil
 	}
 	return a.categorized.Categories()
-}
-
-func (a *Agent) visibleCategories(ctx context.Context, state State, permissionMode string) []modelruntime.ToolCategory {
-	categories, _ := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
-	return categories
 }
 
 func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, permissionMode string) ([]modelruntime.ToolCategory, map[string][]model.ResponseTool) {

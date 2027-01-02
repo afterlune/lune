@@ -191,8 +191,11 @@ func budgetOutputWithin(ctx context.Context, content string, limit OutputLimit, 
 	if limit.MaxBytes <= 0 {
 		limit.MaxBytes = OutputMaxBytes
 	}
+	if limit.MaxLines <= 0 && size(content) <= limit.MaxBytes {
+		return content, false
+	}
 	segments := SplitOutputLines(content)
-	if (limit.MaxLines <= 0 || len(segments) <= limit.MaxLines) && size(content) <= limit.MaxBytes {
+	if limit.MaxLines > 0 && len(segments) <= limit.MaxLines && size(content) <= limit.MaxBytes {
 		return content, false
 	}
 	if notify {

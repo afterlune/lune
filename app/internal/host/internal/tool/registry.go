@@ -308,8 +308,8 @@ func (r *Registry) prepareRegistration(registration ToolRegistration) (model.Fun
 	if category.Name != "" && definition.Name == modelruntime.CategorySelectorName {
 		return model.FunctionTool{}, errors.New("tool name is reserved: " + definition.Name)
 	}
-	if len(definition.Parameters) == 0 {
-		return model.FunctionTool{}, errors.New("tool parameters schema is empty")
+	if !json.Valid(definition.Parameters) {
+		return model.FunctionTool{}, errors.New("tool parameters schema is empty or invalid")
 	}
 	seenAliases := make(map[string]struct{}, len(registration.Aliases))
 	for _, alias := range registration.Aliases {
@@ -360,6 +360,9 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 	if _, exists := r.tools[definition.Name]; exists {
 		return errors.New("tool is already registered: " + definition.Name)
 	}
+	if err := r.validateAliasLocked(category.Name, definition.Name, definition.Name); err != nil {
+		return err
+	}
 	for _, alias := range registration.Aliases {
 		if err := r.validateAliasLocked(category.Name, definition.Name, alias); err != nil {
 			return err
@@ -404,10 +407,9 @@ func (r *Registry) validateAliasLocked(category, canonical, alias string) error 
 		if name == alias {
 			return fmt.Errorf("tool alias %q conflicts with registered tool %q in category %q", alias, name, category)
 		}
-		for _, existing := range r.aliases[name] {
-			if existing == alias {
-				return fmt.Errorf("tool alias %q for %q conflicts with alias of %q in category %q", alias, canonical, name, category)
-			}
+		// Removing an override must be able to restore the original aliases.
+		if slices.Contains(r.aliases[name], alias) || slices.Contains(r.overrideDefaults[name].aliases, alias) {
+			return fmt.Errorf("tool alias %q for %q conflicts with alias of %q in category %q", alias, canonical, name, category)
 		}
 	}
 	return nil
@@ -440,13 +442,13 @@ func (r *Registry) RequestCatalog() modelruntime.CategorizedToolCatalog {
 	defer r.mu.RUnlock()
 	view := r.cloneCatalogLocked()
 	view.permissions = r.permissions
-	view.overrideDefaults = maps.Clone(r.overrideDefaults)
 	return view
 }
 
 func (r *Registry) cloneCatalogLocked() *Registry {
 	staged := &Registry{
-		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata), aliases: maps.Clone(r.aliases),
+		overrideDefaults: maps.Clone(r.overrideDefaults),
+		tools:            maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata), aliases: maps.Clone(r.aliases),
 		definitions: maps.Clone(r.definitions), definitionOrder: slices.Clone(r.definitionOrder),
 		categories: maps.Clone(r.categories), categoryOrder: slices.Clone(r.categoryOrder),
 		categoryTools: make(map[string][]string, len(r.categoryTools)), uncategorized: r.uncategorized,
