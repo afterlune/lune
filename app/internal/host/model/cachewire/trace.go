@@ -191,6 +191,20 @@ type Prefix struct {
 	SentBytes     int      `json:"sent_bytes,omitempty"`
 }
 
+// CandidateBytes counts matching input items only when cache-sensitive
+// fields agree. A per-request ID may change. This is not a provider hit.
+func (p Prefix) CandidateBytes() int {
+	if !p.Compared {
+		return 0
+	}
+	for _, field := range p.Changed {
+		if field != "x-client-request-id" {
+			return 0
+		}
+	}
+	return p.CommonBytes
+}
+
 // FromContext returns the completed transport observation for this attempt.
 func FromContext(ctx context.Context) Prefix {
 	a, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt)
@@ -335,15 +349,6 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 			common++
 		}
 	}
-	// Equal item bytes are only a local reuse candidate. A changed
-	// declaration can invalidate the entire prefix. Per-request IDs do not.
-	reusable := commonBytes
-	for _, field := range changes {
-		if field != "x-client-request-id" {
-			reusable = 0
-			break
-		}
-	}
 	attempt.seen = true
 	// WebSocket transport may have already recorded the actual delta size.
 	prefix := &attempt.prefix
@@ -355,7 +360,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 	attempt.logger.InfoContext(ctx, "model cache wire request",
 		"request_id", attempt.id, "attempt", attempt.number,
 		"purpose", attempt.purpose, "provider", attempt.provider, "model", attempt.model, "protocol", attempt.protocol, "reasoning", attempt.reasoning,
-		"candidate_input_bytes", reusable,
+		"candidate_input_bytes", prefix.CandidateBytes(),
 		"compared", compared, "changed", changes, "input_items", snapshot.count,
 		"previous_input_items", previous.count, "common_input_items", common,
 		"turn_state", shortDigest(snapshot.fields["x-codex-turn-state"]),

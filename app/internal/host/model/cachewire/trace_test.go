@@ -126,6 +126,24 @@ func TestTraceProviderWireShapes(t *testing.T) {
 	}
 }
 
+func TestCandidateBytesRequireStableFields(t *testing.T) {
+	p := Prefix{CommonBytes: 53}
+	if p.CandidateBytes() != 0 {
+		t.Fatal("unknown comparison credited")
+	}
+	p.Compared = true
+	p.Changed = []string{"x-client-request-id"}
+	if p.CandidateBytes() != 53 {
+		t.Fatal("per-attempt ID broke prefix")
+	}
+	for _, field := range []string{"instructions", "tool_choice", "tools", "prompt_cache_key", "x-codex-turn-state", "model", "reasoning"} {
+		p.Changed = []string{"x-client-request-id", field}
+		if p.CandidateBytes() != 0 {
+			t.Fatal(field)
+		}
+	}
+}
+
 func TestCacheCandidatesAreNotProviderHits(t *testing.T) {
 	var h History
 	var logs bytes.Buffer

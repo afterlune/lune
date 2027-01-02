@@ -185,9 +185,9 @@ func (t *cacheTimeline) phase(r *core.UsageRecord) string {
 type segmentKey struct{ provider, model, phase string }
 type cacheSegment struct {
 	cacheCounts
-	Requests, Unknown, Failures, Retries, Compared, Limited int
-	Continued, Preconnected                                 int
-	UnknownInput, CommonBytes, SentBytes, Millis            int64
+	Requests, Unknown, Failures, Retries, Compared, Limited      int
+	Continued, Preconnected                                      int
+	UnknownInput, CommonBytes, CandidateBytes, SentBytes, Millis int64
 }
 
 func (s *cacheSegment) addRequest(r core.UsageRecord) {
@@ -207,6 +207,7 @@ func (s *cacheSegment) addRequest(r core.UsageRecord) {
 	if r.Prefix.Compared {
 		s.Compared++
 		s.CommonBytes += int64(r.Prefix.CommonBytes)
+		s.CandidateBytes += int64(r.Prefix.CandidateBytes())
 	}
 	if r.Prefix.Limited {
 		s.Limited++
@@ -285,7 +286,7 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "provider\tmodel\tphase\trequests\tfailed\tretried\tunknown\tunknown-in\tmeasured-in\thit\tmiss\tcreation\twrite\tcompared\tlimited\tcommon-B\tsent-B\tms\tcontinued\tpreconnected\thit%")
+	fmt.Fprintln(w, "provider\tmodel\tphase\trequests\tfailed\tretried\tunknown\tunknown-in\tmeasured-in\thit\tmiss\tcreation\twrite\tcompared\tlimited\tcommon-B\tcandidate-B\tsent-B\tms\tcontinued\tpreconnected\thit%")
 	for _, k := range slices.SortedFunc(maps.Keys(segments), func(a, b segmentKey) int {
 		return cmp.Or(strings.Compare(a.provider, b.provider), strings.Compare(a.model, b.model), strings.Compare(a.phase, b.phase))
 	}) {
@@ -294,7 +295,7 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 		if s.input > 0 {
 			ratio = fmt.Sprintf("%.2f%%", 100*float64(s.hit)/float64(s.input))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", displayProvider(k.provider), k.model, k.phase, s.Requests, s.Failures, s.Retries, s.Unknown, s.UnknownInput, s.input, s.hit, s.input-s.hit, s.creation, s.write, s.Compared, s.Limited, s.CommonBytes, s.SentBytes, s.Millis, s.Continued, s.Preconnected, ratio)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", displayProvider(k.provider), k.model, k.phase, s.Requests, s.Failures, s.Retries, s.Unknown, s.UnknownInput, s.input, s.hit, s.input-s.hit, s.creation, s.write, s.Compared, s.Limited, s.CommonBytes, s.CandidateBytes, s.SentBytes, s.Millis, s.Continued, s.Preconnected, ratio)
 	}
 	return w.Flush()
 }
@@ -303,7 +304,7 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 // invocation or request IDs. Retain the original request numbers even at gaps.
 func reportRequests(ctx context.Context, path string, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "session\trequest\tprovider\tmodel\tphase\tattempt\tfailed\tinput\thit\tmiss\tttft-ms\tms\tcommon-B\tsent-B\tchanges")
+	fmt.Fprintln(w, "session\trequest\tprovider\tmodel\tphase\tattempt\tfailed\tinput\thit\tmiss\tttft-ms\tms\tcommon-B\tcandidate-B\tsent-B\tchanges")
 	ordinal := 0
 	err := session.ReadUsage(ctx, path, func(raw json.RawMessage) error {
 		var s cacheSession
@@ -313,7 +314,7 @@ func reportRequests(ctx context.Context, path string, out io.Writer) error {
 		ordinal++
 		var timeline cacheTimeline
 		for _, r := range s.Requests {
-			var input, hit, miss, ttft, common, sent any = "-", "-", "-", "-", "-", "-"
+			var input, hit, miss, ttft, common, candidate, sent any = "-", "-", "-", "-", "-", "-", "-"
 			if r.Available && r.Usage.InputTokens > 0 {
 				input = r.Usage.InputTokens
 			}
@@ -327,7 +328,7 @@ func reportRequests(ctx context.Context, path string, out io.Writer) error {
 				sent = r.Prefix.SentBytes
 			}
 			if r.Prefix.Compared {
-				common = r.Prefix.CommonBytes
+				common, candidate = r.Prefix.CommonBytes, r.Prefix.CandidateBytes()
 			}
 			changes := slices.Clone(r.RequestChanges)
 			for _, field := range r.Prefix.Changed {
@@ -348,7 +349,7 @@ func reportRequests(ctx context.Context, path string, out io.Writer) error {
 			if r.Prefix.Continued {
 				changes = append(changes, "continued")
 			}
-			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%d\t%t\t%v\t%v\t%v\t%v\t%d\t%v\t%v\t%s\n", ordinal, r.Request, displayProvider(r.Provider), r.Model, timeline.phase(&r), r.RequestAttempt, r.Failed, input, hit, miss, ttft, r.Timing.RequestDurationMs, common, sent, strings.Join(changes, ","))
+			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%d\t%t\t%v\t%v\t%v\t%v\t%d\t%v\t%v\t%v\t%s\n", ordinal, r.Request, displayProvider(r.Provider), r.Model, timeline.phase(&r), r.RequestAttempt, r.Failed, input, hit, miss, ttft, r.Timing.RequestDurationMs, common, candidate, sent, strings.Join(changes, ","))
 		}
 		return nil
 	})
