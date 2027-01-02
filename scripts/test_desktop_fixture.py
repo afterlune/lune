@@ -14,6 +14,20 @@ bench = runpy.run_path(str(SCRIPT))
 
 
 class DesktopFixture(unittest.TestCase):
+    def test_concurrent_startup_stages_are_not_added_together(self):
+        events = dict(private_start=10, private_store=80, host_start=20, local_host=110,
+                      storage_wait=100, storage_ready=110, prepared=112,
+                      window_start=60, window_created=100, workspace=130, composer_ready=152)
+        self.assertEqual(bench["stage_durations"](events), {
+            "private_open_ms": 70, "host_open_ms": 90, "storage_block_ms": 10,
+            "prepare_ms": 2, "native_create_ms": 40, "workspace_to_input_ms": 22,
+        })
+        with self.assertRaises(RuntimeError):
+            bench["stage_durations"](dict(events, storage_ready=99))
+        del events["host_start"]
+        with self.assertRaises(RuntimeError):
+            bench["stage_durations"](events)
+
     def test_only_first_known_event_is_measured(self):
         events = {}
         bench["read_timings"](io.BytesIO(

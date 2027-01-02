@@ -84,12 +84,18 @@ MILESTONES = {"main", "private_store", "local_host", "mygo_ready", "first_frame"
               "workspace", "composer_ready", "input_frame"}
 
 
+# Earlier reference packages report only the original milestones.
+STAGES = {"private_start", "host_start", "storage_wait", "storage_ready",
+          "prepared", "window_start", "window_created"}
+
+
 def read_timings(pipe, start_us, events):
+    known = MILESTONES | STAGES
     # Never retain application output or the content of a draft.
     with pipe:
         for line in pipe:
             parts = line.decode("ascii", errors="ignore").split()
-            if len(parts) != 3 or parts[0] != "lune-startup" or parts[1] not in MILESTONES:
+            if len(parts) != 3 or parts[0] != "lune-startup" or parts[1] not in known:
                 continue
             if parts[2].isdigit():
                 events.setdefault(parts[1], round((int(parts[2]) - start_us) / 1000, 1))
@@ -178,9 +184,11 @@ def trial(folder, home, fresh, instrumented):
                 raise RuntimeError("expected one saved draft in the fixture")
         reader.join(timeout=2)
         if instrumented:
-            if set(events) != MILESTONES or not 0 <= events["composer_ready"] <= events["input_frame"]:
+            if not MILESTONES <= events.keys() or not 0 <= events["composer_ready"] <= events["input_frame"]:
                 raise RuntimeError("incomplete or out-of-order startup measurements")
-            observed.update({event + "_ms": events[event] for event in sorted(MILESTONES)})
+            observed.update({event + "_ms": events[event] for event in sorted(events)})
+            if STAGES.intersection(events):
+                observed.update(stage_durations(events))
         return {**observed, "ready_ms": round(ready, 1), "rss_mib": rss, "handles": handles,
                 "active_rss_mib": active, "active_handles": active_handles, "hidden_rss_mib": hidden,
                 "hidden_handles": hidden_handles, "processes": max(count, children, minimized),
@@ -189,6 +197,25 @@ def trial(folder, home, fresh, instrumented):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
+
+
+def stage_durations(events):
+    if not STAGES <= events.keys():
+        raise RuntimeError("incomplete startup stages")
+    durations = {}
+    for name, start, finish in (
+        ("private_open", "private_start", "private_store"),
+        ("host_open", "host_start", "local_host"),
+        ("storage_block", "storage_wait", "storage_ready"),
+        ("prepare", "storage_ready", "prepared"),
+        ("native_create", "window_start", "window_created"),
+        ("workspace_to_input", "workspace", "composer_ready"),
+    ):
+        elapsed = round(events[finish] - events[start], 1)
+        if elapsed < 0:
+            raise RuntimeError("out-of-order startup stages")
+        durations[name + "_ms"] = elapsed
+    return durations
 
 
 def distribution(trials):
