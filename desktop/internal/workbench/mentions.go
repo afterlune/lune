@@ -134,8 +134,13 @@ func (w *Window) candidates() {
 	}
 	f := w.tree
 	f.choice.Set(0)
+	text := w.input.Peek()
+	if !strings.Contains(text, "@") {
+		f.matches.Set(nil)
+		return
+	}
 	start, end := w.composerInput.TextSelection()
-	_, query, ok := mention(w.input.Peek(), end)
+	_, query, ok := mention(text, end)
 	if !ok || start != end {
 		f.matches.Set(nil)
 		return

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,6 +186,38 @@ func BenchmarkQuickOpen(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				matchPaths(paths, q)
+			}
+		})
+	}
+}
+
+func BenchmarkComposerFrame(b *testing.B) {
+	for _, files := range []int{0, 5} {
+		b.Run(fmt.Sprintf("files=%d", files), func(b *testing.B) {
+			w := New(platform.Bundle{}, "test", "")
+			defer w.Close()
+			w.dir.Set(b.TempDir())
+			w.draftKey = "bench"
+			for i := range files {
+				w.files.Set(append(w.files.Peek(), attachment{
+					Name: fmt.Sprintf("文件-%d.txt", i), MediaType: "text/plain",
+					Data: []byte(strings.Repeat("中文ab", 16<<10)),
+				}))
+			}
+			tt := ui.NewTester(w.View, 1140, 760)
+			defer tt.Close()
+			tt.Frame()
+			if err := tt.Focus("Message"); err != nil {
+				b.Fatal(err)
+			}
+			tt.Type("输入")
+			b.ReportAllocs()
+			for b.Loop() {
+				tt.Type("字")
+				tt.Key(0, ui.KeyBackspace)
+			}
+			if w.input.Peek() != "输入" {
+				b.Fatal("draft did not survive editing")
 			}
 		})
 	}

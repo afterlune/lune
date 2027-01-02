@@ -8,6 +8,24 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
+func TestDraftEstimatorMatchesWholeMessage(t *testing.T) {
+	for _, suffix := range []string{"", "abc", "text\n> 中文", "📎a", "笔记.txt\n内容", strings.Repeat("a", 128<<10)} {
+		for images := range 3 {
+			estimate := DraftEstimator(suffix, images)
+			for _, prompt := range []string{"", "1", "12", "123", "1234", "中\n", "中日한🙂", "a.。", ""} {
+				parts := []model.ContentPart{model.InputText{Text: prompt + suffix}}
+				for range images {
+					parts = append(parts, model.InputImage{})
+				}
+				want := EstimateInputItemTokens(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(parts...)})
+				if got := estimate(prompt); got != want {
+					t.Fatalf("prompt %q with %d suffix bytes and %d images: got %d, want %d", prompt, len(suffix), images, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestEstimateRawPortableItems(t *testing.T) {
 	for _, item := range []model.InputItem{
 		model.InputFunctionCall{CallID: "raw", Name: "write_file", Arguments: strings.Repeat("abc中", 1600)},

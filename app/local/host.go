@@ -13,7 +13,6 @@ import (
 	"github.com/afterlune/lune/app/internal/app"
 	"github.com/afterlune/lune/app/internal/filelock"
 	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/settings"
 )
@@ -37,14 +36,10 @@ type UnavailableWorkspaces = app.UnavailableWorkspaces
 // Open starts a host with the application's absolute sandbox and Engram helper paths.
 func Open(sandbox, engram string) (*Host, error) { return app.OpenLocal(sandbox, engram) }
 
-// EstimateMessage estimates just the draft, using the host's media accounting.
-// Actual request usage includes instructions, tools and retained context.
-func EstimateMessage(text string, images int) int64 {
-	parts := []model.ContentPart{model.InputText{Text: text}}
-	for range images {
-		parts = append(parts, model.InputImage{})
-	}
-	return modelruntime.EstimateInputItemTokens(model.InputMessage{Role: "user", Content: model.NewMessageContentParts(parts...)})
+// DraftEstimator estimates user text followed by fixed references and attachments.
+// Rebuild it when those change. It excludes tools, history and instructions.
+func DraftEstimator(suffix string, images int) func(string) int64 {
+	return modelruntime.DraftEstimator(suffix, images)
 }
 
 // TaskReceipt reads an exact local submission without submitting or recovering it.

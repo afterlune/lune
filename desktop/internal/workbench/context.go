@@ -173,9 +173,10 @@ func (w *Window) checkReferences(steer bool) {
 		})
 	}()
 }
-func (w *Window) estimateDraft() int64 {
+func (w *Window) draftEstimator() func(string) int64 {
 	var b strings.Builder
-	b.WriteString(composeText(w.input.Get(), w.refs.Get()))
+	refs := w.refs.Get()
+	b.WriteString(composeText("", refs))
 	images := 0
 	for _, f := range w.files.Get() {
 		b.WriteString(f.Name)
@@ -185,13 +186,22 @@ func (w *Window) estimateDraft() int64 {
 			b.Write(f.Data)
 		}
 	}
-	return local.EstimateMessage(b.String(), images)
+	estimate := local.DraftEstimator(b.String(), images)
+	if len(refs) == 0 {
+		return estimate
+	}
+	return func(prompt string) int64 {
+		if prompt != "" {
+			prompt += "\n\n"
+		}
+		return estimate(prompt)
+	}
 }
 func (w *Window) previewMessage() {
 	text := composeText(w.input.Peek(), w.refs.Peek())
 	files := w.files.Peek()
 	w.show(tr("Preview message"), 690, func() {
-		ui.Text(fmt.Sprintf(tr("Estimated input · %d tokens"), w.estimateDraft())).Style(muted)
+		ui.Text(fmt.Sprintf(tr("Estimated input · %d tokens"), w.draftEstimator()(w.input.Peek()))).Style(muted)
 		ui.ScrollView().Style(s.MaxHeight(345)).Children(func() { ui.Text(text).Selectable() })
 		w.attachmentRow(files, false)
 		ui.Button(tr("Close")).OnClick(w.dismiss)
@@ -220,7 +230,8 @@ func (w *Window) contextChips() {
 					}
 				})
 			})
-			ui.Button(func() string { return fmt.Sprintf("≈ %d tokens", w.estimateDraft()) }).Label(tr("Preview message")).Style(flat, muted, s.NoShrink(true)).OnClick(w.previewMessage)
+			estimate := ui.NewMemoFunc(w.draftEstimator, nil)
+			ui.Button(func() string { return fmt.Sprintf("≈ %d tokens", estimate.Get()(w.input.Get())) }).Label(tr("Preview message")).Style(flat, muted, s.NoShrink(true)).OnClick(w.previewMessage)
 		})
 	})
 }

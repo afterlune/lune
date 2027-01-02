@@ -48,6 +48,29 @@ type tokenEstimator struct {
 	asciiSize   int64
 }
 
+// DraftEstimator prices successive edits to the user text before a fixed
+// suffix. Only the first ASCII run can join the end of the editable text.
+// The returned function retains counts, never the reference or file bodies.
+func DraftEstimator(suffix string, images int) func(string) int64 {
+	leading := 0
+	for leading < len(suffix) && suffix[leading] <= unicode.MaxASCII {
+		leading++
+	}
+	var fixed tokenEstimator
+	fixed.add(suffix[leading:])
+	for range images {
+		fixed.addContentPart(model.InputImage{})
+	}
+	tail := fixed.value()
+	return func(prompt string) int64 {
+		var estimate tokenEstimator
+		estimate.add(string(model.RoleUser))
+		estimate.add(prompt)
+		estimate.asciiSize += int64(leading)
+		return estimate.value() + tail
+	}
+}
+
 func (estimate *tokenEstimator) add(text string) {
 	if estimate.reserveText {
 		estimate.tokens += int64(len(text))
