@@ -432,7 +432,7 @@ func TestStartupTimingWaitsForTypedInput(t *testing.T) {
 	tt.Frame()
 	tt.Type("符")
 	tt.Frame()
-	if !slices.Equal(events, []string{"first_frame", "workspace", "composer_ready", "input_frame"}) {
+	if !slices.Equal(events, []string{"view_start", "view_built", "first_frame", "workspace", "composer_ready", "input_changed", "input_frame"}) {
 		t.Fatal(events)
 	}
 	first := w.peer

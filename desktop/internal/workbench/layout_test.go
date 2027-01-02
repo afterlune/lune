@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/local"
 	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/egoist/mygo/ui"
@@ -25,6 +26,72 @@ func TestExplicitWorkspaceConnectsDuringFirstLayout(t *testing.T) {
 	defer tt.Close()
 	if initial != dir || w.link == nil {
 		t.Fatal("first layout mounted the home screen")
+	}
+}
+
+func TestInspectorMountsOnFirstUseAndSurvivesHide(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		w := New(platform.Bundle{}, "test", "")
+		defer w.Close()
+		w.dir.Set(t.TempDir())
+		if saved {
+			var dock dockLayout
+			dock.place("changes", 0, "")
+			w.studio.dock.Set(dock)
+		}
+		tt := ui.NewTester(w.View, 1140, 760)
+		defer tt.Close()
+		tt.Frame()
+		if w.studio.paneViews[0].Valid() {
+			t.Fatal("hidden tool pane mounted at startup")
+		}
+		w.activateTab("changes")
+		tt.Frame()
+		pane := w.studio.paneViews[0]
+		if !pane.Valid() {
+			t.Fatal("tool pane missing on first use")
+		}
+		w.panel.Set("")
+		tt.Frame()
+		w.panel.Set("changes")
+		tt.Frame()
+		if !pane.Valid() || w.studio.paneViews[0] != pane {
+			t.Fatal("hiding the pane destroyed the mounted controls")
+		}
+	}
+}
+
+func TestComposerEstimateTracksOnlyCurrentContext(t *testing.T) {
+	w := New(platform.Bundle{}, "test", "")
+	defer w.Close()
+	w.dir.Set(t.TempDir())
+	w.ready.Set(true)
+	tt := ui.NewTester(w.View, 1140, 760)
+	defer tt.Close()
+	tt.Frame()
+	field := w.composerInput
+	check := func(text string, images int) {
+		t.Helper()
+		tt.Frame()
+		want := fmt.Sprintf("≈ %d tokens", local.DraftEstimator("", images)(text))
+		if field != w.composerInput || !strings.Contains(strings.Join(tt.Texts(), "\n"), want) {
+			t.Fatalf("missing %q or replaced the composer", want)
+		}
+	}
+	w.refs.Set([]reference{{Title: "摘录", Text: "first\nsecond"}})
+	check("> 摘录\n> first\n> second", 0)
+	w.input.Set("中文")
+	check("中文\n\n> 摘录\n> first\n> second", 0)
+	w.files.Set([]attachment{{Name: "a.txt", MediaType: "text/plain", Data: []byte("内容")}})
+	check("中文\n\n> 摘录\n> first\n> seconda.txt内容", 0)
+	w.refs.Set(nil)
+	check("中文a.txt内容", 0)
+	w.files.Set([]attachment{{Name: "b.txt", MediaType: "text/plain", Data: []byte("updated text")}})
+	check("中文b.txtupdated text", 0)
+	w.files.Set(nil)
+	tt.Frame()
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), "≈ ") {
+		t.Fatal("retained estimate after context was removed")
 	}
 }
 
@@ -46,6 +113,7 @@ func TestConversationVirtualizesAndKeepsComposition(t *testing.T) {
 	if err := tt.Focus("Message"); err != nil {
 		t.Fatal(err)
 	}
+	field := w.composerInput
 	tt.Compose("pin", 3)
 	draft.text.Set("**说明**\n\n```go\nfunc main(){}\n```")
 	tt.Advance(time.Millisecond * 20)
@@ -54,7 +122,7 @@ func TestConversationVirtualizesAndKeepsComposition(t *testing.T) {
 	}
 	tt.Compose("", 0)
 	tt.Type("拼音输入")
-	if w.input.Peek() != "拼音输入" {
+	if w.input.Peek() != "拼音输入" || w.composerInput != field {
 		t.Errorf("lost input %q", w.input.Peek())
 	}
 	draft.text.Set("reply done")

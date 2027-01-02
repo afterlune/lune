@@ -44,6 +44,9 @@ func iconButton(name string, icon *ui.SVG, click func()) ui.Element {
 
 func (w *Window) View() {
 	if w.ui == nil {
+		if w.StartupTiming != nil {
+			w.StartupTiming("view_start")
+		}
 		w.ui = ui.Current()
 		w.ui.SetThemes(windowTheme(ui.LightTheme()), windowTheme(ui.DarkTheme()))
 		// Start connecting before the first layout. An explicit workspace
@@ -65,7 +68,16 @@ func (w *Window) View() {
 				ui.Show(func() bool { return !w.desktop.quick.Get() && (!w.sidebar.Get() || w.hideSidebar()) }, w.rail)
 				ui.Split(w.desktop.sidebarWidth, w.navigation, func() {
 					ui.Show(func() bool { return w.dir.Get() == "" && w.view.Get() == nil && w.panel.Get() == "" }, w.home, func() {
-						ui.Split(w.width, w.conversation, w.inspector).Second().Collapsed(func() bool { return w.desktop.quick.Get() || w.panel.Get() == "" }).
+						hidden := func() bool { return w.desktop.quick.Get() || w.panel.Get() == "" }
+						// Split builds both panes even when collapsed. Mount tools on
+						// first use, then let Split retain their scroll and IME state.
+						ui.Split(w.width, w.conversation, func() {
+							mounted := false
+							ui.Show(func() bool { return mounted || !hidden() }, func() {
+								mounted = true
+								w.inspector()
+							})
+						}).Second().Collapsed(hidden).
 							LimitsFunc(func(room float32) ui.SplitLimits {
 								return ui.SplitLimits{FirstMin: 400, SecondMin: 300, SecondMax: max(300, min(room-400, w.size.Get().Width*.70))}
 							}).Reset(648).Style(fill)
@@ -81,6 +93,7 @@ func (w *Window) View() {
 	}
 	w.desktop.mounted = true
 	if report := w.StartupTiming; report != nil {
+		report("view_built")
 		first, ready, typed, measured := true, false, false, false
 		ui.AfterFrame(func() {
 			if measured {
@@ -96,7 +109,10 @@ func (w *Window) View() {
 			if !ready {
 				if w.canSubmit() && w.draftKey != "" {
 					ready = true
-					w.firstInput = func() { typed = true }
+					w.firstInput = func() {
+						typed = true
+						report("input_changed")
+					}
 					report("composer_ready")
 				}
 			} else if typed {

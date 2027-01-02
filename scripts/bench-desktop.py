@@ -87,10 +87,11 @@ MILESTONES = {"main", "private_store", "local_host", "mygo_ready", "first_frame"
 # Earlier reference packages report only the original milestones.
 STAGES = {"private_start", "host_start", "storage_wait", "storage_ready",
           "prepared", "window_start", "window_created"}
+RENDER_STAGES = {"view_start", "view_built", "input_changed"}
 
 
 def read_timings(pipe, start_us, events):
-    known = MILESTONES | STAGES
+    known = MILESTONES | STAGES | RENDER_STAGES
     # Never retain application output or the content of a draft.
     with pipe:
         for line in pipe:
@@ -189,6 +190,8 @@ def trial(folder, home, fresh, instrumented):
             observed.update({event + "_ms": events[event] for event in sorted(events)})
             if STAGES.intersection(events):
                 observed.update(stage_durations(events))
+            if RENDER_STAGES.intersection(events):
+                observed.update(render_durations(events, posted))
         return {**observed, "ready_ms": round(ready, 1), "rss_mib": rss, "handles": handles,
                 "active_rss_mib": active, "active_handles": active_handles, "hidden_rss_mib": hidden,
                 "hidden_handles": hidden_handles, "processes": max(count, children, minimized),
@@ -197,6 +200,21 @@ def trial(folder, home, fresh, instrumented):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
+
+
+def render_durations(events, posted):
+    if not RENDER_STAGES <= events.keys():
+        raise RuntimeError("incomplete render stages")
+    # The first change is the composer's OnChange, not the OS keyboard event.
+    if not (events["view_start"] <= events["view_built"] <= events["first_frame"]
+            <= posted <= events["input_changed"] <= events["input_frame"]):
+        raise RuntimeError("out-of-order render stages")
+    return {
+        "view_build_ms": round(events["view_built"] - events["view_start"], 1),
+        "first_frame_after_build_ms": round(events["first_frame"] - events["view_built"], 1),
+        "post_to_change_ms": round(events["input_changed"] - posted, 1),
+        "change_to_frame_ms": round(events["input_frame"] - events["input_changed"], 1),
+    }
 
 
 def stage_durations(events):
