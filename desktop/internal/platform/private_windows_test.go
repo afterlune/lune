@@ -8,6 +8,65 @@ import (
 	"testing"
 )
 
+func TestEmptyPrivateStoreObservesAnotherWindow(t *testing.T) {
+	dir := t.TempDir()
+	a, err := OpenPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var value string
+	if rev, err := a.Get("draft", "one", &value); rev != 0 || err != nil {
+		t.Fatal("empty draft", rev, err)
+	}
+	if rows, err := Records[string](a, "editor"); len(rows) != 0 || err != nil {
+		t.Fatal("empty editors", err)
+	}
+	if err := a.ReadExisting(func(PrivateTx) error {
+		return errors.New("unexpected snapshot")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "desktop.db")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("empty profile initialized by reads", err)
+	}
+	b, err := OpenPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	rev, err := b.Put("draft", "one", 0, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.Get("draft", "one", &value); got != rev || err != nil || value != "first" {
+		t.Fatal("missed competing draft", err)
+	}
+	if _, err := a.Put("draft", "one", 0, "second"); !errors.Is(err, ErrStale) {
+		t.Fatal("overwrote competing draft", err)
+	}
+}
+
+func TestPrivateStoreFailsClosedOnLateOpenError(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := os.Mkdir(filepath.Join(dir, "desktop.db"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if _, err := store.Get("draft", "one", &value); err == nil {
+		t.Fatal("unreadable database treated as empty")
+	}
+	if _, err := store.Put("draft", "one", 0, "value"); err == nil {
+		t.Fatal("reported a successful write without secure storage")
+	}
+}
+
 func TestPrivateStoreReopenAndContention(t *testing.T) {
 	dir := t.TempDir()
 	a, err := OpenPrivate(dir)

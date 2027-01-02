@@ -43,7 +43,7 @@ func (s Store) read() (Catalog, revisions, error) {
 	if s.Private == nil {
 		return c, rev, platform.ErrVault
 	}
-	err := s.Private.Atomic(func(tx platform.PrivateTx) error {
+	err := s.Private.ReadExisting(func(tx platform.PrivateTx) error {
 		var err error
 		if rev.rules, err = tx.Get("automation", "catalog", &c); err != nil {
 			return err
