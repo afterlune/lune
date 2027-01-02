@@ -36,6 +36,15 @@ func TestMain(m *testing.M) {
 type loginReplay struct{ scenarioReplay }
 
 func (p *loginReplay) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	if req.Instructions == "max_output_tokens" || req.Instructions == "sensitive" {
+		partial := &model.ModelResponse{ID: "sensitive", Status: "incomplete", IncompleteDetails: &model.IncompleteDetails{Reason: req.Instructions}, Usage: model.ResponseUsage{InputTokens: 90, OutputTokens: 10, TotalTokens: 100}}
+		if emit != nil {
+			if err := emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: partial, Delta: "sensitive"}); err != nil {
+				return nil, err
+			}
+		}
+		return partial, &model.RequestError{Category: model.ErrorProtocol, Code: "chatgpt_response_incomplete"}
+	}
 	if req.Instructions == "reject" {
 		rejected := &model.ModelResponse{Status: "failed", ID: "sensitive", Error: &model.ResponseError{Message: "sensitive"}, PromptCacheTurnState: "sensitive", ProviderContext: &model.ProviderContext{Protocol: "sensitive", Payload: json.RawMessage("null")}, Usage: model.ResponseUsage{InputTokens: 100, TotalTokens: 100}}
 		if emit != nil {
@@ -75,6 +84,9 @@ func (p *loginReplay) StreamResponse(ctx context.Context, req model.ModelRequest
 			return nil, errors.New("missing instruction")
 		}
 	}
+	if req.Instructions != "" {
+		return nil, errors.New("unexpected benchmark system instructions")
+	}
 	reply, err := p.CreateResponse(ctx, req, profile)
 	if err == nil {
 		reply.Usage = model.ResponseUsage{InputTokens: 100, OutputTokens: 10, TotalTokens: 110, InputTokensDetails: model.TokenInputDetails{CacheReported: true}}
@@ -87,7 +99,7 @@ func TestLoginProviderFraming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"stream", "reject", "disconnect"} {
+	for _, mode := range []string{"stream", "reject", "disconnect", "max_output_tokens", "sensitive"} {
 		t.Run(mode, func(t *testing.T) {
 			p, err := startLogin(t.Context(), exe)
 			if err != nil {
@@ -108,7 +120,7 @@ func TestLoginProviderFraming(t *testing.T) {
 			m := model.ModelProfile{Model: "fixture"}
 			result, err := p.StreamResponse(t.Context(), req, m, func(e model.ModelStreamEvent) error {
 				events++
-				if mode == "reject" {
+				if mode != "stream" {
 					if e.Type != model.ModelStreamFailed || e.Error != nil || e.Response != nil || e.Delta != "" {
 						t.Error("forwarded provider failure payload")
 					}
@@ -134,6 +146,19 @@ func TestLoginProviderFraming(t *testing.T) {
 			var failure *model.RequestError
 			if mode == "reject" && (!errors.As(err, &failure) || failure.Category != model.ErrorAuthentication || failure.StatusCode != 401 || failure.Code != "") {
 				t.Fatal("lost failure category")
+			}
+			if mode == "max_output_tokens" || mode == "sensitive" {
+				trace := &trialTrace{live: true}
+				_, _ = trace.observeResponse(result, err)
+				want := "incomplete_response"
+				if mode == "max_output_tokens" {
+					want = mode
+				}
+				raw, _ := json.Marshal(result)
+				if events != 1 || result == nil || result.Usage.TotalTokens != 100 || result.Complete() || bytes.Contains(raw, []byte("sensitive")) ||
+					trace.blocked == nil || trace.blocked.Category != model.ErrorProtocol || trace.blocked.Code != want {
+					t.Fatal("incomplete response lost usage, exposed metadata or got the wrong classification")
+				}
 			}
 			if _, err := p.CreateResponse(t.Context(), req, m); err == nil || !p.broken {
 				t.Fatal("reused a failed exchange")

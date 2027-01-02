@@ -94,7 +94,7 @@ func serveLoginProvider(in io.Reader, out io.Writer, info loginInfo, provider mo
 		var emit func(model.ModelStreamEvent) error
 		if wire.Stream {
 			emit = func(e model.ModelStreamEvent) error {
-				if e.Type == model.ModelStreamFailed || e.Response != nil && e.Response.Error != nil {
+				if e.Type == model.ModelStreamFailed || e.Response != nil && (e.Response.Error != nil || e.Response.Status == "incomplete") {
 					e = model.ModelStreamEvent{Type: model.ModelStreamFailed}
 				}
 				e.Raw = nil
@@ -105,7 +105,7 @@ func serveLoginProvider(in io.Reader, out io.Writer, info loginInfo, provider mo
 		result, err := provider.StreamResponse(ctx, wire.Request, profile, emit)
 		cancel()
 		frame := loginFrame{Result: result, Prefix: cachewire.FromContext(ctx)}
-		if err != nil || result != nil && result.Error != nil {
+		if err != nil || result != nil && (result.Error != nil || result.Status == "incomplete") {
 			// A failed response may echo request details. Preserve usage for
 			// settlement without forwarding any error body or continuation.
 			if result != nil {
@@ -115,6 +115,13 @@ func serveLoginProvider(in io.Reader, out io.Writer, info loginInfo, provider mo
 			var requestErr *model.RequestError
 			if errors.As(err, &requestErr) && requestErr.Category != "" {
 				frame.Failure, frame.HTTPStatus = requestErr.Category, requestErr.StatusCode
+			}
+			if result != nil && result.Status == "incomplete" && result.Error == nil && (err == nil || frame.Failure == model.ErrorProtocol) {
+				frame.Failure = model.ErrorProtocol
+				frame.Result.Status = "incomplete"
+				if result.IncompleteDetails != nil && result.IncompleteDetails.Reason == "max_output_tokens" {
+					frame.Result.IncompleteDetails = &model.IncompleteDetails{Reason: "max_output_tokens"}
+				}
 			}
 		} else if result != nil {
 			frame.TurnState = result.PromptCacheTurnState

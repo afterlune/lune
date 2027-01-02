@@ -43,6 +43,7 @@ type replayRow struct {
 	ReuseEstimate          *float64 `json:"reuseEstimate"`
 	Tools                  *int     `json:"tools"`
 	RepeatedReads          *int     `json:"repeatedReads"`
+	ChangedReads           *int     `json:"changedReads"`
 	ToolBytes              *int     `json:"toolBytes"`
 	records                []core.UsageRecord
 }
@@ -169,7 +170,8 @@ func replayRows(s core.Session, records []core.UsageRecord) ([]*replayRow, error
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
+	reads := make(readHistory)
+	calls := map[string]model.InputFunctionCall{}
 	for _, entry := range entries {
 		r := owners[entry.ExecutionID]
 		if r == nil {
@@ -178,6 +180,7 @@ func replayRows(s core.Session, records []core.UsageRecord) ([]*replayRow, error
 		if r.Tools == nil {
 			r.Tools = new(int)
 			r.RepeatedReads = new(int)
+			r.ChangedReads = new(int)
 			r.ToolBytes = new(int)
 		}
 		item, err := model.DecodeInputItem(entry.Item)
@@ -188,16 +191,20 @@ func replayRows(s core.Session, records []core.UsageRecord) ([]*replayRow, error
 		case model.InputFunctionCall:
 			*r.Tools++
 			if v.Name == "read_file" {
-				var args map[string]any
-				if json.Unmarshal([]byte(v.Arguments), &args) == nil {
-					k := fingerprint(args)
-					if seen[k] {
-						*r.RepeatedReads++
-					}
-					seen[k] = true
-				}
+				calls[entry.ID] = v
 			}
 		case model.InputFunctionCallOutput:
+			if call, ok := calls[entry.CallEntryID]; ok {
+				delete(calls, entry.CallEntryID)
+				v.Outcome = entry.Outcome
+				_, repeated, changed := reads.observe(call, v)
+				if repeated {
+					*r.RepeatedReads++
+				}
+				if changed {
+					*r.ChangedReads++
+				}
+			}
 			if v.Output.Text != nil {
 				*r.ToolBytes += len(*v.Output.Text)
 			}

@@ -18,6 +18,7 @@ import (
 // The diagnostic report records what was observable, never prompt text,
 // reasoning, file contents, command lines or account identifiers.
 type turnEvidence struct {
+	ReminderSkipped      bool                 `json:"verificationSkippedBudget,omitempty"`
 	VerificationPrompted bool                 `json:"verificationPrompted,omitempty"`
 	VerificationGap      string               `json:"verificationGap,omitempty"`
 	InitialFailure       bool                 `json:"initialFailure,omitempty"`
@@ -42,6 +43,7 @@ type turnEvidence struct {
 	SuccessfulRetries    int                  `json:"successfulRetries"`
 	Reads                int                  `json:"readCalls"`
 	RepeatedReads        int                  `json:"repeatedReads"`
+	ChangedReads         int                  `json:"changedReads"`
 	AuditReads           int                  `json:"latestAuditReads"`
 	EvidenceReturned     bool                 `json:"newFeeReturnedByTool"`
 	Commands             int                  `json:"commands"`
@@ -67,14 +69,14 @@ type trialTrace struct {
 	blocked          *model.RequestError
 	turn             *turnEvidence
 	instruction      string
-	reads            map[string]bool
+	reads            readHistory
 	prefixes         map[string]cachewire.Prefix
 }
 
 func (t *trialTrace) begin(turn *turnEvidence, instruction string) {
 	t.turn, t.instruction = turn, instruction
 	if t.reads == nil {
-		t.reads = make(map[string]bool)
+		t.reads = make(readHistory)
 	}
 }
 
@@ -142,6 +144,33 @@ func (t *trialTrace) recordInput(ctx context.Context, req model.ModelRequest) {
 	d.NewSeen = d.NewSeen || newFee
 }
 
+// Compare only the returned text of successful reads of the same range.
+// A match says nothing about other ranges or whether a new read is required
+// for an edit. The digests are local diagnostics, never a tool result cache.
+type readHistory map[string]string
+
+func (h readHistory) observe(call model.InputFunctionCall, out model.InputFunctionCallOutput) (path string, repeated, changed bool) {
+	var args struct {
+		Path  string
+		Start int `json:"start_line"`
+		Limit int
+	}
+	if call.Name != "read_file" || json.Unmarshal([]byte(call.Arguments), &args) != nil || args.Path == "" {
+		return "", false, false
+	}
+	args.Path = filepath.Clean(args.Path)
+	if !completedRead(out) || out.Output.Text == nil || len(out.Output.Parts) != 0 {
+		return args.Path, false, false
+	}
+	if args.Start == 0 {
+		args.Start = 1
+	}
+	key, digest := fingerprint(args), fingerprint(*out.Output.Text)
+	previous, seen := h[key]
+	h[key] = digest
+	return args.Path, seen && previous == digest, seen && previous != digest
+}
+
 // Only newly committed output pairs from this execution count as rereads.
 // Imported history can contain the same provider call ID many times.
 func (t *trialTrace) observeTranscript(saved core.Session, execution string) error {
@@ -172,33 +201,24 @@ func (t *trialTrace) observeTranscript(saved core.Session, execution string) err
 					t.observeOverview(*v.Output.Text)
 				}
 			}
-			if v.Output.Text != nil && strings.Contains(*v.Output.Text, revisedFee) {
+			v.Outcome = entry.Outcome
+			if completedRead(v) && v.Output.Text != nil && strings.Contains(*v.Output.Text, revisedFee) {
 				t.turn.EvidenceReturned = true
 			}
-			if call.Name != "read_file" {
-				continue
-			}
-			var args struct {
-				Path  string
-				Start int `json:"start_line"`
-				Limit int
-			}
-			if json.Unmarshal([]byte(call.Arguments), &args) != nil || args.Path == "" {
+			path, repeated, changed := t.reads.observe(call, v)
+			if path == "" {
 				continue
 			}
 			t.turn.Reads++
-			args.Path = filepath.Clean(args.Path)
-			if filepath.Base(args.Path) == "audit-2.log" {
+			if filepath.Base(path) == "audit-2.log" {
 				t.turn.AuditReads++
 			}
-			if args.Start == 0 {
-				args.Start = 1
-			}
-			key := fingerprint(args)
-			if t.reads[key] {
+			if repeated {
 				t.turn.RepeatedReads++
 			}
-			t.reads[key] = true
+			if changed {
+				t.turn.ChangedReads++
+			}
 		}
 	}
 	return nil
@@ -243,6 +263,12 @@ func (t *trialTrace) observeResponse(r *model.ModelResponse, err error) (*model.
 		var failure *model.RequestError
 		if errors.As(err, &failure) {
 			t.blocked.Category, t.blocked.StatusCode = failure.Category, failure.StatusCode
+		}
+		if t.blocked.Category == model.ErrorProtocol && r != nil && r.Status == "incomplete" {
+			t.blocked.Code = "incomplete_response"
+			if r.IncompleteDetails != nil && r.IncompleteDetails.Reason == "max_output_tokens" {
+				t.blocked.Code = "max_output_tokens"
+			}
 		}
 		return r, err
 	}
@@ -384,13 +410,13 @@ func diagnosePair(a, b benchmarkReport, out io.Writer) error {
 				}
 				total, uncached := turnCosts(c.Attempts, d.Turn)
 				fmt.Fprintf(out, "  turn %d | %s | hidden=%s | verified=%t | reopened=%t | tokens=%s | uncached=%s | %d ms\n", d.Turn, d.Status, hiddenVerdict(c.Checks, d.Turn), d.Verified, d.Reopened, total, uncached, d.Millis)
-				if d.VerificationPrompted || d.VerificationGap != "" {
-					fmt.Fprintf(out, "    verification reminder=%t | remaining gap=%q\n", d.VerificationPrompted, d.VerificationGap)
+				if d.VerificationPrompted || d.ReminderSkipped || d.VerificationGap != "" {
+					fmt.Fprintf(out, "    verification reminder=%t | skipped for budget=%t | remaining gap=%q\n", d.VerificationPrompted, d.ReminderSkipped, d.VerificationGap)
 				}
 				if k := 2*d.Turn - 1; k < len(c.Checks) && c.Checks[k].MismatchLine > 0 {
 					fmt.Fprintf(out, "    first mismatching output line=%d\n", c.Checks[k].MismatchLine)
 				}
-				fmt.Fprintf(out, "    instruction %d/%d | old/new at start=%t/%t | audit reads %d | evidence returned=%t | repeated reads %d | successful retries %d/%d | commands %d\n", d.WithInstruction, d.Main, d.OldAtStart, d.NewAtStart, d.AuditReads, d.EvidenceReturned, d.RepeatedReads, d.SuccessfulRetries, d.ToolRetries, d.Commands)
+				fmt.Fprintf(out, "    instruction %d/%d | old/new at start=%t/%t | audit reads %d | evidence returned=%t | repeated reads %d | changed reads %d | successful retries %d/%d | commands %d\n", d.WithInstruction, d.Main, d.OldAtStart, d.NewAtStart, d.AuditReads, d.EvidenceReturned, d.RepeatedReads, d.ChangedReads, d.SuccessfulRetries, d.ToolRetries, d.Commands)
 				for _, compaction := range d.Compactions {
 					fmt.Fprintf(out, "    %s | %d -> %d context tokens\n", compaction.Strategy, compaction.Before, compaction.After)
 				}

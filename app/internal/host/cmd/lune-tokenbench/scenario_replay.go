@@ -133,8 +133,16 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 					text = *v.Content.Text
 				}
 			}
-			for _, line := range strings.Split(text, "\n") {
-				if strings.HasPrefix(line, "RELEASE CONTRACT ") {
+			for line := range strings.SplitSeq(text, "\n") {
+				// A recovered read carries a line number. Apply the same
+				// source check as the next turn before retaining its text.
+				line = strings.TrimPrefix(line, numberedAudit(""))
+				rest, ok := strings.CutPrefix(line, "RELEASE CONTRACT ")
+				if !ok || slices.Contains(contracts, line) {
+					continue
+				}
+				id, _, ok := strings.Cut(rest, ": ")
+				if ok && hasAudit(req.Input.Items, "audit-"+id+".log", line) {
 					contracts = append(contracts, line)
 				}
 			}
