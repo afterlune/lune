@@ -1,17 +1,17 @@
+//go:build linux
+
 package platform
 
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRetainAppImage(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("AppImage mounts are Linux only")
-	}
 	src, root := t.TempDir(), t.TempDir()
 	write := func(dir, name, text string) {
 		t.Helper()
@@ -62,5 +62,55 @@ func TestRetainAppImage(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(next, name)); err != nil || string(data) != name {
 			t.Fatal("missing runtime file", name)
 		}
+	}
+}
+
+func TestAppImageRetiresOnlyIdleVerifiedVersions(t *testing.T) {
+	src, root := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range imageFiles {
+		if err := os.WriteFile(filepath.Join(src, file.name), []byte(file.name), file.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(version string) (string, int) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, "lune-desktop"), []byte(version), 0700); err != nil {
+			t.Fatal(err)
+		}
+		dir, fd, err := acquireAppImage(src, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir, fd
+	}
+	a, fd1 := start("one")
+	_, fd2 := start("one")
+	b, fd3 := start("two")
+	if !contains(filepath.Join(a, "bin"), "") {
+		t.Fatal("active version retired")
+	}
+	unix.Close(fd1)
+	unix.Close(fd3)
+	if err := os.WriteFile(filepath.Join(b, "unknown"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, fd4 := start("three")
+	unix.Close(fd4)
+	if !contains(filepath.Join(a, "bin"), "") {
+		t.Fatal("second lease ignored")
+	}
+	unix.Close(fd2)
+	_, fd5 := start("four")
+	defer unix.Close(fd5)
+	for _, dir := range []string{a, c} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal("idle cache retained", err)
+		}
+	}
+	if !contains(filepath.Join(b, "bin"), "") {
+		t.Fatal("unrecognized directory modified")
 	}
 }
