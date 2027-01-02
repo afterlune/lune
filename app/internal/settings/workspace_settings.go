@@ -124,10 +124,14 @@ func workspaceConfigKey(workspace string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace path: %w", err)
 	}
+	return canonicalConfigKey(absolute), nil
+}
+
+func canonicalConfigKey(absolute string) string {
 	if runtime.GOOS == "windows" {
-		absolute = strings.ToLower(absolute)
+		return strings.ToLower(absolute)
 	}
-	return absolute, nil
+	return absolute
 }
 
 // workspaceAuthorizationKey binds per-workspace permissions and toolchain grants

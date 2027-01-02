@@ -52,6 +52,8 @@ func (s *Store) SaveTUITheme(mode string) error {
 	}
 }
 
+const upsertRecentWorkspace = `INSERT INTO recent_workspaces(path, last_used) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET last_used = excluded.last_used`
+
 func (s *Store) TouchWorkspace(path string) error {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -61,7 +63,7 @@ func (s *Store) TouchWorkspace(path string) error {
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("workspace directory is unavailable: %s", absolute)
 	}
-	if _, err := s.db.Exec(`INSERT INTO recent_workspaces(path, last_used) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET last_used = excluded.last_used`, absolute, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err := s.db.Exec(upsertRecentWorkspace, absolute, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("save recent workspace: %w", err)
 	}
 	return nil

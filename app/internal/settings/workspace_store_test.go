@@ -8,6 +8,52 @@ import (
 	"time"
 )
 
+func TestWorkspaceOpenCommitsLocalHistoryTogether(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	dir := t.TempDir()
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_connection BEFORE INSERT ON web_connections
+		BEGIN SELECT RAISE(ABORT, 'fixture'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureWorkspace(dir, true); err == nil {
+		t.Fatal("history write failure was ignored")
+	}
+	var n int
+	if err := store.db.QueryRow(`SELECT (SELECT count(*) FROM workspaces) + (SELECT count(*) FROM recent_workspaces)`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("partial workspace registration", n, err)
+	}
+	if _, err := store.db.Exec("DROP TRIGGER reject_connection"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.EnsureWorkspace(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := workspaceConfigKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRow(`SELECT count(*) FROM web_connections WHERE mode='local' AND address=? AND name=?
+		AND EXISTS (SELECT 1 FROM recent_workspaces WHERE path=?)`, key, filepath.Base(rec.Path), rec.Path).Scan(&n); err != nil || n != 1 {
+		t.Fatal("missing local history", n, err)
+	}
+	if _, err := store.db.Exec(`UPDATE web_connections SET session='saved' WHERE mode='local' AND address=?`, key); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.EnsureWorkspace(dir, false)
+	if err != nil || restored.ID != rec.ID || restored.LastOpenedAt != rec.LastOpenedAt || restored.UpdatedAt != rec.UpdatedAt {
+		t.Fatal("restore changed the workspace record", err)
+	}
+	var saved string
+	if err := store.db.QueryRow(`SELECT session FROM web_connections WHERE mode='local' AND address=?`, key).Scan(&saved); err != nil || saved != "saved" {
+		t.Fatal("restore lost the saved session", err)
+	}
+}
+
 func TestSyncWorkspaceSessionsFromSerializesAcrossStores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.db")
 	firstStore, err := Open(path)
@@ -240,8 +286,16 @@ func TestWorkspaceMigrationDoesNotRepopulateAfterUserClearsList(t *testing.T) {
 	if _, err := store.EnsureWorkspace(workspace, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO web_connections(mode, address, name, touched, session) VALUES('local', ?, 'legacy', 1000, 'old')`, workspace); err != nil {
+	key, err := workspaceConfigKey(workspace)
+	if err != nil {
 		t.Fatal(err)
+	}
+	result, err := store.db.Exec(`UPDATE web_connections SET name='legacy', touched=1000, session='old' WHERE mode='local' AND address=?`, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		t.Fatalf("expected one legacy connection, updated %d: %v", count, err)
 	}
 	if _, err := store.db.Exec(`DELETE FROM workspaces`); err != nil {
 		t.Fatal(err)

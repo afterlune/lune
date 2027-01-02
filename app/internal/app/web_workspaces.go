@@ -369,8 +369,6 @@ func (s *workspaceHost) openLockedWithProject(path string, touch bool, override 
 	if err := client.RestorePendingWork(context.Background()); err != nil {
 		coreCfg.Logger.Warn("cannot restore pending work", "error", err)
 	}
-	_ = s.store.TouchWorkspace(canonical)
-	_ = s.store.SaveWebConnection("local", canonical, filepath.Base(canonical), nil, false)
 	return ws, entry, nil
 }
 

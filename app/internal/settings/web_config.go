@@ -1175,6 +1175,11 @@ func (s *Store) WebConnections() ([]WebConnection, error) {
 	return items, rows.Err()
 }
 
+const upsertWebConnection = `
+		INSERT INTO web_connections(mode, address, name, touched) VALUES (?, ?, ?, ?)
+		ON CONFLICT(mode, address) DO UPDATE SET name = excluded.name, touched = excluded.touched
+	`
+
 func (s *Store) SaveWebConnection(mode, address, name string, token *string, rememberToken bool) error {
 	if mode != "local" && mode != "remote" {
 		return errors.New("invalid connection mode")
@@ -1216,10 +1221,7 @@ func (s *Store) SaveWebConnection(mode, address, name string, token *string, rem
 		}
 	}
 	now := time.Now().UTC().UnixMilli()
-	if _, err := tx.Exec(`
-		INSERT INTO web_connections(mode, address, name, touched) VALUES (?, ?, ?, ?)
-		ON CONFLICT(mode, address) DO UPDATE SET name = excluded.name, touched = excluded.touched
-	`, mode, normalizedAddr, displayName, now); err != nil {
+	if _, err := tx.Exec(upsertWebConnection, mode, normalizedAddr, displayName, now); err != nil {
 		return err
 	}
 	if mode == "remote" && token != nil {

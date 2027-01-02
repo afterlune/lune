@@ -99,78 +99,46 @@ func scanWorkspaceSessionRecord(scanner interface{ Scan(...any) error }) (Worksp
 	return rec, nil
 }
 
-// EnsureWorkspace returns a persistent workspace record with a stable ID.
-// When touch is true, last_opened_at and updated_at are bumped to now;
-// when touch is false, existing timestamps are preserved (for startup restore).
+// EnsureWorkspace records the open workspace and both local history entries
+// in one transaction. Restoring a workspace preserves its selection order.
 func (s *Store) EnsureWorkspace(path string, touch bool) (WorkspaceRecord, error) {
 	canonical, err := canonicalWorkspacePath(path, true)
 	if err != nil {
 		return WorkspaceRecord{}, err
 	}
-	now := time.Now().UTC().UnixMilli()
+	now := time.Now().UTC()
 	name := filepath.Base(canonical)
 	if name == "" || name == string(filepath.Separator) {
 		name = canonical
 	}
-
 	tx, err := s.db.Begin()
 	if err != nil {
 		return WorkspaceRecord{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	existing, err := scanWorkspaceRecord(tx.QueryRow(`
-		SELECT id, path, name, is_open, last_session_id, created_at, updated_at, last_opened_at
-		FROM workspaces WHERE path = ?
-	`, canonical))
-	if errors.Is(err, sql.ErrNoRows) {
-		rec := WorkspaceRecord{
-			ID:           rand.Text(),
-			Path:         canonical,
-			Name:         name,
-			IsOpen:       true,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-			LastOpenedAt: now,
-		}
-		if _, err := tx.Exec(`
-			INSERT INTO workspaces(id, path, name, is_open, last_session_id, created_at, updated_at, last_opened_at)
-			VALUES (?, ?, ?, 1, '', ?, ?, ?)
-		`, rec.ID, rec.Path, rec.Name, rec.CreatedAt, rec.UpdatedAt, rec.LastOpenedAt); err != nil {
-			return WorkspaceRecord{}, fmt.Errorf("create workspace record: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return WorkspaceRecord{}, err
-		}
-		return rec, nil
-	}
+	defer tx.Rollback()
+	rec, err := scanWorkspaceRecord(tx.QueryRow(`
+  INSERT INTO workspaces(id,path,name,is_open,created_at,updated_at,last_opened_at)
+  VALUES (?1,?2,?3,1,?4,?4,?4)
+  ON CONFLICT(path) DO UPDATE SET
+    is_open=1,
+    name=CASE WHEN ?5 OR NOT is_open THEN excluded.name ELSE name END,
+    updated_at=CASE WHEN ?5 THEN excluded.updated_at ELSE updated_at END,
+    last_opened_at=CASE WHEN ?5 THEN excluded.last_opened_at ELSE last_opened_at END
+  RETURNING id,path,name,is_open,last_session_id,created_at,updated_at,last_opened_at
+ `, rand.Text(), canonical, name, now.UnixMilli(), touch))
 	if err != nil {
-		return WorkspaceRecord{}, fmt.Errorf("read workspace record: %w", err)
+		return WorkspaceRecord{}, fmt.Errorf("record workspace: %w", err)
 	}
-
-	if touch {
-		existing.IsOpen = true
-		existing.Name = name
-		existing.UpdatedAt = now
-		existing.LastOpenedAt = now
-		if _, err := tx.Exec(`
-			UPDATE workspaces
-			SET is_open = 1, name = ?, updated_at = ?, last_opened_at = ?
-			WHERE id = ?
-		`, existing.Name, existing.UpdatedAt, existing.LastOpenedAt, existing.ID); err != nil {
-			return WorkspaceRecord{}, fmt.Errorf("update workspace record: %w", err)
-		}
-	} else if !existing.IsOpen {
-		existing.IsOpen = true
-		existing.Name = name
-		if _, err := tx.Exec(`UPDATE workspaces SET is_open = 1, name = ? WHERE id = ?`, existing.Name, existing.ID); err != nil {
-			return WorkspaceRecord{}, fmt.Errorf("reopen workspace record: %w", err)
-		}
+	if _, err = tx.Exec(upsertRecentWorkspace, canonical, now.Format(time.RFC3339Nano)); err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("save recent workspace: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err = tx.Exec(upsertWebConnection, "local", canonicalConfigKey(canonical), filepath.Base(canonical), now.UnixMilli()); err != nil {
+		return WorkspaceRecord{}, fmt.Errorf("save local connection: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
 		return WorkspaceRecord{}, err
 	}
-	return existing, nil
+	return rec, nil
 }
 
 // WorkspaceByID looks up a workspace by its persistent ID.
