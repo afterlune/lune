@@ -5,11 +5,15 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/afterlune/lune/app/local"
+	"github.com/afterlune/lune/desktop/internal/client"
 	"github.com/afterlune/lune/desktop/internal/platform"
 	"github.com/afterlune/lune/desktop/internal/workbench"
 	"github.com/egoist/mygo"
@@ -20,6 +24,11 @@ import (
 func main() {
 	workspace := flag.String("workspace", "", "open a local workspace")
 	flag.Parse()
+	var report func(string)
+	if os.Getenv("LUNE_DESKTOP_TIMINGS") == "1" {
+		report = func(event string) { fmt.Fprintf(os.Stdout, "lune-startup %s %d\n", event, time.Now().UnixMicro()) }
+		report("main")
+	}
 	if err := platform.StartAppImage(); err != nil {
 		log.Fatal(err)
 	}
@@ -40,8 +49,22 @@ func main() {
 	var opening sync.WaitGroup
 	var private *platform.PrivateStore
 	var hostErr error
-	opening.Go(func() { private, _ = platform.OpenPrivate(platform.Directory()) })
-	opening.Go(func() { bundle.Core, hostErr = local.Open(bundle.Sandbox, bundle.Engram) })
+	var initial func(context.Context, string) (*client.Client, error)
+	opening.Go(func() {
+		private, _ = platform.OpenPrivate(platform.Directory())
+		if report != nil {
+			report("private_store")
+		}
+	})
+	opening.Go(func() {
+		bundle.Core, hostErr = local.Open(bundle.Sandbox, bundle.Engram)
+		if report != nil {
+			report("local_host")
+		}
+		if hostErr == nil && dir != "" {
+			initial = client.StartLocal(bundle.Core, dir)
+		}
+	})
 	mygo.App.SetName("Lune")
 	if dir := platform.Directory(); dir != "" {
 		mygo.App.SetPath(mygo.PathUserData, dir)
@@ -49,6 +72,9 @@ func main() {
 	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
 	mygo.App.WhenReady(func() {
+		if report != nil {
+			report("mygo_ready")
+		}
 		version := mygo.App.Version()
 		if version == "" {
 			version = "dev"
@@ -62,6 +88,9 @@ func main() {
 			}
 			app := workbench.New(bundle, version, dir)
 			app.Prepare(private)
+			app.StartupTiming = report
+			app.StartupDial = initial
+			initial = nil
 			private = nil // the window owns it now
 			return app
 		})

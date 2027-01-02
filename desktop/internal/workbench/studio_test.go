@@ -143,6 +143,9 @@ func TestWorkspaceRetainsLiveTerminal(t *testing.T) {
 	if w.activeShell.Peek() != shell || w.studio.dock.Peek().Panes[1].Active != "terminal" || w.input.Peek() != "draft A" {
 		t.Fatal("workspace state did not survive")
 	}
+	if parked := w.tools(); len(parked.shells) != 0 || parked.active != nil || parked.split != (terminalPair{}) {
+		t.Fatal("restored terminal still retained by parked workspace")
+	}
 	w.open(other)
 	waitUI(t, w, tt, w.canSubmit)
 	w.releaseTools(svc.Workspace)
@@ -374,4 +377,66 @@ func TestPanelKeyboardNavigation(t *testing.T) {
 	if !slices.Equal(w.studio.dock.Peek().Panes[0].Tabs, []string{"changes", "files"}) {
 		t.Fatal("lost or duplicated moved panel")
 	}
+}
+
+func TestLeavingWorkspaceReleasesTransientSessionState(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w, tt := testerWindow(t, svc)
+	waitUI(t, w, tt, w.canSubmit)
+	w.input.Set("unsent")
+	w.byCall = map[string]*message{"row": {key: "tool"}}
+	w.stream = &answer{}
+	w.subscription = &client.Subscription{}
+	w.task.afterJoin = func() { t.Fatal("orphaned callback") }
+	key := w.draftKey
+	link := w.link
+	w.disclosureState("tool")
+	w.leave()
+	w.reading.saved[key] = position{key: "row"}
+	w.reading.saved["another"] = position{key: "other"}
+	w.releaseTools(svc.Workspace)
+	if len(w.studio.folds) != 0 || len(w.reading.saved) != 1 || w.reading.saved["another"].key != "other" {
+		t.Fatal("workspace view state was not released by scope")
+	}
+	if link.Err() == nil || w.stream != nil || w.byCall != nil || w.subscription != nil || w.task.afterJoin != nil {
+		t.Fatal("session state retained after leaving")
+	}
+	if w.drafts[key].text != "unsent" {
+		t.Fatal("draft lost on leave")
+	}
+}
+
+func TestStartupTimingWaitsForTypedInput(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	w := New(platform.Bundle{Core: svc.Core}, "test", svc.Workspace)
+	var events []string
+	w.StartupTiming = func(event string) { events = append(events, event) }
+	w.StartupDial = client.StartLocal(svc.Core, svc.Workspace)
+	tt := ui.NewTester(w.View, 1240, 840)
+	defer tt.Close()
+	defer w.Close()
+	waitUI(t, w, tt, func() bool { return slices.Contains(events, "composer_ready") })
+	if w.StartupDial != nil || !slices.Contains(events, "workspace") {
+		t.Fatal(events)
+	}
+	w.input.Set("restored from disk")
+	tt.Frame()
+	if slices.Contains(events, "input_frame") {
+		t.Fatal("automatic restoration counted as input")
+	}
+	if err := tt.Focus("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("字")
+	tt.Frame()
+	tt.Type("符")
+	tt.Frame()
+	if !slices.Equal(events, []string{"first_frame", "workspace", "composer_ready", "input_frame"}) {
+		t.Fatal(events)
+	}
+	first := w.peer
+	first.Close()
+	waitUI(t, w, tt, func() bool {
+		return w.ready.Peek() && w.peer != nil && w.peer != first && w.peer.Local() != nil && w.link.Err() == nil
+	})
 }

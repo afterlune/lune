@@ -255,6 +255,10 @@ func (w *Window) slashList() {
 	})
 }
 func (w *Window) inputChanged() {
+	if w.firstInput != nil {
+		w.firstInput()
+		w.firstInput = nil
+	}
 	text := w.input.Peek()
 	if strings.HasPrefix(text, "/") && !strings.ContainsAny(text, " \n\t") {
 		w.suggestIndex.Set(0)

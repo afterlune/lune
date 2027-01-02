@@ -4,6 +4,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -137,6 +138,9 @@ func (w *Window) restoreTools() {
 	w.shells.Set(t.shells)
 	w.activeShell.Set(t.active)
 	w.termCount = t.count
+	// Transfer ownership back to the visible workspace. A closed tab
+	// must not stay alive through a second copy of the previous split.
+	t.shells, t.active, t.split = nil, nil, terminalPair{}
 	d := w.studio.Layouts[id]
 	if d.Ratio < 10 || d.Ratio > 90 {
 		d.Ratio = 50
@@ -158,6 +162,11 @@ func (w *Window) releaseTools(id string) {
 		return
 	}
 	delete(w.studio.spaces, id)
+	if t.scope != "" {
+		prefix := t.scope + "\x00"
+		maps.DeleteFunc(w.reading.saved, func(key string, _ position) bool { return strings.HasPrefix(key, prefix) })
+		maps.DeleteFunc(w.studio.folds, func(key string, _ *ui.Signal[bool]) bool { return strings.HasPrefix(key, prefix) })
+	}
 	for _, win := range t.floating {
 		win.Destroy()
 	}

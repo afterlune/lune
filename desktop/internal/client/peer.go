@@ -233,6 +233,20 @@ func (p embedded) write(b []byte) error  { return p.Send(b) }
 func (p embedded) read() ([]byte, error) { return p.Receive() }
 func (p embedded) close()                { p.Close() }
 
+// StartLocal opens only the explicitly requested workspace during native
+// startup. Its one consumer performs the normal handshake on attachment.
+func StartLocal(host *local.Host, dir string) func(context.Context, string) (*Client, error) {
+	open := sync.OnceValues(func() (*local.Session, error) { return host.Connect(context.Background(), dir) })
+	go open()
+	return func(ctx context.Context, version string) (*Client, error) {
+		s, err := open()
+		if err != nil {
+			return nil, err
+		}
+		return connect(ctx, embedded{s}, version)
+	}
+}
+
 func DialLocal(ctx context.Context, host *local.Host, dir, version string) (*Client, error) {
 	if host == nil {
 		return nil, errors.New("local runtime unavailable")

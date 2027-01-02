@@ -64,7 +64,10 @@ type LocalSession struct {
 	owner *LocalHost
 	entry *webWorkspaceEntry
 	// Workspace is a local desktop capability. It is never exposed on the wire.
-	Workspace         *workspacereview.Workspace
+	Workspace *workspacereview.Workspace
+	// LastSessionID is the saved selection at connect time. The desktop can
+	// restore it without synchronizing every other workspace first.
+	LastSessionID     string
 	requests, replies chan []byte
 	ctx               context.Context
 	cancel            context.CancelFunc
@@ -84,7 +87,11 @@ func (h *LocalHost) Connect(ctx context.Context, path string) (*LocalSession, er
 	}
 	w := h.spaces
 	w.lifecycleMu.Lock()
-	_, e, err := w.openLocked(path, true)
+	ws, e, err := w.openLocked(path, true)
+	var record settings.WorkspaceRecord
+	if err == nil {
+		record, _, err = w.store.WorkspaceByID(ws.ID)
+	}
 	if err == nil {
 		e.attached++
 	}
@@ -94,7 +101,7 @@ func (h *LocalHost) Connect(ctx context.Context, path string) (*LocalSession, er
 		return nil, err
 	}
 	run, cancel := context.WithCancel(h.ctx)
-	session := &LocalSession{owner: h, entry: e, Workspace: workspacereview.NewWorkspace(e.core.Workspace(), e.core.StateDir(), e.info), ctx: run, cancel: cancel, requests: make(chan []byte), replies: make(chan []byte), done: make(chan struct{})}
+	session := &LocalSession{owner: h, entry: e, LastSessionID: record.LastSessionID, Workspace: workspacereview.NewWorkspace(e.core.Workspace(), e.core.StateDir(), e.info), ctx: run, cancel: cancel, requests: make(chan []byte), replies: make(chan []byte), done: make(chan struct{})}
 	go func() {
 		defer h.users.Done()
 		defer close(session.done)

@@ -19,6 +19,13 @@ import (
 )
 
 type Window struct {
+	// StartupDial belongs to the explicit initial directory, never a reconnect.
+	StartupDial func(context.Context, string) (*client.Client, error)
+
+	// StartupTiming, when set before mounting, receives fixed milestone names only.
+	StartupTiming func(string)
+	firstInput    func()
+
 	watchDirs    chan []string
 	writer       recoveryWriter
 	scheduleWake chan struct{}

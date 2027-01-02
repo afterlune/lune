@@ -223,7 +223,7 @@ func (w *Window) isolatedDraft(tree local.Isolation) {
 	}})
 }
 func (w *Window) discardIsolation(tree local.Isolation) {
-	if t := w.studio.spaces[tree.Tree]; t != nil && (len(t.shells) > 0 || hasModified(t.docs)) {
+	if t := w.studio.spaces[tree.Tree]; w.target.dir == tree.Tree || t != nil && (len(t.shells) > 0 || hasModified(t.docs)) {
 		w.dismiss()
 		w.notice.Set(tr("Close the isolated workspace before deleting"))
 		return

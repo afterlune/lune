@@ -1,9 +1,11 @@
 package workbench
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -54,6 +56,48 @@ func TestRestoreSelectionBeyondFirstPage(t *testing.T) {
 	current, _ = restoreSelection(t.Context(), last, first, "deleted", false)
 	if current != "recent" {
 		t.Fatal("unavailable session took over")
+	}
+}
+
+func TestSavedSessionRestoresWithoutSidebarIndex(t *testing.T) {
+	svc := testservice.Start(t, "http://127.0.0.1:1")
+	c, err := client.DialLocal(t.Context(), svc.Core, svc.Workspace, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var sessions [2]client.Session
+	for i := range sessions {
+		if err := c.Call(t.Context(), "session.create", client.Params{"interactive": true}, &sessions[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var items []client.Session
+	if err := c.Call(t.Context(), "session.list", client.Params{"limit": 100}, &items); err != nil || len(items) != 2 {
+		t.Fatal("list", err)
+	}
+	wanted := items[1].ID
+	if err := svc.Core.Request(t.Context(), "workspaces/active-session", client.Params{"path": svc.Workspace, "sessionId": wanted}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Detach(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// A malformed timestamp in another project must not make us fall back
+	// to the newest session and restore the wrong editor.
+	db, err := sql.Open("sqlite", filepath.Join(svc.Home, ".lune", "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO workspaces (id,path,name,created_at,updated_at,last_opened_at) VALUES ('other',?,'other',0,0,'invalid')", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	win, tt := testerWindow(t, svc)
+	waitUI(t, win, tt, func() bool { return win.canSubmit() && win.nav.indexProblem.Peek() != "" })
+	if win.selected.Peek() != wanted {
+		t.Fatalf("wrong session with unavailable index: %s", win.selected.Peek())
 	}
 }
 

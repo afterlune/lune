@@ -146,13 +146,8 @@ func (w *Window) listPage(initial bool, offset int) {
 	if initial {
 		if w.target.endpoint != "" {
 			last = w.profileFor(w.target.endpoint).LastSession
-		} else {
-			for _, sp := range n.spaces.Peek() {
-				if sp.Path == w.tree.info.Peek().Path || sp.Path == w.target.dir {
-					last = sp.LastSessionID
-					break
-				}
-			}
+		} else if local := c.Local(); local != nil {
+			last = local.LastSessionID
 		}
 	}
 	fresh := false

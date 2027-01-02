@@ -80,6 +80,31 @@ func (w *Window) View() {
 		return
 	}
 	w.desktop.mounted = true
+	if report := w.StartupTiming; report != nil {
+		first, ready, typed, measured := true, false, false, false
+		ui.AfterFrame(func() {
+			if measured {
+				return
+			}
+			if first {
+				report("first_frame")
+				first = false
+			}
+			if w.composerInput == nil || !w.composerInput.Valid() {
+				return
+			}
+			if !ready {
+				if w.canSubmit() && w.draftKey != "" {
+					ready = true
+					w.firstInput = func() { typed = true }
+					report("composer_ready")
+				}
+			} else if typed {
+				measured = true
+				report("input_frame")
+			}
+		})
+	}
 	w.startRecovery()
 	w.startServices()
 	w.ui.Post(func() {

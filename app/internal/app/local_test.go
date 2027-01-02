@@ -108,6 +108,13 @@ func TestEmbeddedHostRetainsTurnUntilReconnect(t *testing.T) {
 	if err := json.Unmarshal(call("session.create", map[string]any{}), &session); err != nil || session.ID == "" {
 		t.Fatal("missing session")
 	}
+	record, ok, err := store.WorkspaceByPath(workspace)
+	if err != nil || !ok {
+		t.Fatal("no workspace record", err)
+	}
+	if err := store.RememberWorkspaceActiveSession(record.ID, session.ID); err != nil {
+		t.Fatal(err)
+	}
 	call("turn.submit", map[string]any{"sessionId": session.ID, "input": "wait", "submissionId": "submitted"})
 	select {
 	case <-entered:
@@ -131,6 +138,9 @@ func TestEmbeddedHostRetainsTurnUntilReconnect(t *testing.T) {
 	finish()
 	b, again := open()
 	defer b.Close()
+	if b.LastSessionID != session.ID || a.LastSessionID != "" {
+		t.Fatal("selection was not scoped to the connection")
+	}
 	for {
 		history := again("session.history", map[string]any{"sessionId": session.ID})
 		if bytes.Contains(history, []byte("after-reconnect")) {

@@ -76,8 +76,11 @@ func (w *Window) leave() {
 	w.panel.Set("")
 	w.sessions.Set(nil)
 	w.selected.Set("")
-	w.view.Set(nil)
-	w.rows.Set(nil)
+	w.clearTranscript()
+	w.subscription = nil
+	w.task.live.Set(nil)
+	w.task.agents.Set(nil)
+	w.task.afterJoin = nil
 	w.input.Set("")
 	w.files.Set(nil)
 	w.refs.Set(nil)
@@ -149,6 +152,8 @@ func (w *Window) attach() {
 	ctx, cancel := context.WithCancel(w.workspace)
 	w.link, w.closeLink = ctx, cancel
 	to, scope := w.target, w.scope
+	first := w.StartupDial
+	w.StartupDial = nil
 	go func() {
 		var peer *client.Client
 		var err error
@@ -162,6 +167,8 @@ func (w *Window) attach() {
 			}
 			if to.endpoint != "" {
 				peer, err = client.DialRemote(ctx, to.endpoint, to.token, w.version)
+			} else if attempt == 0 && first != nil && to.dir == w.initial {
+				peer, err = first(ctx, w.version)
 			} else {
 				peer, err = client.DialLocal(ctx, w.bundle.Core, to.dir, w.version)
 			}
@@ -198,13 +205,12 @@ func (w *Window) attach() {
 			w.post(ctx, func() { w.status.Set("Disconnected"); w.notice.Set(err.Error()) })
 			return
 		}
-		var workspaces []client.Workspace
-		var indexErr error
-		if to.endpoint == "" {
-			indexErr = w.bundle.Core.Request(ctx, "index", nil, &workspaces)
-		}
 		w.post(ctx, func() {
 			w.peer = peer
+			if w.StartupTiming != nil {
+				w.StartupTiming("workspace")
+				w.StartupTiming = nil
+			}
 			w.scope = to.endpoint + "\x00" + peer.Hello.WorkspaceKey
 			w.target.binding = peer.Hello.WorkspaceBinding
 			w.tree.info.Set(location)
@@ -234,20 +240,16 @@ func (w *Window) attach() {
 			if w.panelVisible("files") {
 				w.refreshFiles()
 			}
-			if indexErr != nil {
-				w.nav.indexProblem.Set(tr("Workspace list unavailable"))
-			} else if workspaces != nil {
-				w.nav.indexSeq++
-				w.nav.indexProblem.Set("")
-				w.nav.spaces.Set(workspaces)
-			}
 			w.journal = client.NewJournal(w.profile, to.endpoint, peer.Hello.WorkspaceKey)
 			w.scanReceipts()
-			w.loadModels()
 			if scope != "" && w.draftKey != "" {
 				w.resumeSelection()
 			} else {
 				w.list(true)
+			}
+			w.loadModels()
+			if to.endpoint == "" {
+				w.loadSpaces(false)
 			}
 		})
 		select {
@@ -277,6 +279,14 @@ func (w *Window) post(ctx context.Context, apply func()) {
 	})
 }
 
+// A new draft or disconnected workspace may never get another snapshot.
+func (w *Window) clearTranscript() {
+	w.view.Set(nil)
+	w.rows.Set(nil)
+	w.byCall = nil
+	w.stream = nil
+}
+
 func (w *Window) selectSession(id string) {
 	if w.peer == nil {
 		return
@@ -294,9 +304,7 @@ func (w *Window) selectSession(id string) {
 	w.task.started = time.Time{}
 	w.remember(id)
 	w.notice.Set("")
-	w.view.Set(nil)
-	w.rows.Set(nil)
-	w.stream = nil
+	w.clearTranscript()
 	w.changes.Set(nil)
 	w.diffSeq++
 	w.diffBusy.Set(false)
