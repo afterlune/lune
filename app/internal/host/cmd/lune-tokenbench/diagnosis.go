@@ -18,37 +18,38 @@ import (
 // The diagnostic report records what was observable, never prompt text,
 // reasoning, file contents, command lines or account identifiers.
 type turnEvidence struct {
-	VerificationGap   string               `json:"verificationGap,omitempty"`
-	InitialFailure    bool                 `json:"initialFailure,omitempty"`
-	Answer            *answerScore         `json:"answer,omitempty"`
-	NotObserved       []string             `json:"notObserved,omitempty"`
-	RawHistory        bool                 `json:"rawHistory,omitempty"`
-	SummarySeen       bool                 `json:"summarySeen,omitempty"`
-	FactsPresent      int                  `json:"factsPresent,omitempty"`
-	ToolBytes         int                  `json:"toolBytes,omitempty"`
-	Turn              int                  `json:"turn"`
-	Reopened          bool                 `json:"reopened"`
-	Status            string               `json:"status"`
-	Millis            int64                `json:"millis"`
-	Main              int                  `json:"mainRequests"`
-	WithInstruction   int                  `json:"withCurrentInstruction"`
-	OldAtStart        bool                 `json:"oldFeeLiteralAtStart"`
-	NewAtStart        bool                 `json:"newFeeLiteralAtStart"`
-	NewSeen           bool                 `json:"newFeeLiteralSeen"`
-	ToolCalls         int                  `json:"toolCalls"`
-	ToolFailures      int                  `json:"toolFailures"`
-	ToolRetries       int                  `json:"toolRetries"`
-	SuccessfulRetries int                  `json:"successfulRetries"`
-	Reads             int                  `json:"readCalls"`
-	RepeatedReads     int                  `json:"repeatedReads"`
-	AuditReads        int                  `json:"latestAuditReads"`
-	EvidenceReturned  bool                 `json:"newFeeReturnedByTool"`
-	Commands          int                  `json:"commands"`
-	FailedCommands    int                  `json:"failedCommands"`
-	LastExit          *int                 `json:"lastExitCode,omitempty"`
-	Tests             []testStatus         `json:"submittedTests,omitempty"`
-	Verified          bool                 `json:"commandVerified"`
-	Compactions       []compactionEvidence `json:"compactions,omitempty"`
+	VerificationPrompted bool                 `json:"verificationPrompted,omitempty"`
+	VerificationGap      string               `json:"verificationGap,omitempty"`
+	InitialFailure       bool                 `json:"initialFailure,omitempty"`
+	Answer               *answerScore         `json:"answer,omitempty"`
+	NotObserved          []string             `json:"notObserved,omitempty"`
+	RawHistory           bool                 `json:"rawHistory,omitempty"`
+	SummarySeen          bool                 `json:"summarySeen,omitempty"`
+	FactsPresent         int                  `json:"factsPresent,omitempty"`
+	ToolBytes            int                  `json:"toolBytes,omitempty"`
+	Turn                 int                  `json:"turn"`
+	Reopened             bool                 `json:"reopened"`
+	Status               string               `json:"status"`
+	Millis               int64                `json:"millis"`
+	Main                 int                  `json:"mainRequests"`
+	WithInstruction      int                  `json:"withCurrentInstruction"`
+	OldAtStart           bool                 `json:"oldFeeLiteralAtStart"`
+	NewAtStart           bool                 `json:"newFeeLiteralAtStart"`
+	NewSeen              bool                 `json:"newFeeLiteralSeen"`
+	ToolCalls            int                  `json:"toolCalls"`
+	ToolFailures         int                  `json:"toolFailures"`
+	ToolRetries          int                  `json:"toolRetries"`
+	SuccessfulRetries    int                  `json:"successfulRetries"`
+	Reads                int                  `json:"readCalls"`
+	RepeatedReads        int                  `json:"repeatedReads"`
+	AuditReads           int                  `json:"latestAuditReads"`
+	EvidenceReturned     bool                 `json:"newFeeReturnedByTool"`
+	Commands             int                  `json:"commands"`
+	FailedCommands       int                  `json:"failedCommands"`
+	LastExit             *int                 `json:"lastExitCode,omitempty"`
+	Tests                []testStatus         `json:"submittedTests,omitempty"`
+	Verified             bool                 `json:"commandVerified"`
+	Compactions          []compactionEvidence `json:"compactions,omitempty"`
 }
 
 type compactionEvidence struct {
@@ -88,6 +89,11 @@ func (t *trialTrace) recordInput(ctx context.Context, req model.ModelRequest) {
 	}
 	d := t.turn
 	d.Main++
+	if items := req.Input.Items; len(items) > 0 {
+		if last, ok := items[len(items)-1].(model.InputMessage); ok && last.Role == model.RoleDeveloper && last.Content.Text != nil && *last.Content.Text == verificationReminder {
+			d.VerificationPrompted = true
+		}
+	}
 	if t.recall && d.Main == 1 {
 		raw, _ := json.Marshal(req.Input)
 		text := string(raw)
@@ -378,6 +384,12 @@ func diagnosePair(a, b benchmarkReport, out io.Writer) error {
 				}
 				total, uncached := turnCosts(c.Attempts, d.Turn)
 				fmt.Fprintf(out, "  turn %d | %s | hidden=%s | verified=%t | reopened=%t | tokens=%s | uncached=%s | %d ms\n", d.Turn, d.Status, hiddenVerdict(c.Checks, d.Turn), d.Verified, d.Reopened, total, uncached, d.Millis)
+				if d.VerificationPrompted || d.VerificationGap != "" {
+					fmt.Fprintf(out, "    verification reminder=%t | remaining gap=%q\n", d.VerificationPrompted, d.VerificationGap)
+				}
+				if k := 2*d.Turn - 1; k < len(c.Checks) && c.Checks[k].MismatchLine > 0 {
+					fmt.Fprintf(out, "    first mismatching output line=%d\n", c.Checks[k].MismatchLine)
+				}
 				fmt.Fprintf(out, "    instruction %d/%d | old/new at start=%t/%t | audit reads %d | evidence returned=%t | repeated reads %d | successful retries %d/%d | commands %d\n", d.WithInstruction, d.Main, d.OldAtStart, d.NewAtStart, d.AuditReads, d.EvidenceReturned, d.RepeatedReads, d.SuccessfulRetries, d.ToolRetries, d.Commands)
 				for _, compaction := range d.Compactions {
 					fmt.Fprintf(out, "    %s | %d -> %d context tokens\n", compaction.Strategy, compaction.Before, compaction.After)

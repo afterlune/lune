@@ -116,8 +116,27 @@ func (l labRuntime) verifySubmission(ctx context.Context, s scenario, turn int, 
 		checks[1].Failure = "output_truncated"
 	case result.Output != m.Want:
 		checks[1].Failure = "output_mismatch"
+		checks[1].MismatchLine = firstMismatchLine(result.Output, m.Want)
 	default:
 		checks[1].Passed = true
 	}
 	return checks, nil
+}
+
+// Count only newlines before the first differing byte. This also locates
+// missing output, extra output and a missing final newline, without logging it.
+func firstMismatchLine(got, want string) int {
+	line := 1
+	for i := 0; i < min(len(got), len(want)); i++ {
+		if got[i] != want[i] {
+			return line
+		}
+		if got[i] == '\n' {
+			line++
+		}
+	}
+	if len(got) != len(want) {
+		return line
+	}
+	return 0
 }

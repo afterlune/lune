@@ -197,6 +197,8 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 	sc := longScenarios()[0]
 	script := &scenarioReplay{scenario: sc}
 	script.begin(0)
+	var held *model.ModelResponse
+	var reminders int
 	var mu sync.Mutex
 	var requests int
 	canary := rand.Text()
@@ -226,14 +228,30 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 			t.Error("scenario spending limit was reset")
 		}
 		requests++
-		response, err := script.CreateResponse(r.Context(), req, model.ModelProfile{})
-		if err != nil {
-			t.Error(err)
-			w.WriteHeader(400)
-			return
-		}
-		if _, done := response.Output[0].(model.OutputMessage); done && script.turn+1 < len(sc.Turns) {
-			script.begin(script.turn + 1)
+		var response *model.ModelResponse
+		if held != nil {
+			last, _ := json.Marshal(req.Input.Items[len(req.Input.Items)-1])
+			if !strings.Contains(string(last), verificationReminder) {
+				t.Error("missing verification feedback")
+			}
+			reminders++
+			response, held = held, nil
+		} else {
+			var err error
+			response, err = script.CreateResponse(r.Context(), req, model.ModelProfile{})
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			// Twice claim completion before testing. Turn two already has
+			// proof and must never receive a redundant correction.
+			if call, ok := response.Output[0].(model.OutputFunctionCall); ok && call.Name == "command" && script.turn != 1 {
+				held = response
+				response = &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "Done."}}}}}
+			} else if _, done := response.Output[0].(model.OutputMessage); done && script.turn+1 < len(sc.Turns) {
+				script.begin(script.turn + 1)
+			}
 		}
 		response.Usage = model.ResponseUsage{InputTokens: 100, OutputTokens: 10, TotalTokens: 110, InputTokensDetails: model.TokenInputDetails{CacheReported: true}}
 		encoded, _ := json.Marshal(response)
@@ -246,7 +264,7 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := newLongSuite(t.Context(), longOptions{live: true, config: path, profile: "p", helper: helper, repeat: 1})
+	s, err := newLongSuite(t.Context(), longOptions{live: true, config: path, profile: "p", helper: helper, repeat: 1, scenario: sc.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +274,9 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 	got := s.report.Cases[0]
 	mu.Lock()
 	defer mu.Unlock()
+	if reminders != 2 || held != nil || len(got.Diagnostics) != 3 || !got.Diagnostics[0].VerificationPrompted || got.Diagnostics[1].VerificationPrompted || !got.Diagnostics[2].VerificationPrompted {
+		t.Errorf("incorrect feedback on early final answers: %d reminders, %d turns", reminders, got.Turns)
+	}
 	if !got.Measured || !got.CacheMeasured || failedCheck(got.Checks) || got.Status != "completed" || got.Usage.Total != int64(110*requests) || got.Turns != 3 || got.CommandsOK != 3 || !got.Attempts[1].Prefix.Compared {
 		t.Fatalf("status=%s err=%s turns=%d requests=%d measured=%v cache=%v commands=%d", got.Status, got.ErrorType, got.Turns, requests, got.Measured, got.CacheMeasured, got.CommandsOK)
 	}

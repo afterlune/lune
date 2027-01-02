@@ -234,7 +234,7 @@ func (r *testRuns) failedOriginal(execution, invocation string) bool {
 // Classify missing proof without interpreting shell text or accepting
 // a successful test of another revision. Only used after the turn settles.
 func (r *testRuns) verificationGap(execution string, d turnEvidence) string {
-	if r == nil || r.initial == "" || d.Verified {
+	if r == nil || r.task.questions() || d.Verified {
 		return ""
 	}
 	if len(d.Tests) > 0 {

@@ -18,6 +18,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/internal/filelock"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/tools"
 )
@@ -187,7 +188,7 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 	if !live {
 		report.Protocol = "replay"
 	}
-	report.Contract = fingerprint([]any{tasks, project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout})
+	report.Contract = fingerprint([]any{tasks, project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout, verificationReminder})
 	// A resumed report may span builds. Record the runner per trial so
 	// a mixed experiment cannot silently change the default.
 	exe, err := os.Executable()
@@ -314,6 +315,10 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	if trace != nil {
 		trace.attach(&cfg, s.report.Provider)
 	}
+	proof := &verificationHook{workspace: e.workspace, tests: e.tests}
+	if e.tests != nil && !replay.scenario.questions() {
+		cfg.BeforeFinalizeHooks = []ext.BeforeFinalizeHook{proof}
+	}
 	client, err = core.New(cfg)
 	if err != nil {
 		if login != nil {
@@ -323,6 +328,7 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 		_ = db.Close()
 		return nil, err
 	}
+	proof.client = client
 	return &labHost{Core: client, db: db, set: set, login: login}, nil
 }
 
@@ -382,7 +388,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 		defer func() { c.ReplayContext = replay.meter.rows }()
 	}
 	var trace *trialTrace
-	if s.report.Scenario != "" || s.oauthHelper != "" {
+	if s.report.Scenario != "" || s.report.Paired || s.oauthHelper != "" {
 		trace = &trialTrace{live: s.report.Live, overview: task.ID == "overview", recall: task.recall()}
 	}
 	host, err := s.open(ctx, e, state, replay, trace)

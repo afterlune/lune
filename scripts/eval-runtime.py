@@ -38,6 +38,7 @@ CASES = {
                                             "ReplayContextMeasuresReuseWithoutDisclosingContents", "CacheReportReadOnlyWeightedUsage", "CacheTimeline",
                                             "BenchmarkIdentityIsExplicitAndIsolated", "RateRevisionContract", "RevisedFeeNeedsCurrentEvidence",
                                             "LastVerificationForSubmittedRevision", "UnrelatedFailurePreservesVerification", "VerificationBindsCommandToSubmittedRevision", "CommandEvidenceRequiresVerificationAfterEdits","LongCLIRequiresExplicitScope",
+                                            "ClassifyLongVerificationGaps", "VerificationReminderContract", "RoutingTurnThreeRejectsPartialRuleChanges",
                                             "LoginProviderFraming", "LoginRejectsUnboundedRequests", "SelectedTrialStopsAtFirstUnmeasuredRequest",
                                             "DiagnosticBudgetPauseBeforeRestart", "LongDecisionIncludesAllCosts", "LongDecisionPrintsCostsWithoutPromotingMixedData"],
     "internal/app": ["TypedWorkspaceIndex", "TasksSurviveUnreadableWorkspace", "IndependentWebPreferences", "DraftModelSourceAndCompactionDefaults", "ModelSourceAcrossEntrypoints", "MissingSharedCredentialDoesNotFallBack", "ModelSourceRejectsExecution",
@@ -197,7 +198,7 @@ def main():
             sys.stdout.flush()
             subprocess.run([sys.executable, "-B", "scripts/eval-clients.py", "lune", "--bundle", str(bundle),
                             "--command-logs"], check=True, cwd=root)
-            subprocess.run(["go", "test", "-count=1", "-run", "^Test(SingleCommandAuditSummary|LabIsolationAndOracle|RateRevisionPublicChecks|LongLiveAdapterWithLocalServer|OAuthSuiteAdmission|SelectedPairThroughNativeHelper|SelectedPairStopsOnProviderFailure)$",
+            subprocess.run(["go", "test", "-count=1", "-run", "^Test(SingleCommandAuditSummary|LabIsolationAndOracle|RateRevisionPublicChecks|RoutingRevisionInSandbox|LongLiveAdapterWithLocalServer|OAuthSuiteAdmission|SelectedPairThroughNativeHelper|SelectedPairStopsOnProviderFailure)$",
                             "./app/internal/host/cmd/lune-tokenbench"], check=True, cwd=root,
                            env=dict(os.environ, LUNE_TEST_SANDBOX=str(helper)), stdout=sys.stderr)
             subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run", "--suite", "assessment",
@@ -214,6 +215,8 @@ def main():
                                       "turns": task["turns"], "verified_turns": task.get("verifiedTurns", 0),
                                       "requests": task["requestCount"], "restarted": task.get("restarted", False),
                                       "commands": task["commands"], "compactions": task.get("compactions", 0),
+                                      "verification_reminders": sum(d.get("verificationPrompted", False) for d in task["diagnostics"]),
+                                      "verification_gaps": [d.get("verificationGap") for d in task["diagnostics"] if not d["commandVerified"]],
                                       "replay_context": task["replayContext"]}))
             # The child shares stdout with this JSONL stream.
             sys.stdout.flush()

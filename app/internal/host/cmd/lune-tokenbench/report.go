@@ -74,9 +74,10 @@ type caseReport struct {
 }
 
 type checkResult struct {
-	Description string `json:"description"`
-	Passed      bool   `json:"passed"`
-	Failure     string `json:"failure,omitempty"`
+	Description  string `json:"description"`
+	Passed       bool   `json:"passed"`
+	Failure      string `json:"failure,omitempty"`
+	MismatchLine int    `json:"mismatchLine,omitempty"`
 }
 
 type purposeUsage map[string]core.UsageTotals
