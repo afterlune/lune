@@ -11,12 +11,12 @@ import (
 
 // Both arms use the same extension slot, trigger and summarizer. The sole
 // treatment is the opportunity to meet the target without a model call.
-type trialCompactor struct{ prune bool }
+type trialCompactor struct{ sources map[string]string }
 
 func (trialCompactor) Capabilities() []core.Capability { return []core.Capability{"local"} }
 
 func (p trialCompactor) Compact(ctx context.Context, in core.ContextCompactionRequest) (core.CompactionResult, error) {
-	if p.prune && in.Reason == "threshold" && !in.Force {
+	if p.sources != nil && in.Reason == "threshold" && !in.Force {
 		before := max(modelruntime.EstimateInputTokens(in.Request), in.MeasuredInputTokens)
 		threshold := contextengine.Threshold(in.ContextWindow, in.ReserveOutputTokens, in.Ratio, before, false)
 		if threshold > 0 && before >= threshold {
@@ -24,7 +24,7 @@ func (p trialCompactor) Compact(ctx context.Context, in core.ContextCompactionRe
 			if err != nil {
 				return core.CompactionResult{}, err
 			}
-			if items, after := pruneOldText(in.Request, plan); items != nil {
+			if items, after := p.pruneOldText(in.Request, plan); items != nil {
 				if err := ctx.Err(); err != nil {
 					return core.CompactionResult{}, err
 				}

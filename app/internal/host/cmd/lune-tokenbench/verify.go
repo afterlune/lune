@@ -26,6 +26,8 @@ func installFiles(root string, files map[string]string) error {
 	return nil
 }
 
+func editableFixture(name string) bool { return name == "rules.go" || name == "format.go" }
+
 // Only regular, bounded source files cross the isolation boundary. None of
 // the program's caches, tests, module settings or executables are trusted.
 func submission(root string, s scenario) (map[string]string, bool) {
@@ -48,16 +50,15 @@ func submission(root string, s scenario) (map[string]string, bool) {
 		if err != nil {
 			return nil, false
 		}
-		switch name {
-		case "rules.go", "format.go":
+		if editableFixture(name) {
 			files[name] = string(b)
-		case "go.mod", "main.go":
+			continue
+		}
+		if string(b) != want {
+			return nil, false
+		}
+		if name == "go.mod" || name == "main.go" {
 			files[name] = want
-			fallthrough
-		default:
-			if string(b) != want {
-				return nil, false
-			}
 		}
 	}
 	return files, true

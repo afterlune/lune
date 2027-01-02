@@ -267,7 +267,11 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	cfg := core.Config{Logger: slog.New(slog.DiscardHandler), Workspace: e.workspace, StateDir: state, ProjectConfig: &s.project, Tools: available,
 		SessionStore: db.Session(), LeaseGuard: db, PermissionCeiling: core.PermissionWorkspace, PermissionPolicy: set.PermissionPolicy(nil), ProtocolAdapters: modeladapters.Adapters()}
 	if s.report.Paired || s.report.Scenario != "" {
-		cfg.ContextCompactor = trialCompactor{s.report.Strategy == "prune"}
+		var compactor trialCompactor
+		if s.report.Strategy == "prune" {
+			compactor.sources = replay.scenario.Files
+		}
+		cfg.ContextCompactor = compactor
 	}
 	var login *loginProvider
 	if s.oauthHelper != "" {
@@ -501,6 +505,15 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 				break
 			}
 			continue
+		}
+		if replay.meter != nil && task.pressure() {
+			saved, err := host.GetSession(ctx, session.ID)
+			if err != nil {
+				return c, err
+			}
+			if !retainedReads(task.History, saved.History) {
+				return c, errors.New("original tool results missing from stored transcript")
+			}
 		}
 		files, valid := submission(e.workspace, task)
 		if valid {

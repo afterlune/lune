@@ -15,6 +15,7 @@ import (
 // Counts use JSON bytes. Tool results and additions are subsets of input.
 // Duplicate outputs count only repeats within one request, excluding call IDs.
 type replayContext struct {
+	RecoveredRead    bool     `json:"recoveredRead,omitempty"`
 	Turn             int      `json:"turn"`
 	Summary          bool     `json:"summary,omitempty"`
 	RequestBytes     int      `json:"requestBytes"`

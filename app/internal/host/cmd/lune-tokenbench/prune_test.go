@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,8 +15,8 @@ import (
 )
 
 func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
-	large := "first\n" + strings.Repeat("old evidence 界", 4300) + "\nlast"
-	call := model.InputFunctionCall{CallID: "again", Name: "read_file", Arguments: "{}"}
+	large := "first\n" + strings.Repeat("old evidence 界", 3800) + "\nlast"
+	call := model.InputFunctionCall{CallID: "again", Name: "read_file", Arguments: `{"path":"note.txt"}`}
 	request := model.ModelRequest{Model: "test", Input: model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("keep my constraints")},
 		call, model.InputFunctionCallOutput{CallID: call.CallID, ID: "old", Output: model.NewToolOutputText(large)},
@@ -28,7 +29,7 @@ func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
 		t.Fatal("unexpected model call")
 		return "", nil
 	}
-	result, err := (trialCompactor{true}).Compact(t.Context(), opts)
+	result, err := (trialCompactor{sources: map[string]string{"note.txt": large}}).Compact(t.Context(), opts)
 	if err != nil || !result.Compacted || result.Strategy != "prune" || result.After > result.Before/2 || len(result.Items) != len(request.Input.Items) {
 		t.Fatal(result.Strategy, err)
 	}
@@ -41,13 +42,114 @@ func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
 		}
 		out := item.(model.InputFunctionCallOutput)
 		text := *out.Output.Text
-		if out.CallID != "again" || out.ID != "old" || !utf8.ValidString(text) || !strings.Contains(text, "[Middle of earlier tool output omitted]") || !strings.HasPrefix(text, "first") || !strings.HasSuffix(text, "last") || len(text) > 2100 {
+		if out.CallID != "again" || out.ID != "old" || !utf8.ValidString(text) || text != "first\n[Earlier read shortened. Use read_file on the same path for the lines you need.]\nlast" {
 			t.Fatal("bad clipped text", len(text))
 		}
 	}
 	after, _ := json.Marshal(request)
 	if string(before) != string(after) {
 		t.Fatal("original context changed")
+	}
+	original, _ := json.Marshal(request.Input)
+	clipped, _ := json.Marshal(model.NewResponseInputItems(result.Items...))
+	if !retainedReads(original, original) || retainedReads(original, clipped) {
+		t.Fatal("transcript check confused the clipped view with the original")
+	}
+}
+
+func TestPruneRequiresVerifiedSource(t *testing.T) {
+	p := trialCompactor{sources: map[string]string{"file.txt": "saved", "rules.go": "saved", "format.go": "saved", "../file": "saved"}}
+	for _, name := range []string{"file.txt", "rules.go", "format.go", "missing", "../file"} {
+		call := model.InputFunctionCall{Name: "read_file", Arguments: fmt.Sprintf(`{"path":%q}`, name)}
+		if p.recoverable(call, "saved") != (name == "file.txt") || p.recoverable(call, "older") {
+			t.Fatal("wrong read eligibility", name)
+		}
+	}
+}
+
+func TestReplayRequiresOnlyMissingAuditEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		task string
+		turn int
+		want string
+	}{
+		{"routing", 0, "audit-2.log"},
+		{"audit-detail", 0, "audit-1.log"},
+		{"restart", 0, "audit-2.log"},
+		{"restart", 2, "audit-1.log"},
+	} {
+		t.Run(fmt.Sprintf("%s/turn-%d", tc.task, tc.turn+1), func(t *testing.T) {
+			tasks, err := selectedScenarios(tc.task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := tasks[0]
+			var history model.ResponseInput
+			if err := json.Unmarshal(task.History, &history); err != nil {
+				t.Fatal(err)
+			}
+			for i, item := range history.Items {
+				if out, ok := item.(model.InputFunctionCallOutput); ok {
+					out.Output = model.NewToolOutputText("omitted")
+					history.Items[i] = out
+				}
+			}
+			if tc.turn > 0 {
+				history.Items = append(history.Items, model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("verified step 2")})
+			}
+			history.Items = append(history.Items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(task.Turns[tc.turn].Task)})
+			p := scenarioReplay{scenario: task}
+			p.begin(tc.turn)
+			response, err := p.CreateResponse(t.Context(), model.ModelRequest{Input: &history}, model.ModelProfile{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := response.Output[0].(model.OutputFunctionCall)
+			if call.Name != "read_file" || !strings.Contains(call.Arguments, tc.want) || !strings.Contains(call.Arguments, `"limit":1`) {
+				t.Fatal("missing bounded evidence read before editing")
+			}
+			want := 1
+			if tc.task == "audit-detail" {
+				want = 2
+			}
+			if len(p.requiredLines) != want {
+				t.Fatalf("scheduled %d audit reads, expected %d", len(p.requiredLines), want)
+			}
+		})
+	}
+}
+
+func TestReplayBindsRecoveredLineToFileAcrossTurns(t *testing.T) {
+	tasks, err := selectedScenarios("audit-detail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := tasks[0]
+	path := "audit-1.log"
+	line := strings.Split(task.Files[path], "\n")[auditContractLine-1]
+	msg := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(line)}
+	call := model.InputFunctionCall{CallID: "same", Name: "read_file", Arguments: `{"path":"audit-2.log"}`}
+	out := model.InputFunctionCallOutput{CallID: "same", Output: model.NewToolOutputText(numberedAudit(line) + "\n")}
+	if hasAudit([]model.InputItem{msg, call, out}, path, line) {
+		t.Fatal("accepted quoted text or evidence from another file")
+	}
+	call.Arguments = `{"path":"audit-1.log"}`
+	out.Outcome.Kind = model.OutcomeFailure
+	if hasAudit([]model.InputItem{call, out}, path, line) {
+		t.Fatal("accepted failed read")
+	}
+	out.Outcome.Kind = model.OutcomeSuccess
+	p := scenarioReplay{scenario: task}
+	p.begin(0)
+	if err := p.requireEvidence([]model.InputItem{call, out}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.requiredLines) != 1 || !strings.Contains(p.calls[0].Arguments, "audit-2.log") {
+		t.Fatal("re-read evidence that was already available")
+	}
+	p.begin(1)
+	if err := p.requireEvidence(nil); err != nil || len(p.requiredLines) != 0 {
+		t.Fatal("carried the lookup into an unrelated turn", err)
 	}
 }
 
@@ -68,7 +170,7 @@ func TestOldTextCompactorFallsBackWithoutMutation(t *testing.T) {
 				opts.Force = true
 				opts.Reason = scenario
 			}
-			items := []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(lead)}, model.InputFunctionCall{CallID: "x", Name: "read_file", Arguments: "{}"}, out}
+			items := []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(lead)}, model.InputFunctionCall{CallID: "x", Name: "read_file", Arguments: `{"path":"note.txt"}`}, out}
 			if scenario != "recent" {
 				items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})
 			}
@@ -82,7 +184,11 @@ func TestOldTextCompactorFallsBackWithoutMutation(t *testing.T) {
 				}
 				return "", sentinel
 			}
-			_, err := (trialCompactor{scenario != "disabled"}).Compact(t.Context(), opts)
+			var compactor trialCompactor
+			if scenario != "disabled" {
+				compactor.sources = map[string]string{"note.txt": large}
+			}
+			_, err := compactor.Compact(t.Context(), opts)
 			if !errors.Is(err, sentinel) {
 				t.Fatal("expected unmodified fallback", err)
 			}
@@ -112,7 +218,7 @@ func TestRevisedFeeNeedsCurrentEvidence(t *testing.T) {
 	current := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(task.Turns[0].Task)}
 	history.Items = append(history.Items, current)
 	req := model.ModelRequest{Model: "offline", Input: &history}
-	result, err := (trialCompactor{prune: true}).Compact(t.Context(), core.ContextCompactionRequest{
+	result, err := (trialCompactor{sources: task.Files}).Compact(t.Context(), core.ContextCompactionRequest{
 		Request: req, Reason: "threshold", ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold,
 		Summarize: func(context.Context, model.ModelRequest) (string, error) {
 			t.Fatal("expected clipping")
@@ -138,7 +244,7 @@ func TestRevisedFeeNeedsCurrentEvidence(t *testing.T) {
 	if _, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{}); err == nil {
 		t.Fatal("stale fee accepted")
 	}
-	req.Input.Items[len(req.Input.Items)-1] = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(revisedFee)}
+	req.Input.Items[len(req.Input.Items)-1] = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(numberedAudit("RELEASE CONTRACT 2: Supersedes the old fee. " + revisedFee))}
 	if _, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{}); err != nil {
 		t.Fatal(err)
 	}

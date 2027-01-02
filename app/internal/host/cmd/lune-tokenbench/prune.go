@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -10,9 +11,22 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-// Only clip older file reads. Command logs, edits and failure evidence
-// cannot be reconstructed by reading the current file.
-func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.InputItem, int64) {
+// Only the read-only fixtures verified after every turn can serve as a
+// recovery source. Never substitute a current file for a historical version.
+func (p trialCompactor) recoverable(call model.InputFunctionCall, text string) bool {
+	var args struct{ Path string }
+	if call.Name != "read_file" || json.Unmarshal([]byte(call.Arguments), &args) != nil {
+		return false
+	}
+	name, err := safeRelativePath(args.Path)
+	return err == nil && name == args.Path && !editableFixture(name) && p.sources[name] == text
+}
+
+func completedRead(out model.InputFunctionCallOutput) bool {
+	return (out.Status == "" || out.Status == "completed") && (out.Outcome.Kind == "" || out.Outcome.Kind == model.OutcomeSuccess)
+}
+
+func (p trialCompactor) pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.InputItem, int64) {
 	if len(plan.Prefix) > 0 || len(plan.Head) == 0 {
 		return nil, 0
 	}
@@ -27,15 +41,17 @@ func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.
 		}
 		call, ok := item.(model.InputFunctionCall)
 		out := plan.Head[target.Index].(model.InputFunctionCallOutput)
-		if !ok || call.Name != "read_file" || (out.Outcome.Kind != "" && out.Outcome.Kind != model.OutcomeSuccess) ||
-			out.Output.Text == nil || len(out.Output.Parts) > 0 {
+		if !ok || !completedRead(out) ||
+			out.Output.Text == nil || len(out.Output.Parts) > 0 || !p.recoverable(call, *out.Output.Text) {
 			continue
 		}
 		text := *out.Output.Text
-		limit := tool.OutputLimit{MaxBytes: 1024}
+		// The paired call retains the exact path and range. Keep only
+		// short landmarks instead of resending two pages on every request.
+		limit := tool.OutputLimit{MaxBytes: 96, MaxLines: 1}
 		first, _ := tool.TruncateOutput(text, limit, false)
 		last, _ := tool.TruncateOutput(text, limit, true)
-		const marker = "\n[Middle of earlier tool output omitted]\n"
+		const marker = "\n[Earlier read shortened. Use read_file on the same path for the lines you need.]\n"
 		clipped := strings.TrimSuffix(first, "\n") + marker + last
 		if len(clipped) >= len(text) {
 			continue

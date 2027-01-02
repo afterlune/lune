@@ -17,11 +17,12 @@ import (
 // The replay drives ordinary file and command tools through the host. It
 // supplies no billed usage and must never qualify a strategy for promotion.
 type scenarioReplay struct {
-	meter      *replayMeter
-	scenario   scenario
-	turn, step int
-	answer     string
-	calls      []model.OutputFunctionCall
+	meter         *replayMeter
+	requiredLines []string
+	scenario      scenario
+	turn, step    int
+	answer        string
+	calls         []model.OutputFunctionCall
 }
 
 func (p *scenarioReplay) Name() string { return "offline" }
@@ -46,7 +47,7 @@ func projectReplay(task benchmarkCase) *scenarioReplay {
 }
 
 func (p *scenarioReplay) begin(index int) {
-	p.turn, p.step, p.calls = index, 0, nil
+	p.turn, p.step, p.calls, p.requiredLines = index, 0, nil, nil
 	if p.scenario.recall() {
 		return
 	}
@@ -172,11 +173,8 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 			}
 			return respond(retentionFacts), nil
 		}
-		if p.scenario.ID == "rate-revision" && !strings.Contains(string(encoded), revisedFee) {
-			// A clipped audit may omit the decision in its middle. Re-read
-			// only the relevant source line and require evidence before editing.
-			read := model.OutputFunctionCall{CallID: "check_fee", Name: "read_file", Arguments: fmt.Sprintf(`{"path":"audit-2.log","start_line":%d,"limit":1}`, auditContractLine)}
-			p.calls = append([]model.OutputFunctionCall{read}, p.calls...)
+		if err := p.requireEvidence(req.Input.Items); err != nil {
+			return nil, err
 		}
 		if p.scenario.ID == "overview" && p.turn == 5 && !strings.Contains(string(encoded), "violet-72") {
 			return nil, errors.New("lost release identifier")
@@ -205,8 +203,14 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		if !ok || !paired || original.Name != prev.Name || original.Arguments != prev.Arguments || r.CallID == "" || r.CallID != original.CallID || r.Output.Text == nil || strings.HasPrefix(*r.Output.Text, "Error:") {
 			return nil, fmt.Errorf("missing or failed replay %s", prev.Name)
 		}
-		if prev.CallID == "check_fee" && !strings.Contains(*r.Output.Text, revisedFee) {
-			return nil, errors.New("could not recover the latest fee from the audit")
+		if p.step <= len(p.requiredLines) {
+			line, _, _ := strings.Cut(*r.Output.Text, "\n")
+			if !completedRead(r) || line != p.requiredLines[p.step-1] {
+				return nil, errors.New("missing or stale audit evidence")
+			}
+			if p.meter != nil {
+				p.meter.rows[len(p.meter.rows)-1].RecoveredRead = true
+			}
 		}
 		if prev.Name == "command" {
 			var page tool.CommandOutput
@@ -231,4 +235,108 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 	}
 	p.step++
 	return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{p.calls[p.step-1]}}, nil
+}
+
+// Check the committed transcript independently of the model's working input.
+// Compare in order because different turns can reuse the same call ID.
+func retainedReads(initial, saved json.RawMessage) bool {
+	var before, after model.ResponseInput
+	if json.Unmarshal(initial, &before) != nil || json.Unmarshal(saved, &after) != nil {
+		return false
+	}
+	var originals []*string
+	for _, item := range before.Items {
+		if out, ok := item.(model.InputFunctionCallOutput); ok && out.Output.Text != nil {
+			originals = append(originals, out.Output.Text)
+		}
+	}
+	for _, item := range after.Items {
+		if out, ok := item.(model.InputFunctionCallOutput); ok && len(originals) != 0 {
+			if out.Output.Text == nil || *out.Output.Text != *originals[0] {
+				return false
+			}
+			originals = originals[1:]
+		}
+	}
+	return len(originals) == 0
+}
+
+// The offline provider knows which audit each milestone depends on, just as
+// it knows which source edits to attempt. Only a summary or a paired file
+// read can supply the evidence. No fixture solution enters the compactor.
+func (p *scenarioReplay) requiredAudits() []int {
+	switch p.scenario.ID {
+	case "rate-revision":
+		return []int{2}
+	case "routing", "restart":
+		if p.turn == 0 {
+			return []int{2}
+		}
+		if p.scenario.ID == "restart" && p.turn == 2 {
+			return []int{1}
+		}
+	case "audit-detail":
+		if p.turn == 0 {
+			return []int{1, 2}
+		}
+	}
+	return nil
+}
+
+func hasAudit(items []model.InputItem, path, line string) bool {
+	calls := map[string]string{}
+	for _, item := range items {
+		if raw, ok := item.(model.UnknownInputItem); ok {
+			item, _ = model.DecodeInputItem(raw.Raw)
+		}
+		switch v := item.(type) {
+		case model.InputMessage:
+			if v.Role == model.RoleAssistant && v.Content.Text != nil && strings.HasPrefix(*v.Content.Text, "Earlier conversation summary:\n") && slices.Contains(strings.Split(*v.Content.Text, "\n"), line) {
+				return true
+			}
+		case model.InputFunctionCall:
+			delete(calls, v.CallID)
+			var args struct{ Path string }
+			if v.Name == "read_file" && v.CallID != "" && json.Unmarshal([]byte(v.Arguments), &args) == nil {
+				calls[v.CallID] = args.Path
+			}
+		case model.InputFunctionCallOutput:
+			source := calls[v.CallID]
+			delete(calls, v.CallID)
+			if source != path || v.Output.Text == nil || !completedRead(v) {
+				continue
+			}
+			for text := range strings.Lines(*v.Output.Text) {
+				text = strings.TrimSuffix(text, "\n")
+				if text == line || text == numberedAudit(line) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func numberedAudit(line string) string { return fmt.Sprintf("%d | %s", auditContractLine, line) }
+
+func (p *scenarioReplay) requireEvidence(items []model.InputItem) error {
+	var reads []model.OutputFunctionCall
+	for _, n := range p.requiredAudits() {
+		path := fmt.Sprintf("audit-%d.log", n)
+		lines := strings.Split(p.scenario.Files[path], "\n")
+		if len(lines) < auditContractLine || !strings.HasPrefix(lines[auditContractLine-1], fmt.Sprintf("RELEASE CONTRACT %d: ", n)) {
+			return errors.New("missing audit fixture")
+		}
+		line := lines[auditContractLine-1]
+		if hasAudit(items, path, line) {
+			continue
+		}
+		// Request only a line number and a path. The actual read must pass
+		// workspace authorization and return the expected numbered line.
+		args := fmt.Sprintf(`{"path":%q,"start_line":%d,"limit":1}`, path, auditContractLine)
+		reads = append(reads, model.OutputFunctionCall{CallID: fmt.Sprintf("audit_read_%d_%d", p.turn, n), Name: "read_file", Arguments: args})
+		p.requiredLines = append(p.requiredLines, numberedAudit(line))
+	}
+	p.calls = append(reads, p.calls...)
+	return nil
 }

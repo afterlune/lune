@@ -62,16 +62,17 @@ func TestPrunePreservesFailuresAndNonReadEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name+"-"+tc.kind, func(t *testing.T) {
 			msg := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("keep the decision")}
-			call := model.InputFunctionCall{CallID: "reused", Name: tc.name, Arguments: "{}"}
+			call := model.InputFunctionCall{CallID: "reused", Name: tc.name, Arguments: `{"path":"note.txt"}`}
 			out := model.InputFunctionCallOutput{CallID: call.CallID, Outcome: model.ToolOutcome{Kind: tc.kind}, Output: model.NewToolOutputText(strings.Repeat("evidence\n", 2400))}
-			read := model.InputFunctionCall{CallID: call.CallID, Name: "read_file", Arguments: "{}"}
+			read := model.InputFunctionCall{CallID: call.CallID, Name: "read_file", Arguments: `{"path":"other.txt"}`}
 			large := model.InputFunctionCallOutput{CallID: call.CallID, Outcome: model.ToolOutcome{Kind: model.OutcomeSuccess}, Output: model.NewToolOutputText(strings.Repeat("audit\n", 10500))}
 			req := model.ModelRequest{Input: model.NewResponseInputItems(msg, call, out, msg, read, large, msg)}
 			plan, err := contextengine.PlanLocal(req, 32000, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			items, _ := pruneOldText(req, plan)
+			compactor := trialCompactor{sources: map[string]string{"note.txt": *out.Output.Text, "other.txt": *large.Output.Text}}
+			items, _ := compactor.pruneOldText(req, plan)
 			if len(items) != 7 || !reflect.DeepEqual(items[2], out) || reflect.DeepEqual(items[5], large) {
 				t.Fatal("lost protected evidence or failed to prune the later read")
 			}
