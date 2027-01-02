@@ -42,6 +42,12 @@ func main() {
 	if err != nil {
 		t.Skip("Go toolchain is unavailable")
 	}
+	// Keep a cold standard library build out of the service readiness deadline.
+	build := exec.CommandContext(t.Context(), goPath, "build", "-o", "server", "server.go")
+	build.Dir = workspace
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build test service: %v\n%s", err, output)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -67,20 +73,19 @@ func main() {
 
 	identity := publictool.CallIdentity{SessionID: "service-session", ExecutionID: "first-execution", AgentID: "lead", InvocationID: "start-service"}
 	ctx := WithPermissionMode(publictool.WithCallIdentity(context.Background(), identity), string(PermissionModeWorkspace))
-	command := fmt.Sprintf("%s run server.go %d", shellQuote(goPath), port)
+	command := fmt.Sprintf("./server %d", port)
 	arguments, err := json.Marshal(map[string]any{"command": command, "background": true, "yield_time_ms": 1000, "sandbox_permissions": "network", "justification": "Serve the loopback health check"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The host must be able to reach the service outside the offline namespace.
-	toolchainPaths := []string{filepath.Dir(filepath.Dir(goPath))}
-	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, "", nil, toolchainPaths, true)
+	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, "", nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy.Network = true
 	ctx = withEffectiveSandboxPolicy(ctx, policy)
-	result := (CommandTool{Workspace: workspace, Manager: manager, CommandToolchainPaths: toolchainPaths}).Run(ctx, arguments)
+	result := (CommandTool{Workspace: workspace, Manager: manager}).Run(ctx, arguments)
 	if result.Err != nil || result.Details == nil || result.Details.Command == nil || !result.Details.Command.Command.Background {
 		t.Fatalf("start service result = %#v", result)
 	}
