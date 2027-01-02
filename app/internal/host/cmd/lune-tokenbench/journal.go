@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
@@ -17,6 +18,7 @@ import (
 // Deliberately exclude account, session, request and execution IDs, tool
 // arguments, raw responses, and provider error text from portable reports.
 type attemptReport struct {
+	OutputLimit   int64              `json:"maxOutputTokens,omitempty"`
 	Turn          int                `json:"turn"`
 	Phase         string             `json:"phase"`
 	Attempt       int                `json:"attempt"`
@@ -65,7 +67,7 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 		c.PurposeUsage.add(r)
 		_, reason := measuredCache(r)
 		measured := r.Available && r.EstimatedInputTokens == 0 && r.Usage.InputTokens > 0 && r.Usage.TotalTokens > 0
-		c.Attempts = append(c.Attempts, attemptReport{Turn: turns[r.ExecutionID], Phase: cachePhase(r), Attempt: r.RequestAttempt, Failed: r.Failed, Changes: r.RequestChanges, Prefix: r.Prefix, Usage: r.Usage, Measured: measured, CacheMeasured: reason == "", Timing: r.Timing})
+		c.Attempts = append(c.Attempts, attemptReport{Turn: turns[r.ExecutionID], Phase: cachePhase(r), Attempt: r.RequestAttempt, Failed: r.Failed, Changes: r.RequestChanges, Prefix: r.Prefix, Usage: r.Usage, Measured: measured, CacheMeasured: reason == "", Timing: r.Timing, OutputLimit: r.MaxOutputTokens})
 		c.Measured = c.Measured && measured
 		c.CacheMeasured = c.CacheMeasured && reason == ""
 		totals.AddRequest(r)
@@ -95,10 +97,18 @@ func sameCosts(a, b core.UsageTotals) bool {
 // cases. Only actual reported usage is charged after a successful call.
 type labStore struct{ storage.SessionStore }
 
+const reservationMargin = 1024
+
+var errSummaryNotReserved = fmt.Errorf("summary not sent: %w", modelruntime.ErrTokenBudgetExceeded)
+
 func (labStore) Capabilities() []string { return []string{"durable", "shared"} }
 func (s labStore) ReserveExecutionTokens(ctx context.Context, id string, input, output int64) (storage.TokenReservation, bool, error) {
 	if modelruntime.RequestTraceFromContext(ctx).ReservationFloor == 0 {
 		input *= 4
 	}
-	return s.SessionStore.ReserveExecutionTokens(ctx, id, input+1024, output)
+	r, allowed, err := s.SessionStore.ReserveExecutionTokens(ctx, id, input+reservationMargin, output)
+	if err == nil && !allowed && modelruntime.UsagePurposeFromContext(ctx) == modelruntime.UsagePurposeCompaction {
+		err = errSummaryNotReserved
+	}
+	return r, allowed, err
 }

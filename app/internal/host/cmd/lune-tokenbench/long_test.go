@@ -22,6 +22,7 @@ import (
 
 func TestBenchmarkJournalDoesNotRollAt200(t *testing.T) {
 	s := cacheSample(230, 100, 40)
+	s.Requests[139].MaxOutputTokens = 37
 	s.Totals.CacheInput = s.Totals.Input
 	var c caseReport
 	c.Model, c.Provider = "actual", "host"
@@ -52,7 +53,7 @@ func TestBenchmarkJournalDoesNotRollAt200(t *testing.T) {
 		if c.PurposeUsage["main"].Reasoning != 229*2 || c.PurposeUsage["compaction"].Reasoning != 2 {
 			t.Fatal("per-purpose reasoning tokens disagree with the journal")
 		}
-		if !c.CacheMeasured || c.RequestCount != 230 || c.Usage.Total != 230*110 || c.PurposeUsage["main"].Requests != 229 || len(c.Attempts) != 230 || c.Attempts[131].Phase != "after-compaction" {
+		if !c.CacheMeasured || c.RequestCount != 230 || c.Usage.Total != 230*110 || c.PurposeUsage["main"].Requests != 229 || len(c.Attempts) != 230 || c.Attempts[131].Phase != "after-compaction" || c.Attempts[139].OutputLimit != 37 {
 			t.Fatal("journal was truncated or double counted")
 		}
 	}
@@ -186,6 +187,117 @@ func TestCommandEvidenceRequiresVerificationAfterEdits(t *testing.T) {
 	e.observe(&c, &d, command("second", &ok))
 	if len(e.verified) != 2 || c.ToolFailures != 2 || c.ToolRetries != 2 || d.ToolFailures != 2 || d.ToolRetries != 2 || d.SuccessfulRetries != 2 || d.FailedCommands != 2 || d.LastExit == nil || *d.LastExit != 0 {
 		t.Fatal("incorrect retry evidence")
+	}
+}
+
+func localAnswerSuite(t *testing.T, cost func() int64) longSuite {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		total := cost()
+		response := model.ModelResponse{Status: "completed", Usage: model.ResponseUsage{InputTokens: total - 10, OutputTokens: 10, TotalTokens: total},
+			Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "Done."}}}}}
+		encoded, _ := json.Marshal(response)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", encoded)
+	}))
+	t.Cleanup(server.Close)
+	project := core.DefaultProjectConfig()
+	project.Models.DefaultProfile = "test"
+	project.Models.Profiles["test"] = model.ModelProfile{Provider: "test", Model: "demo", ContextWindow: 1000000}
+	project.Models.Providers["test"] = model.ProviderConfig{Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: rand.Text()}
+	return longSuite{project: project, report: benchmarkReport{Live: true, Profile: "test", Provider: "test"}}
+}
+
+func TestEarlySummaryLeavesWarmMainRequest(t *testing.T) {
+	var calls atomic.Int32
+	s := localAnswerSuite(t, func() int64 { calls.Add(1); return 6010 })
+	tasks, err := selectedScenarios("routing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := tasks[0]
+	ctx := t.Context()
+	trace := &trialTrace{live: true}
+	host, err := s.open(ctx, labExecutor{workspace: t.TempDir()}, t.TempDir(), &scenarioReplay{scenario: task}, trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.close()
+	session, err := host.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.SetSessionSettings(ctx, session.ID, s.settings(task)); err != nil {
+		t.Fatal(err)
+	}
+	for i, text := range []string{strings.Repeat("x", 15500), "Continue."} {
+		input, err := core.NewTaskInput(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace.begin(&turnEvidence{Turn: i + 1}, text)
+		limit := int64(caseBudget)
+		if i == 1 {
+			limit = 12000
+		}
+		result, err := host.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, NoInteractiveDecisions: true,
+			Execution: core.ExecutionOptions{TokenBudget: limit, ModelMaxAttempts: 1}})
+		if err != nil || result.Status != core.TaskCompleted || trace.turn.Main != 1 || calls.Load() != int32(i+1) {
+			t.Fatalf("turn %d status=%s calls=%d main=%d reason=%s err=%v", i+1, result.Status, calls.Load(), trace.turn.Main, result.BudgetReason, err)
+		}
+	}
+	events, err := host.RuntimeEventsAfter(ctx, session.ID, 0, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range events {
+		var event core.Event
+		if err := json.Unmarshal(row.Payload, &event); err != nil {
+			t.Fatal(err)
+		}
+		if d := event.Compaction; d != nil && d.Stage == "skipped" && d.BeforeTokens >= 6000 {
+			return
+		}
+	}
+	t.Fatal("expected a deferred automatic summary")
+}
+
+func TestLiveReminderUsesCommittedSessionCost(t *testing.T) {
+	var cost atomic.Int64
+	var calls atomic.Int32
+	s := localAnswerSuite(t, func() int64 { calls.Add(1); return cost.Load() })
+	task := longScenarios()[0]
+	e := labExecutor{workspace: t.TempDir(), tests: newTestRuns(task)}
+	if err := installFiles(e.workspace, task.Files); err != nil {
+		t.Fatal(err)
+	}
+	trace := &trialTrace{live: true}
+	host, err := s.open(t.Context(), e, t.TempDir(), &scenarioReplay{scenario: task}, trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.close()
+	input, err := core.NewTaskInput(task.Turns[0].Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cost      int64
+		wantCalls int32
+	}{{12000, 1}, {10500, 2}} {
+		cost.Store(tc.cost)
+		calls.Store(0)
+		session, err := host.CreateSession(t.Context(), json.RawMessage("null"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace.begin(&turnEvidence{Turn: 1}, task.Turns[0].Task)
+		result, err := host.RunTask(t.Context(), core.TaskRequest{SessionID: session.ID, Input: input,
+			Execution: core.ExecutionOptions{TokenBudget: caseBudget, ModelMaxAttempts: 1}})
+		if err != nil || result.Status != core.TaskCompleted || calls.Load() != tc.wantCalls ||
+			trace.turn.ReminderSkipped != (tc.wantCalls == 1) || trace.turn.VerificationPrompted != (tc.wantCalls == 2) {
+			t.Fatalf("cost=%d status=%s calls=%d err=%v", tc.cost, result.Status, calls.Load(), err)
+		}
 	}
 }
 

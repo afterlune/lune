@@ -15,6 +15,13 @@ import (
 func TestClassifyLongVerificationGaps(t *testing.T) {
 	runs := newTestRuns(longScenarios()[0])
 	runs.submitted["e"] = "rev"
+	runs.record("aborted", "test", "rev", testPassed)
+	if got := runs.verificationGap("aborted", turnEvidence{}); got != "not_submitted" {
+		t.Fatalf("test without a submission: %q", got)
+	}
+	if got := runs.verificationGap("paused", turnEvidence{}); got != "not_submitted" {
+		t.Fatalf("no submission or test: %q", got)
+	}
 	// A zero exit from an unrelated or compound command cannot verify a submission.
 	zero := 0
 	d := turnEvidence{Commands: 1, LastExit: &zero}
@@ -121,6 +128,51 @@ func TestRoutingRevisionInSandbox(t *testing.T) {
 	}
 }
 
+func TestVerificationLeavesBudgetForLaterTurns(t *testing.T) {
+	// The same remaining budget can pay for feedback on the last turn,
+	// but cannot also sustain another edit and test cycle.
+	saved := core.Session{
+		SessionUsage:  core.UsageTotals{Total: 80000, Requests: 12, Measured: 12},
+		UsageRequests: []core.UsageRecord{{Request: 12, ExecutionID: "e", Usage: core.Usage{TotalTokens: 7400}}},
+	}
+	if !verificationFits(saved, "e", 0) || verificationFits(saved, "e", 1) || verificationFits(saved, "stale", 0) {
+		t.Fatal("incorrect remaining-turn forecast")
+	}
+	saved.SessionUsage.Total = caseBudget - 2*7400 - reservationMargin
+	if !verificationFits(saved, "e", 0) {
+		t.Fatal("exact fit rejected")
+	}
+	saved.SessionUsage.Total++
+	if verificationFits(saved, "e", 0) {
+		t.Fatal("accepted feedback without room for a final answer")
+	}
+	saved.SessionUsage.Total = 10000
+	saved.SessionUsage.Measured--
+	if verificationFits(saved, "e", 0) {
+		t.Fatal("forecast trusted missing usage")
+	}
+}
+
+func TestVerificationReusesSettledReservationMargin(t *testing.T) {
+	// The first fee turn ended with a large read still in context.
+	saved := core.Session{
+		SessionUsage:  core.UsageTotals{Total: 41678, Requests: 11, Measured: 11},
+		UsageRequests: []core.UsageRecord{{Request: 11, ExecutionID: "fee", Usage: core.Usage{TotalTokens: 6341}}},
+	}
+	if !verificationFits(saved, "fee", 2) {
+		t.Fatal("repeated the temporary reservation margin for every future request")
+	}
+	saved.SessionUsage.Total = caseBudget - 8*6341 - reservationMargin + 1
+	if verificationFits(saved, "fee", 2) {
+		t.Fatal("forgot later turns or the last reservation")
+	}
+	saved.SessionUsage.Unconfirmed = 1
+	saved.SessionUsage.Total = 41678
+	if verificationFits(saved, "fee", 2) {
+		t.Fatal("trusted unsettled requests")
+	}
+}
+
 func TestVerificationReminderContract(t *testing.T) {
 	const want = "No passing test is recorded for the current files in this turn. Review the latest changes against earlier requirements that still apply. Run go test ./... as a standalone command after the last edit. If it fails, inspect the output, correct the issue and rerun the test. If blocked, report what remains unverified."
 	if verificationReminder != want {
@@ -181,6 +233,7 @@ func TestVerificationCannotCreditAnUnchangedClaim(t *testing.T) {
 			t.Fatalf("turn %d: expected exactly one reminder, got %d requests, status %s, error %v", i+1, trace.turn.Main, result.Status, err)
 		}
 		turns[result.ExecutionID] = i + 1
+		e.tests.submitted[result.ExecutionID] = e.tests.revision(e.workspace)
 	}
 	if err := collectEvents(t.Context(), host.Core, session.ID, &report, turns, e.tests); err != nil {
 		t.Fatal(err)

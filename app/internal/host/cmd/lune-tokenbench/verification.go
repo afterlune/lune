@@ -19,6 +19,25 @@ type verificationHook struct {
 	client    *core.Core
 	workspace string
 	tests     *testRuns
+	trace     *trialTrace
+}
+
+// A reminder normally needs a test request and a final answer. Leave room
+// for an edit, a test and an answer per later turn, using the most recent
+// measured request as a forecast. The store still enforces the hard cap.
+func verificationFits(saved core.Session, execution string, later int) bool {
+	u := saved.SessionUsage
+	if len(saved.UsageRequests) == 0 || u.Requests != u.Measured || u.Unconfirmed != 0 || u.Total >= caseBudget || later < 0 {
+		return false
+	}
+	last := saved.UsageRequests[len(saved.UsageRequests)-1]
+	if last.ExecutionID != execution || last.Request != u.Requests || last.Usage.TotalTokens <= 0 || last.Usage.TotalTokens > u.Total {
+		return false
+	}
+	// Each serial request settles at its measured cost before the next
+	// reservation. Only one framing margin is outstanding at a time.
+	requests := int64(2 + 3*later)
+	return last.Usage.TotalTokens <= (caseBudget-u.Total-reservationMargin)/requests
 }
 
 func (h *verificationHook) BeforeFinalize(ctx context.Context, in ext.FinalizeInput) (ext.FinalizeDecision, error) {
@@ -54,6 +73,17 @@ func (h *verificationHook) BeforeFinalize(ctx context.Context, in ext.FinalizeIn
 	}
 	if result.VerifiedTurns == 1 {
 		return ext.FinalizeDecision{}, nil
+	}
+	if h.trace != nil && h.trace.live {
+		saved, err := h.client.GetSession(ctx, in.SessionID)
+		if err != nil {
+			return ext.FinalizeDecision{}, err
+		}
+		d := h.trace.turn
+		if !verificationFits(saved, in.ExecutionID, len(h.tests.task.Turns)-d.Turn) {
+			d.ReminderSkipped = true
+			return ext.FinalizeDecision{}, nil
+		}
 	}
 	return ext.FinalizeDecision{Action: ext.FinalizeInjectMessage, DeveloperMessage: verificationReminder, StateUpdates: map[string]json.RawMessage{verificationKey: json.RawMessage("true")}}, nil
 }

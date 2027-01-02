@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,9 +12,181 @@ import (
 
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 	"github.com/afterlune/lune/app/tools"
 )
+
+func TestEarlySummaryPricesPreservedInput(t *testing.T) {
+	// The newest tool body is large enough for a summary, but even an
+	// empty replacement cannot satisfy the target with this fixed prompt.
+	in := core.ContextCompactionRequest{
+		Request: model.ModelRequest{Instructions: strings.Repeat("x", 21000), Input: model.NewResponseInputItems(
+			model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("prior handoff")},
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")},
+			model.InputFunctionCall{CallID: "read", Name: "read_file", Arguments: `{"path":"note.txt"}`},
+			model.InputFunctionCallOutput{CallID: "read", Output: model.NewToolOutputText(strings.Repeat("a", 17000))})},
+		ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold, Reason: "threshold",
+		Summarize: func(context.Context, model.ModelRequest) (string, error) {
+			t.Fatal("impossible target spent a summary request")
+			return "", nil
+		},
+	}
+	before, _ := json.Marshal(in.Request)
+	r, err := (trialCompactor{pressure: true}).Compact(t.Context(), in)
+	after, _ := json.Marshal(in.Request)
+	if err != nil || r.Compacted || r.Before < r.Threshold || string(before) != string(after) {
+		t.Fatalf("before=%d threshold=%d err=%v", r.Before, r.Threshold, err)
+	}
+}
+
+func TestEarlySummaryReservationBoundary(t *testing.T) {
+	ctx := t.Context()
+	store := labStore{memory.NewSessionStore()}
+	if err := store.SetExecutionTokenBudget(ctx, "s", "e", 17996); err != nil {
+		t.Fatal(err)
+	}
+	p := trialCompactor{pressure: true}
+	in := core.ContextCompactionRequest{
+		Request: model.ModelRequest{Input: model.NewResponseInputItems(
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("x", 23000))},
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})},
+		ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold, Reason: "threshold",
+	}
+	denied := func(ctx context.Context, req model.ModelRequest) (string, error) {
+		summary := modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction)
+		_, allowed, err := store.ReserveExecutionTokens(summary, "e", modelruntime.EstimateInputTokens(req), *req.MaxOutputTokens)
+		if allowed || !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+			t.Fatal("expected cold reservation denial", err)
+		}
+		return "", err
+	}
+	in.Summarize = denied
+	r, err := p.Compact(ctx, in)
+	if err != nil || r.Compacted || r.Before < r.Threshold {
+		t.Fatalf("early summary blocked task: %+v %v", r, err)
+	}
+	if n, err := store.ExecutionRequestCount(ctx, "e"); err != nil || n != 0 {
+		t.Fatal("denied attempt was charged", n, err)
+	}
+	in.Force = true
+	if _, err := p.Compact(ctx, in); !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+		t.Fatal("forced summary denial ignored", err)
+	}
+	in.Force = false
+	in.Summarize = func(context.Context, model.ModelRequest) (string, error) {
+		return "", modelruntime.ErrTokenBudgetExceeded
+	}
+	if _, err := p.Compact(ctx, in); !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+		t.Fatal("post-dispatch error ignored", err)
+	}
+	// A rejected second batch must not hide an already sent request.
+	long := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("x", 17000))}
+	in.Request.Input = model.NewResponseInputItems(long, long, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})
+	batches := 0
+	in.Summarize = func(context.Context, model.ModelRequest) (string, error) {
+		batches++
+		if batches == 1 {
+			return "earlier progress", nil
+		}
+		return "", errSummaryNotReserved
+	}
+	if _, err := p.Compact(ctx, in); batches != 2 || !errors.Is(err, errSummaryNotReserved) {
+		t.Fatalf("unexpected partial summary result after %d batches: %v", batches, err)
+	}
+	warm := modelruntime.WithRequestTrace(ctx, modelruntime.RequestTrace{ReservationFloor: 5785})
+	if _, ok, err := store.ReserveExecutionTokens(warm, "e", 5785, 1000); err != nil || !ok {
+		t.Fatal("warm request no longer fits", err)
+	}
+	if _, ok, err := store.ReserveExecutionTokens(ctx, "e", 5785, 1000); err != nil || ok {
+		t.Fatal("main reservation cap lost", err)
+	}
+}
+
+func TestPressureCompactsOneAuditReread(t *testing.T) {
+	tasks, err := selectedScenarios("rate-revision")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := tasks[0]
+	settings := (longSuite{}).settings(task)
+	input := model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\nReviewed the audits.")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(task.Turns[0].Task)},
+		model.InputFunctionCall{CallID: "read", Name: "read_file", Arguments: `{"path":"audit-2.log"}`},
+		model.InputFunctionCallOutput{CallID: "read", Output: model.NewToolOutputText(task.Files["audit-2.log"])},
+	)
+	for _, measured := range []int64{6493, 9964} {
+		result, err := (trialCompactor{pressure: true}).Compact(t.Context(), core.ContextCompactionRequest{
+			Request: model.ModelRequest{Input: input}, Reason: "threshold", MeasuredInputTokens: measured,
+			ContextWindow: *settings.ContextWindow, ReserveOutputTokens: *settings.ReserveOutputTokens, Ratio: *settings.AutoCompactThreshold,
+			Summarize: func(context.Context, model.ModelRequest) (string, error) {
+				return `{"handoff":"reviewed","tool_results":{"read":"current evidence"}}`, nil
+			},
+		})
+		if err != nil || !result.Compacted || result.After >= result.Threshold || result.Threshold > measured {
+			t.Fatalf("input=%d threshold=%d after=%d err=%v", measured, result.Threshold, result.After, err)
+		}
+		raw, _ := json.Marshal(result.Items)
+		if !strings.Contains(string(raw), "current evidence") || !strings.Contains(string(raw), task.Turns[0].Task) {
+			t.Fatal("lost the active instruction or its tool summary")
+		}
+	}
+}
+
+func TestPressureDefersRepeatedSummariesOfSmallHead(t *testing.T) {
+	// Recreate the observed volume without storing the model transcript.
+	// The current turn is large in aggregate, but neither output is a
+	// standalone summary target. Only the short old handoff can shrink.
+	user := func(text string) model.InputMessage {
+		return model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(text)}
+	}
+	items := []model.InputItem{
+		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\nReviewed the audits.")},
+		user("Apply the latest fee."),
+	}
+	for i, size := range []int{8700, 8951} {
+		id := fmt.Sprint(i)
+		items = append(items, model.InputFunctionCall{CallID: id, Name: "read_file", Arguments: `{"path":"audit-2.log"}`},
+			model.InputFunctionCallOutput{CallID: id, Output: model.NewToolOutputText(strings.Repeat("x", size))})
+	}
+	for _, sources := range []map[string]string{nil, {}} {
+		p := trialCompactor{pressure: true, sources: sources}
+		calls := 0
+		in := core.ContextCompactionRequest{
+			Request: model.ModelRequest{Input: model.NewResponseInputItems(items...)}, Reason: "threshold",
+			ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold,
+			Summarize: func(context.Context, model.ModelRequest) (string, error) {
+				calls++
+				return "Reviewed the audits.", nil
+			},
+		}
+		for _, before := range []int64{5830, 6088, 6212} {
+			in.MeasuredInputTokens = before
+			result, err := p.Compact(t.Context(), in)
+			if err != nil || result.Compacted || calls != 0 {
+				t.Fatalf("repeated summary at %d tokens: calls=%d err=%v", before, calls, err)
+			}
+		}
+		for _, mode := range []string{"forced", "normal threshold", "next turn"} {
+			next := in
+			switch mode {
+			case "forced":
+				next.Force = true
+			case "normal threshold":
+				next.MeasuredInputTokens = pressureWindow - pressureReserve
+			case "next turn":
+				next.Request.Input = model.NewResponseInputItems(append(items, user("Apply the waiver."))...)
+			}
+			calls = 0
+			result, err := p.Compact(t.Context(), next)
+			if err != nil || !result.Compacted || calls == 0 {
+				t.Fatalf("%s did not compact: calls=%d err=%v", mode, calls, err)
+			}
+		}
+	}
+}
 
 func TestSingleCommandAuditSummary(t *testing.T) {
 	helper := os.Getenv("LUNE_TEST_SANDBOX")

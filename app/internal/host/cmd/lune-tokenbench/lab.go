@@ -249,6 +249,10 @@ func (r *testRuns) verificationGap(execution string, d turnEvidence) string {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// An interrupted turn can record a test before it has a submission to compare.
+	if r.submitted[execution] == "" {
+		return "not_submitted"
+	}
 	gap := "no_standalone_test"
 	for key, a := range r.tested {
 		if key[0] != execution {

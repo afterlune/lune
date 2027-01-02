@@ -24,12 +24,14 @@ import (
 )
 
 const (
-	reportVersion     = 5
-	caseBudget        = 100_000
-	caseTimeout       = 10 * time.Minute
-	pressureWindow    = int64(16384)
-	pressureReserve   = int64(2048)
-	pressureThreshold = 0.8
+	reportVersion   = 5
+	caseBudget      = 100_000
+	caseTimeout     = 10 * time.Minute
+	pressureWindow  = int64(16384)
+	pressureReserve = int64(2048)
+	// A single audit reread can otherwise occupy every remaining request
+	// without crossing the context threshold before the case budget runs out.
+	pressureThreshold = 0.4
 )
 
 type longOptions struct {
@@ -188,7 +190,7 @@ func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
 	if !live {
 		report.Protocol = "replay"
 	}
-	report.Contract = fingerprint([]any{tasks, project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout, verificationReminder})
+	report.Contract = fingerprint([]any{tasks, project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout, verificationReminder, reservationMargin})
 	// A resumed report may span builds. Record the runner per trial so
 	// a mixed experiment cannot silently change the default.
 	exe, err := os.Executable()
@@ -267,8 +269,9 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	}
 	cfg := core.Config{Logger: slog.New(slog.DiscardHandler), Workspace: e.workspace, StateDir: state, ProjectConfig: &s.project, Tools: available,
 		SessionStore: db.Session(), LeaseGuard: db, PermissionCeiling: core.PermissionWorkspace, PermissionPolicy: set.PermissionPolicy(nil), ProtocolAdapters: modeladapters.Adapters()}
-	if s.report.Paired || s.report.Scenario != "" {
-		var compactor trialCompactor
+	pressure := replay.scenario.pressure() && !replay.scenario.questions()
+	if s.report.Paired || s.report.Scenario != "" || pressure {
+		compactor := trialCompactor{pressure: pressure}
 		if s.report.Strategy == "prune" {
 			compactor.sources = replay.scenario.Files
 		}
@@ -315,7 +318,7 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	if trace != nil {
 		trace.attach(&cfg, s.report.Provider)
 	}
-	proof := &verificationHook{workspace: e.workspace, tests: e.tests}
+	proof := &verificationHook{workspace: e.workspace, tests: e.tests, trace: trace}
 	if e.tests != nil && !replay.scenario.questions() {
 		cfg.BeforeFinalizeHooks = []ext.BeforeFinalizeHook{proof}
 	}
@@ -388,7 +391,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 		defer func() { c.ReplayContext = replay.meter.rows }()
 	}
 	var trace *trialTrace
-	if s.report.Scenario != "" || s.report.Paired || s.oauthHelper != "" {
+	if s.report.Scenario != "" || s.report.Paired || s.report.Live {
 		trace = &trialTrace{live: s.report.Live, overview: task.ID == "overview", recall: task.recall()}
 	}
 	host, err := s.open(ctx, e, state, replay, trace)
@@ -487,8 +490,11 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 			if trace != nil && trace.blocked != nil {
 				c.HTTPStatus = trace.blocked.StatusCode
 				c.ErrorType = string(trace.blocked.Category)
-				if trace.blocked.Code == "unverified_usage" {
+				switch trace.blocked.Code {
+				case "unverified_usage":
 					c.ErrorType = "unverified_or_exhausted_budget"
+				case "max_output_tokens", "incomplete_response":
+					c.ErrorType = trace.blocked.Code
 				}
 			}
 			if result.BudgetReason != "" {

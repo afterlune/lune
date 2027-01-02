@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,12 +15,54 @@ import (
 // Only the read-only fixtures verified after every turn can serve as a
 // recovery source. Never substitute a current file for a historical version.
 func (p trialCompactor) recoverable(call model.InputFunctionCall, text string) bool {
-	var args struct{ Path string }
+	var args struct {
+		Path  string
+		Start *int `json:"start_line"`
+		Limit *int
+	}
 	if call.Name != "read_file" || json.Unmarshal([]byte(call.Arguments), &args) != nil {
 		return false
 	}
 	name, err := safeRelativePath(args.Path)
-	return err == nil && name == args.Path && !editableFixture(name) && p.sources[name] == text
+	source, ok := p.sources[name]
+	if err != nil || name != args.Path || editableFixture(name) || !ok || text == "" {
+		return false
+	}
+	start := 1
+	if args.Start != nil {
+		start = *args.Start
+	}
+	if start < 1 || args.Limit != nil && *args.Limit < 1 {
+		return false
+	}
+	// Imported reads contain raw file text. Tool pages carry line numbers
+	// and a continuation footer. Verify every returned line and the footer
+	// against the immutable source; never consult the current workspace.
+	if text == source {
+		return start == 1 && (args.Limit == nil || strings.Count(strings.TrimSuffix(text, "\n"), "\n") < *args.Limit)
+	}
+	next := start
+	for n := 1; n < start; n++ {
+		_, rest, ok := strings.Cut(source, "\n")
+		if !ok {
+			return false
+		}
+		source = rest
+	}
+	for source != "" && !strings.HasPrefix(text, "\n[") {
+		line, rest, newline := strings.Cut(source, "\n")
+		if newline {
+			line = strings.TrimSuffix(line, "\r")
+		}
+		text, ok = strings.CutPrefix(text, fmt.Sprintf("%d | %s\n", next, line))
+		if !ok {
+			return false
+		}
+		source = rest
+		next++
+	}
+	return next > start && (args.Limit == nil || next-start <= *args.Limit) &&
+		text == fmt.Sprintf("\n[next_start_line=%d; more=%t; line_truncated=false]", next, source != "")
 }
 
 func completedRead(out model.InputFunctionCallOutput) bool {
@@ -27,20 +70,23 @@ func completedRead(out model.InputFunctionCallOutput) bool {
 }
 
 func (p trialCompactor) pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.InputItem, int64) {
-	if len(plan.Prefix) > 0 || len(plan.Head) == 0 {
+	if p.sources == nil || len(plan.Head) == 0 {
 		return nil, 0
 	}
 	if _, _, err := contextengine.SummaryCuts(plan.Head, nil); err != nil {
 		return nil, 0
 	}
 	var items []model.InputItem
-	for _, target := range contextengine.SummaryTargets(plan.Head, 0, contextengine.LargeToolOutputTokens) {
-		item := plan.Head[target.CallIndex]
+	// Start at the newest eligible exchange, retaining the longest possible
+	// cache prefix. Only the completed head of an intra-turn split is eligible.
+	targets := contextengine.SummaryTargets(plan.Head, len(plan.Prefix), contextengine.LargeToolOutputTokens)
+	for _, target := range slices.Backward(targets) {
+		item := request.Input.Items[target.CallIndex]
 		if raw, ok := item.(model.UnknownInputItem); ok {
 			item, _ = model.DecodeInputItem(raw.Raw)
 		}
 		call, ok := item.(model.InputFunctionCall)
-		out := plan.Head[target.Index].(model.InputFunctionCallOutput)
+		out := request.Input.Items[target.Index].(model.InputFunctionCallOutput)
 		if !ok || !completedRead(out) ||
 			out.Output.Text == nil || len(out.Output.Parts) > 0 || !p.recoverable(call, *out.Output.Text) {
 			continue
@@ -61,14 +107,10 @@ func (p trialCompactor) pruneOldText(request model.ModelRequest, plan contexteng
 		}
 		out.Output = model.NewToolOutputText(clipped)
 		items[target.Index] = out
+		request.Input = model.NewResponseInputItems(items...)
+		if after := modelruntime.EstimateInputTokens(request); after < plan.Before && after <= min(plan.Target, plan.Hard) {
+			return items, after
+		}
 	}
-	if items == nil {
-		return nil, 0
-	}
-	request.Input = model.NewResponseInputItems(items...)
-	after := modelruntime.EstimateInputTokens(request)
-	if after >= plan.Before || after > min(plan.Target, plan.Hard) {
-		return nil, 0
-	}
-	return items, after
+	return nil, 0
 }

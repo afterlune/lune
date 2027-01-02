@@ -12,7 +12,95 @@ import (
 
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/tools"
 )
+
+func TestPruneNumberedPageInLongTurn(t *testing.T) {
+	const args = `{"path":"source.txt","start_line":2,"limit":190}`
+	files := map[string]string{"source.txt": strings.Repeat(strings.Repeat("a", 96)+"\r\n", 240)}
+	root := t.TempDir()
+	if err := installFiles(root, files); err != nil {
+		t.Fatal(err)
+	}
+	page := (tools.ReadFileTool{Workspace: root}).Run(t.Context(), json.RawMessage(args))
+	if page.Err != nil || !strings.Contains(page.Output, "more=true") {
+		t.Fatal("missing tool page", page.Err)
+	}
+	p := trialCompactor{sources: files, pressure: true}
+	call := model.InputFunctionCall{CallID: "one", Name: "read_file", Arguments: args}
+	if !p.recoverable(call, page.Output) {
+		t.Fatal("rejected exact tool output")
+	}
+	for _, bad := range []string{
+		strings.Replace(page.Output, "2 | a", "2 | z", 1),
+		strings.Replace(page.Output, "more=true", "more=false", 1),
+		strings.Replace(page.Output, "line_truncated=false", "line_truncated=true", 1),
+		page.Output + "extra",
+	} {
+		if p.recoverable(call, bad) {
+			t.Fatal("accepted altered page")
+		}
+	}
+	wrong := call
+	wrong.Arguments = `{"path":"source.txt","start_line":3}`
+	if p.recoverable(wrong, page.Output) {
+		t.Fatal("accepted different start line")
+	}
+	input := model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Keep this instruction.")},
+		call, model.InputFunctionCallOutput{CallID: "one", Output: model.NewToolOutputText(page.Output)},
+		model.InputFunctionCall{CallID: "two", Name: "command", Arguments: `{}`},
+		model.InputFunctionCallOutput{CallID: "two", Output: model.NewToolOutputText("current result")})
+	req := model.ModelRequest{Input: input}
+	before, _ := json.Marshal(req)
+	inputOpts := core.ContextCompactionRequest{Request: req, MeasuredInputTokens: 6300, Reason: "threshold",
+		ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold,
+		Summarize: func(context.Context, model.ModelRequest) (string, error) {
+			t.Fatal("unnecessary model call")
+			return "", nil
+		}}
+	res, err := p.Compact(t.Context(), inputOpts)
+	if err != nil || res.Strategy != "prune" || len(res.Items) != len(input.Items) || res.After >= res.Threshold {
+		t.Fatalf("unexpected compaction: strategy=%s after=%d err=%v", res.Strategy, res.After, err)
+	}
+	for i, v := range input.Items {
+		if reflect.DeepEqual(v, res.Items[i]) == (i == 2) {
+			t.Fatalf("incorrect change to item %d", i)
+		}
+	}
+	after, _ := json.Marshal(req)
+	if string(after) != string(before) {
+		t.Fatal("source history mutated")
+	}
+	t.Logf("numbered page: %d -> %d estimated tokens, zero summaries", res.Before, res.After)
+}
+
+func TestPruneStopsAtTargetAndPreservesPrefix(t *testing.T) {
+	files := map[string]string{"first": strings.Repeat("a", 17000), "second": strings.Repeat("b", 26000)}
+	var items []model.InputItem
+	for _, name := range []string{"first", "second"} {
+		items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(name)},
+			model.InputFunctionCall{CallID: name, Name: "read_file", Arguments: fmt.Sprintf(`{"path":%q}`, name)},
+			model.InputFunctionCallOutput{CallID: name, Output: model.NewToolOutputText(files[name])})
+	}
+	items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})
+	in := core.ContextCompactionRequest{Request: model.ModelRequest{Input: model.NewResponseInputItems(items...)},
+		Reason: "threshold", ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold,
+		Summarize: func(context.Context, model.ModelRequest) (string, error) {
+			t.Fatal("unexpected model call")
+			return "", nil
+		}}
+	p := trialCompactor{pressure: true, sources: files}
+	res, err := p.Compact(t.Context(), in)
+	if err != nil || res.Strategy != "prune" || len(res.Items) != len(items) || !reflect.DeepEqual(res.Items[:5], items[:5]) || reflect.DeepEqual(res.Items[5], items[5]) {
+		t.Fatal("changed an earlier read after reaching the target", err)
+	}
+	in.Request.Input = model.NewResponseInputItems(res.Items...)
+	again, err := p.Compact(t.Context(), in)
+	if err != nil || again.Compacted {
+		t.Fatal("repeated compaction", err)
+	}
+}
 
 func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
 	large := "first\n" + strings.Repeat("old evidence 界", 3800) + "\nlast"
