@@ -37,6 +37,7 @@ type benchmarkReport struct {
 }
 
 type caseReport struct {
+	ReplayContext     []replayContext  `json:"replayContext,omitempty"`
 	Diagnostics       []turnEvidence   `json:"diagnostics,omitempty"`
 	CompactionFailure string           `json:"compactionFailure,omitempty"`
 	Runner            string           `json:"runner,omitempty"`

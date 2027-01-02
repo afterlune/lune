@@ -32,6 +32,8 @@ CASES = {
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["AssessmentAnswerDiagnostics", "AssessmentHistoryTreatment", "AssessmentWithoutCompaction", "OverviewRejectsIncompleteOrMixedReports", "ReplayUsesActualRequests", "OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
                                             "OldTextCompactorPreservesRecentEvidence", "OldTextCompactorFallsBackWithoutMutation",
+                                            "PrunePreservesFailuresAndNonReadEvidence", "JournalReconcilesCoverageAndUnknownCosts",
+                                            "ReplayContextMeasuresReuseWithoutDisclosingContents", "CacheReportReadOnlyWeightedUsage", "CacheTimeline",
                                             "BenchmarkIdentityIsExplicitAndIsolated", "RateRevisionContract", "RevisedFeeNeedsCurrentEvidence",
                                             "LastVerificationForSubmittedRevision", "UnrelatedFailurePreservesVerification", "VerificationBindsCommandToSubmittedRevision", "CommandEvidenceRequiresVerificationAfterEdits","LongCLIRequiresExplicitScope",
                                             "LoginProviderFraming", "LoginRejectsUnboundedRequests", "SelectedTrialStopsAtFirstUnmeasuredRequest",
@@ -40,7 +42,7 @@ CASES = {
                      "UnboundProviderKeyIsRejected", "OneShotCommandStatusReflectsExit", "OneShotExistingSessionCeiling", "OneShotDoesNotDrainExistingQueue", "OfflineSessionCheck", "EmbeddedHostRetainsTurnUntilReconnect"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
-    "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits", "WireEvidenceIndependentOfLogging"],
+    "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits", "WireEvidenceIndependentOfLogging", "CandidateBytesRequireStableFields"],
     "internal/host/internal/contextengine": ["FitOutput", "SummaryCutsIgnoreUnrequestedRepeats", "IntraTurnCompactionNeverSeparatesNativeContinuation", "PlanLocalCompactionRetainsRecentTurns"],
     "internal/host/internal/agentloop": ["SelectionKeepsWholeCategoryAndBoundsFeedback", "TriggerCheckpointPreservesTailAndTools", "OnlyDeliveredBatchMayPublishObservations", "SummaryTargetsReferToOneExchange", "SummaryRejectsUnrequestedOrIncompleteEvidence",
                                         "ParallelSummaryInAgentLoop", "ParallelSummaryPreservesOutputPositions", "ParallelSummaryReusedIDsAndMixedSizes",
@@ -209,7 +211,8 @@ def main():
                     print(json.dumps({"long_task": task["id"], "strategy": report["strategy"],
                                       "turns": task["turns"], "verified_turns": task.get("verifiedTurns", 0),
                                       "requests": task["requestCount"], "restarted": task.get("restarted", False),
-                                      "commands": task["commands"], "compactions": task.get("compactions", 0)}))
+                                      "commands": task["commands"], "compactions": task.get("compactions", 0),
+                                      "replay_context": task["replayContext"]}))
             # The child shares stdout with this JSONL stream.
             sys.stdout.flush()
             subprocess.run([sys.executable, "scripts/eval-tui.py", str(binary)], cwd=root, check=True, timeout=120)

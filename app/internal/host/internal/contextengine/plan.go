@@ -121,25 +121,30 @@ func RangeTokens(items []model.InputItem) int64 {
 // SummaryTarget identifies one paired output by its position in the
 // snapshot. Its provider ID can recur across different executions.
 type SummaryTarget struct {
-	Index int
-	ID    string
+	CallIndex int
+	Index     int
+	ID        string
 }
 
 func SummaryTargets(items []model.InputItem, offset int, minTokens int64) []SummaryTarget {
-	open := make(map[string]bool)
+	open := make(map[string]int)
 	var targets []SummaryTarget
 	for i, item := range items {
 		if id := modelruntime.FunctionCallID(item); id != "" {
-			open[id] = true
+			open[id] = offset + i
 			continue
 		}
 		out, ok := item.(model.InputFunctionCallOutput)
-		if !ok || !open[out.CallID] {
+		if !ok {
+			continue
+		}
+		call, paired := open[out.CallID]
+		if !paired {
 			continue
 		}
 		delete(open, out.CallID)
 		if (out.Status == "" || out.Status == "completed") && hasToolOutputContent(out.Output) && modelruntime.EstimateInputItemTokens(item) >= minTokens {
-			targets = append(targets, SummaryTarget{offset + i, out.CallID})
+			targets = append(targets, SummaryTarget{CallIndex: call, Index: offset + i, ID: out.CallID})
 		}
 	}
 	return targets

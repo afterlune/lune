@@ -10,8 +10,8 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-// Only completed exchanges in whole older turns are eligible. Keep the
-// original snapshot for the ordinary summarizer if clipping is insufficient.
+// Only clip older file reads. Command logs, edits and failure evidence
+// cannot be reconstructed by reading the current file.
 func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.InputItem, int64) {
 	if len(plan.Prefix) > 0 || len(plan.Head) == 0 {
 		return nil, 0
@@ -19,11 +19,16 @@ func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.
 	if _, _, err := contextengine.SummaryCuts(plan.Head, nil); err != nil {
 		return nil, 0
 	}
-	items := slices.Clone(request.Input.Items)
-	changed := false
+	var items []model.InputItem
 	for _, target := range contextengine.SummaryTargets(plan.Head, 0, contextengine.LargeToolOutputTokens) {
-		out := items[target.Index].(model.InputFunctionCallOutput)
-		if out.Output.Text == nil || len(out.Output.Parts) > 0 {
+		item := plan.Head[target.CallIndex]
+		if raw, ok := item.(model.UnknownInputItem); ok {
+			item, _ = model.DecodeInputItem(raw.Raw)
+		}
+		call, ok := item.(model.InputFunctionCall)
+		out := plan.Head[target.Index].(model.InputFunctionCallOutput)
+		if !ok || call.Name != "read_file" || (out.Outcome.Kind != "" && out.Outcome.Kind != model.OutcomeSuccess) ||
+			out.Output.Text == nil || len(out.Output.Parts) > 0 {
 			continue
 		}
 		text := *out.Output.Text
@@ -35,11 +40,13 @@ func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.
 		if len(clipped) >= len(text) {
 			continue
 		}
+		if items == nil {
+			items = slices.Clone(request.Input.Items)
+		}
 		out.Output = model.NewToolOutputText(clipped)
 		items[target.Index] = out
-		changed = true
 	}
-	if !changed {
+	if items == nil {
 		return nil, 0
 	}
 	request.Input = model.NewResponseInputItems(items...)

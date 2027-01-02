@@ -373,6 +373,10 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 	}
 	state := filepath.Join(dir, "state")
 	replay := &scenarioReplay{scenario: task}
+	if !s.report.Live && s.report.Paired {
+		replay.meter = new(replayMeter)
+		defer func() { c.ReplayContext = replay.meter.rows }()
+	}
 	var trace *trialTrace
 	if s.report.Scenario != "" || s.oauthHelper != "" {
 		trace = &trialTrace{live: s.report.Live, overview: task.ID == "overview", recall: task.recall()}

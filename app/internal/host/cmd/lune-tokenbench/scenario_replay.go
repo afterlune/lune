@@ -17,6 +17,7 @@ import (
 // The replay drives ordinary file and command tools through the host. It
 // supplies no billed usage and must never qualify a strategy for promotion.
 type scenarioReplay struct {
+	meter      *replayMeter
 	scenario   scenario
 	turn, step int
 	answer     string
@@ -83,6 +84,11 @@ func (p *scenarioReplay) StreamResponse(ctx context.Context, req model.ModelRequ
 }
 
 func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
+	if p.meter != nil {
+		if err := p.meter.observe(ctx, p.turn+1, req); err != nil {
+			return nil, err
+		}
+	}
 	respond := func(text string) *model.ModelResponse {
 		return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: text}}}}}
 	}
