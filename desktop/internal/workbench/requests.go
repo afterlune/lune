@@ -41,7 +41,11 @@ func (w *Window) pending(v *client.View) []requestCard {
 			add("question/"+q.ExecutionID+"/"+q.RunID+"/"+q.InvocationID+"/"+q.CallID, tr("Lune has a question"), func() { w.question(q) })
 		case p.ExternalWait != nil:
 			wait := p.ExternalWait
-			add("wait/"+wait.ID, tr("Waiting · ")+wait.Tool, func() { w.external(wait) })
+			if wait.Kind == "device_receipt" {
+				add("wait/"+wait.ID, tr("Waiting for device receipt"), func() { w.deviceReceipt(wait) })
+			} else {
+				add("wait/"+wait.ID, tr("Waiting · ")+wait.Tool, func() { w.external(wait) })
+			}
 		}
 	}
 	for _, i := range w.task.live.Get() {
@@ -158,6 +162,31 @@ func (w *Window) interaction(i client.Interaction) {
 		ui.Button(tr("Decline")).Disabled(w.blocked).OnClick(func() { send(client.Params{"action": "decline"}) })
 		ui.Spacer()
 		ui.PrimaryButton(tr("Send response")).Disabled(func() bool { return w.blocked() || !json.Valid([]byte(value.Get())) }).OnClick(func() { send(json.RawMessage(value.Peek())) })
+	})
+}
+
+func (w *Window) deviceReceipt(wait *client.Wait) {
+	var target struct{ Device, KeyID, WorkspaceBinding, SessionID, ExecutionID, InvocationID, Operation, Nonce string }
+	if json.Unmarshal(wait.Metadata, &target) != nil || target.Device == "" || target.KeyID == "" ||
+		target.Nonce == "" || target.Nonce != wait.WaitID || target.Operation != wait.Tool ||
+		target.InvocationID == "" || target.InvocationID != wait.ToolInvocationID ||
+		target.ExecutionID == "" || target.ExecutionID != wait.ExecutionID ||
+		target.SessionID != w.selected.Peek() || target.WorkspaceBinding == "" || target.WorkspaceBinding != w.target.binding {
+		ui.Text(tr("Device request does not match this task. Reconnect to refresh it.")).Style(s.TextColor(danger))
+		return
+	}
+	ui.Text(tr("Target device · ") + target.Device).Style(strong).Selectable()
+	ui.Text(tr("Execution host · ") + w.workspaceName()).Style(muted).Selectable()
+	details(tr("Device key · ") + target.KeyID + "\n" + tr("Workspace binding · ") + target.WorkspaceBinding + "\n" + tr("Execution · ") + target.ExecutionID + "\n" + tr("Invocation · ") + target.InvocationID)
+	ui.Text(tr("Copy the request to the target device. Run lune-core device-receipt there and paste the signed JSON here. This task stays paused while the device is offline.")).Style(muted)
+	value := ui.NewSignal("")
+	ui.TextArea(value).Lines(3, 5).Placeholder(tr("Signed receipt JSON")).Label(tr("Signed receipt JSON"))
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Button(tr("Copy device request")).OnClick(func() { w.ui.Clipboard().SetText(string(wait.Metadata)) })
+		ui.Spacer()
+		ui.PrimaryButton(tr("Verify and resume")).Disabled(func() bool { return w.blocked() || !json.Valid([]byte(value.Get())) }).OnClick(func() {
+			w.resolve("externalWait.complete", client.Params{"requestId": wait.ID, "output": value.Peek()})
+		})
 	})
 }
 

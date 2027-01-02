@@ -304,3 +304,55 @@ func TestPlanAndRecoveryRequirements(t *testing.T) {
 		t.Fatal("recovery changes allowed on stale state")
 	}
 }
+
+func TestDeviceReceiptControls(t *testing.T) {
+	for _, mismatch := range []string{"", "session", "workspace", "invocation", "nonce"} {
+		session := "selected"
+		if mismatch == "session" {
+			session = "other"
+		}
+		w := New(platform.Bundle{}, "test", "")
+		w.ready.Set(true)
+		w.selected.Set("selected")
+		w.dir.Set("Remote host")
+		w.target.binding = "workspace"
+		if mismatch == "workspace" {
+			w.target.binding = "other"
+		}
+		data, _ := json.Marshal(client.Params{"nonce": "n", "device": "station-B", "operation": "device_artifact_digest", "executionId": "e", "invocationId": "i", "sessionId": session, "keyId": "key", "workspaceBinding": "workspace"})
+		wait := &client.Wait{ID: "req", WaitID: "n", ToolInvocationID: "i", Tool: "device_artifact_digest", Kind: "device_receipt", ExecutionID: "e", Metadata: data}
+		if mismatch == "invocation" {
+			wait.ToolInvocationID = "other"
+		}
+		if mismatch == "nonce" {
+			wait.WaitID = "other"
+		}
+		w.view.Set(&client.View{Pending: []client.Pending{{ExternalWait: wait}}})
+		tt := ui.NewTester(w.View, 1160, 780)
+		tt.Frame()
+		w.requests(w.pending(w.view.Peek()))
+		tt.Advance(300 * time.Millisecond)
+		if _, ok := tt.AccessByRole(ui.RoleButton, "Report error"); ok {
+			t.Fatal("unverified result control exposed")
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, "Record result"); ok {
+			t.Fatal("plaintext control exposed")
+		}
+		verify, ok := tt.AccessByRole(ui.RoleButton, "Verify and resume")
+		if mismatch == "" {
+			if !ok || !verify.Disabled || !strings.Contains(strings.Join(tt.Texts(), " "), "station-B") {
+				t.Fatal("missing device identity or enabled empty receipt")
+			}
+			if err := tt.Click("Copy device request"); err != nil {
+				t.Fatal(err)
+			}
+			if w.ui.Clipboard().Text() != string(data) {
+				t.Fatal("wrong request copied")
+			}
+		} else if ok {
+			t.Fatal("wrong session offered completion")
+		}
+		tt.Close()
+		w.Close()
+	}
+}

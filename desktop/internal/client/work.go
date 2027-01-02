@@ -27,6 +27,7 @@ type ToolRecovery struct {
 	RetryAllowed                bool
 }
 type Wait struct {
+	WaitID, ToolInvocationID                     string
 	ID, Tool, Kind, AgentID, Reason, ExecutionID string
 	Metadata                                     json.RawMessage
 }

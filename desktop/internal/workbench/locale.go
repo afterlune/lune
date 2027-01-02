@@ -18,6 +18,21 @@ func tr(text string) string {
 }
 
 var chinese = map[string]string{
+	"Waiting for device receipt":                                        "等待设备回执",
+	"Device request does not match this task. Reconnect to refresh it.": "设备请求与当前任务不符，请重新连接后刷新。",
+	"Target device · ":                                                  "目标设备 · ",
+	"Execution host · ":                                                 "执行宿主 · ",
+	"Device key · ":                                                     "设备公钥指纹 · ",
+	"Workspace binding · ":                                              "工作区标识 · ",
+	"Execution · ":                                                      "执行 · ",
+	"Invocation · ":                                                     "工具调用 · ",
+	"Copy the request to the target device. Run lune-core device-receipt there and paste the signed JSON here. This task stays paused while the device is offline.": "将请求复制到目标设备，在该设备运行 lune-core device-receipt，再把签名后的 JSON 粘贴到此处。设备离线时，任务会保持暂停。",
+	"Signed receipt JSON":                           "已签名的 JSON 回执",
+	"Copy device request":                           "复制设备请求",
+	"Verify and resume":                             "验证并继续",
+	"invalid or mismatched device receipt":          "设备回执无效或与请求不符",
+	"original device is unavailable or has changed": "原设备不可用或已更换",
+
 	"Conflict · compare both versions and resolve in the source workspace": "存在冲突，请比较两份内容，在源工作区手动解决。",
 	"Enter a new access token for this remote service":                     "请为该远程服务输入新的访问令牌",
 	"Update access token":    "更新访问令牌",
