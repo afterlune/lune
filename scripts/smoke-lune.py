@@ -1,11 +1,11 @@
 """Exercise an installed Lune with a local Responses fixture."""
 
+import argparse
 import http.server
 import json
 import os
 import sqlite3
 import subprocess
-import sys
 import tempfile
 from contextlib import closing
 import threading
@@ -54,7 +54,12 @@ class Model(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    binary = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--rollback", type=Path,
+                        help="check a trusted fallback CLI against the new build's temporary session without repairing it")
+    args = parser.parse_args()
+    binary = args.binary.resolve()
     suffix = binary.suffix
     if not binary.with_name(f"lune-sandbox{suffix}").is_file():
         raise RuntimeError("the sandbox helper must be next to the application")
@@ -115,6 +120,16 @@ def main():
                 paused, = db.execute("SELECT count(*) FROM turn_results WHERE status='paused'").fetchone()
             if paused != 1 or len(Model.requests) != before + 1:
                 raise RuntimeError("a truncated response must pause without automatic retry")
+            if args.rollback:
+                # Never try the fallback against a real user directory. Use
+                # the same read-only journal check as the offline CLI.
+                for exe in (binary, args.rollback.resolve(), binary):
+                    check = subprocess.run([exe, "session", "check", session, "-C", workspace],
+                                           cwd=workspace, env=env, capture_output=True, text=True, timeout=30)
+                    if (check.returncode or check.stdout.strip() != "session check passed"
+                            or len(Model.requests) != before + 1):
+                        raise RuntimeError(f"session check failed for {exe.name}. Keep the current installation.")
+                print("Fallback CLI verified the new paused session offline.")
         finally:
             server.shutdown()
             worker.join()
